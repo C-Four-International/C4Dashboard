@@ -48,7 +48,6 @@ const BFS_TARGET_CITIES = [
 
 const EPA_STATIONS = [
   // Northeast
-  { id: 'radnet-dc-washington', name: 'Washington, DC', city: 'Washington', state: 'DC', epaCity: 'WASHINGTON', lat: 38.9072, lon: -77.0369, defaultCpm: 887, defaultDose: 27 },
   { id: 'radnet-ma-boston', name: 'Boston, MA', city: 'Boston', state: 'MA', epaCity: 'BOSTON', lat: 42.3601, lon: -71.0589, defaultCpm: 2322, defaultDose: 63 },
   { id: 'radnet-ny-albany', name: 'Albany, NY', city: 'Albany', state: 'NY', epaCity: 'ALBANY', lat: 42.6526, lon: -73.7562, defaultCpm: 1315, defaultDose: 47 },
   { id: 'radnet-ny-buffalo', name: 'Buffalo, NY', city: 'Buffalo', state: 'NY', epaCity: 'BUFFALO', lat: 42.8864, lon: -78.8784, defaultCpm: 1579, defaultDose: 44 },
@@ -59,6 +58,7 @@ const EPA_STATIONS = [
   { id: 'radnet-ct-hartford', name: 'Hartford, CT', city: 'Hartford', state: 'CT', epaCity: 'HARTFORD', lat: 41.7658, lon: -72.6734, defaultCpm: 2339, defaultDose: 55 },
   { id: 'radnet-ri-providence', name: 'Providence, RI', city: 'Providence', state: 'RI', epaCity: 'PROVIDENCE', lat: 41.8240, lon: -71.4128, defaultCpm: 2481, defaultDose: 58 },
   { id: 'radnet-md-baltimore', name: 'Baltimore, MD', city: 'Baltimore', state: 'MD', epaCity: 'BALTIMORE', lat: 39.2904, lon: -76.6122, defaultCpm: 1042, defaultDose: 32 },
+  { id: 'radnet-dc-washington', name: 'Washington, DC', city: 'Washington', state: 'DC', epaCity: 'WASHINGTON', lat: 38.9385, lon: -77.0872, defaultCpm: 1050, defaultDose: 31 },
 
   // Southeast
   { id: 'radnet-ga-atlanta', name: 'Atlanta, GA', city: 'Atlanta', state: 'GA', epaCity: 'ATLANTA', lat: 33.7490, lon: -84.3880, defaultCpm: 2781, defaultDose: 71 },

@@ -35,11 +35,20 @@ const COUNTRY_COORDINATES = {
   'kingdom of saudi arabia': { lat: 23.8859, lon: 45.0792, country: 'Saudi Arabia' },
   'egypt': { lat: 26.8206, lon: 30.8025, country: 'Egypt' },
   'morocco': { lat: 31.7917, lon: -7.0926, country: 'Morocco' },
+  'algeria': { lat: 28.0339, lon: 1.6596, country: 'Algeria' },
+  'tunisia': { lat: 33.8869, lon: 9.5375, country: 'Tunisia' },
+  'libya': { lat: 26.3351, lon: 17.2283, country: 'Libya' },
   'israel': { lat: 31.0461, lon: 34.8516, country: 'Israel' },
   'iran': { lat: 32.4279, lon: 53.6880, country: 'Iran' },
   'iraq': { lat: 33.2232, lon: 43.6793, country: 'Iraq' },
   'jordan': { lat: 30.5852, lon: 36.2384, country: 'Jordan' },
+  'lebanon': { lat: 33.8547, lon: 35.8623, country: 'Lebanon' },
+  'syria': { lat: 34.8021, lon: 38.9968, country: 'Syria' },
+  'syrian arab republic': { lat: 34.8021, lon: 38.9968, country: 'Syria' },
+  'yemen': { lat: 15.5527, lon: 48.5164, country: 'Yemen' },
   'oman': { lat: 21.5126, lon: 55.9233, country: 'Oman' },
+  'kuwait': { lat: 29.3117, lon: 47.4818, country: 'Kuwait' },
+  'bahrain': { lat: 26.0667, lon: 50.5577, country: 'Bahrain' },
   'united arab emirates': { lat: 23.4241, lon: 53.8478, country: 'United Arab Emirates' },
 
   // Sub-Saharan Africa
@@ -62,30 +71,60 @@ const COUNTRY_COORDINATES = {
   'guinea': { lat: 9.9456, lon: -9.6966, country: 'Guinea' },
   'sierra leone': { lat: 8.4606, lon: -11.7799, country: 'Sierra Leone' },
   'liberia': { lat: 6.4281, lon: -9.4295, country: 'Liberia' },
+  'cote d\'ivoire': { lat: 7.5400, lon: -5.5471, country: 'Côte d\'Ivoire' },
+  'côte d\'ivoire': { lat: 7.5400, lon: -5.5471, country: 'Côte d\'Ivoire' },
+  'ivory coast': { lat: 7.5400, lon: -5.5471, country: 'Côte d\'Ivoire' },
   'ghana': { lat: 7.9465, lon: -1.0232, country: 'Ghana' },
+  'benin': { lat: 9.3077, lon: 2.3158, country: 'Benin' },
+  'togo': { lat: 8.6195, lon: 0.8248, country: 'Togo' },
   'cameroon': { lat: 7.3697, lon: 12.3547, country: 'Cameroon' },
   'chad': { lat: 15.4542, lon: 18.7322, country: 'Chad' },
   'central african republic': { lat: 6.6111, lon: 20.9394, country: 'Central African Republic' },
+  'equatorial guinea': { lat: 1.6508, lon: 10.2679, country: 'Equatorial Guinea' },
+  'gabon': { lat: -0.8037, lon: 11.6094, country: 'Gabon' },
   'zambia': { lat: -13.1339, lon: 27.8493, country: 'Zambia' },
   'zimbabwe': { lat: -19.0154, lon: 29.1549, country: 'Zimbabwe' },
+  'malawi': { lat: -13.2543, lon: 34.3015, country: 'Malawi' },
   'mozambique': { lat: -18.6657, lon: 35.5296, country: 'Mozambique' },
   'madagascar': { lat: -18.7669, lon: 46.8691, country: 'Madagascar' },
   'somalia': { lat: 5.1521, lon: 46.1996, country: 'Somalia' },
+  'eritrea': { lat: 15.1794, lon: 39.7823, country: 'Eritrea' },
+  'djibouti': { lat: 11.8251, lon: 42.5903, country: 'Djibouti' },
   'mali': { lat: 17.5707, lon: -3.9962, country: 'Mali' },
   'burkina faso': { lat: 12.2383, lon: -1.5616, country: 'Burkina Faso' },
   'niger': { lat: 17.6078, lon: 8.0817, country: 'Niger' },
+  'south africa': { lat: -30.5595, lon: 22.9375, country: 'South Africa' },
+  'namibia': { lat: -22.9576, lon: 18.4904, country: 'Namibia' },
+  'botswana': { lat: -22.3285, lon: 24.6849, country: 'Botswana' },
 
   // Europe
+  'switzerland': { lat: 46.8182, lon: 8.2275, country: 'Switzerland' },
   'france': { lat: 46.2276, lon: 2.2137, country: 'France' },
   'russian federation': { lat: 61.5240, lon: 105.3188, country: 'Russia' },
   'russia': { lat: 61.5240, lon: 105.3188, country: 'Russia' },
   'italy': { lat: 41.8719, lon: 12.5674, country: 'Italy' },
   'spain': { lat: 40.4637, lon: -3.7492, country: 'Spain' },
+  'portugal': { lat: 39.3999, lon: -8.2245, country: 'Portugal' },
   'united kingdom': { lat: 55.3781, lon: -3.4360, country: 'United Kingdom' },
+  'ireland': { lat: 53.1424, lon: -7.6921, country: 'Ireland' },
   'germany': { lat: 51.1657, lon: 10.4515, country: 'Germany' },
+  'austria': { lat: 47.5162, lon: 14.5501, country: 'Austria' },
+  'belgium': { lat: 50.5039, lon: 4.4699, country: 'Belgium' },
+  'netherlands': { lat: 52.1326, lon: 5.2913, country: 'Netherlands' },
+  'sweden': { lat: 60.1282, lon: 18.6435, country: 'Sweden' },
+  'norway': { lat: 60.4720, lon: 8.4689, country: 'Norway' },
+  'denmark': { lat: 56.2639, lon: 9.5018, country: 'Denmark' },
+  'finland': { lat: 61.9241, lon: 25.7482, country: 'Finland' },
   'ukraine': { lat: 48.3794, lon: 31.1656, country: 'Ukraine' },
   'turkey': { lat: 38.9637, lon: 35.2433, country: 'Turkey' },
+  'türkiye': { lat: 38.9637, lon: 35.2433, country: 'Turkey' },
   'poland': { lat: 51.9194, lon: 19.1451, country: 'Poland' },
+  'czechia': { lat: 49.8175, lon: 15.4730, country: 'Czechia' },
+  'czech republic': { lat: 49.8175, lon: 15.4730, country: 'Czechia' },
+  'hungary': { lat: 47.1625, lon: 19.5033, country: 'Hungary' },
+  'romania': { lat: 45.9432, lon: 24.9668, country: 'Romania' },
+  'bulgaria': { lat: 42.7339, lon: 25.4858, country: 'Bulgaria' },
+  'serbia': { lat: 44.0165, lon: 21.0059, country: 'Serbia' },
   'greece': { lat: 39.0742, lon: 21.8243, country: 'Greece' },
 
   // Asia & Pacific
@@ -93,15 +132,26 @@ const COUNTRY_COORDINATES = {
   'bangladesh': { lat: 23.6850, lon: 90.3563, country: 'Bangladesh' },
   'china': { lat: 35.8617, lon: 104.1954, country: 'China' },
   'pakistan': { lat: 30.3753, lon: 69.3451, country: 'Pakistan' },
+  'afghanistan': { lat: 33.9391, lon: 67.7100, country: 'Afghanistan' },
+  'nepal': { lat: 28.3949, lon: 84.1240, country: 'Nepal' },
+  'sri lanka': { lat: 7.8731, lon: 80.7718, country: 'Sri Lanka' },
   'indonesia': { lat: -0.7893, lon: 113.9213, country: 'Indonesia' },
   'philippines': { lat: 12.8797, lon: 121.7740, country: 'Philippines' },
   'vietnam': { lat: 14.0583, lon: 108.2772, country: 'Vietnam' },
+  'viet nam': { lat: 14.0583, lon: 108.2772, country: 'Vietnam' },
   'thailand': { lat: 15.8700, lon: 100.9925, country: 'Thailand' },
   'cambodia': { lat: 12.5657, lon: 104.9910, country: 'Cambodia' },
+  'laos': { lat: 19.8563, lon: 102.4955, country: 'Laos' },
+  'lao people\'s democratic republic': { lat: 19.8563, lon: 102.4955, country: 'Laos' },
   'japan': { lat: 36.2048, lon: 138.2529, country: 'Japan' },
+  'republic of korea': { lat: 35.9078, lon: 127.7669, country: 'South Korea' },
+  'south korea': { lat: 35.9078, lon: 127.7669, country: 'South Korea' },
+  'taiwan': { lat: 23.6978, lon: 120.9605, country: 'Taiwan' },
+  'singapore': { lat: 1.3521, lon: 103.8198, country: 'Singapore' },
   'papua new guinea': { lat: -6.3150, lon: 143.9555, country: 'Papua New Guinea' },
   'timor-leste': { lat: -8.8742, lon: 125.7275, country: 'Timor-Leste' },
   'australia': { lat: -25.2744, lon: 133.7751, country: 'Australia' },
+  'new zealand': { lat: -40.9006, lon: 174.8860, country: 'New Zealand' },
   'malaysia': { lat: 4.2105, lon: 101.9758, country: 'Malaysia' },
   'myanmar': { lat: 21.9162, lon: 95.9560, country: 'Myanmar' },
 
@@ -113,15 +163,33 @@ const COUNTRY_COORDINATES = {
   'mexico': { lat: 23.6345, lon: -102.5528, country: 'Mexico' },
   'brazil': { lat: -14.2350, lon: -51.9253, country: 'Brazil' },
   'colombia': { lat: 4.5709, lon: -74.2973, country: 'Colombia' },
+  'venezuela': { lat: 6.4238, lon: -66.5897, country: 'Venezuela' },
   'peru': { lat: -9.1900, lon: -75.0152, country: 'Peru' },
   'argentina': { lat: -38.4161, lon: -63.6167, country: 'Argentina' },
   'chile': { lat: -35.6751, lon: -71.5430, country: 'Chile' },
   'ecuador': { lat: -1.8312, lon: -78.1834, country: 'Ecuador' },
   'bolivia': { lat: -16.2902, lon: -63.5887, country: 'Bolivia' },
+  'paraguay': { lat: -23.4425, lon: -58.4438, country: 'Paraguay' },
+  'uruguay': { lat: -32.5228, lon: -55.7658, country: 'Uruguay' },
+  'guatemala': { lat: 15.7835, lon: -90.2308, country: 'Guatemala' },
+  'honduras': { lat: 15.2000, lon: -86.2419, country: 'Honduras' },
+  'panama': { lat: 8.5380, lon: -80.7821, country: 'Panama' },
+  'costa rica': { lat: 9.7489, lon: -83.7534, country: 'Costa Rica' },
+  'dominican republic': { lat: 18.7357, lon: -70.1627, country: 'Dominican Republic' },
+  'haiti': { lat: 18.9712, lon: -72.2852, country: 'Haiti' },
+  'cuba': { lat: 21.5218, lon: -77.7812, country: 'Cuba' },
 
   // Regions
   'who african region': { lat: 1.6508, lon: 20.0, country: 'WHO African Region' },
   'african region': { lat: 1.6508, lon: 20.0, country: 'WHO African Region' },
+  'who european region': { lat: 50.1109, lon: 14.4378, country: 'WHO European Region' },
+  'european region': { lat: 50.1109, lon: 14.4378, country: 'WHO European Region' },
+  'who eastern mediterranean region': { lat: 29.3117, lon: 47.4818, country: 'WHO Eastern Mediterranean Region' },
+  'eastern mediterranean region': { lat: 29.3117, lon: 47.4818, country: 'WHO Eastern Mediterranean Region' },
+  'who south-east asia region': { lat: 15.8700, lon: 100.9925, country: 'WHO South-East Asia Region' },
+  'south-east asia region': { lat: 15.8700, lon: 100.9925, country: 'WHO South-East Asia Region' },
+  'who western pacific region': { lat: 14.5995, lon: 120.9842, country: 'WHO Western Pacific Region' },
+  'western pacific region': { lat: 14.5995, lon: 120.9842, country: 'WHO Western Pacific Region' },
   'region of the americas': { lat: 10.0, lon: -75.0, country: 'Region of the Americas' },
   'americas': { lat: 10.0, lon: -75.0, country: 'Region of the Americas' },
   'global': { lat: 20.0, lon: 0.0, country: 'Global' },
@@ -136,6 +204,8 @@ const US_STATE_COORDS = {
   'Colorado': { lat: 39.5501, lon: -105.7821 },
   'Connecticut': { lat: 41.6032, lon: -73.0877 },
   'Delaware': { lat: 38.9108, lon: -75.5277 },
+  'District of Columbia': { lat: 38.9072, lon: -77.0369 },
+  'Washington, D.C.': { lat: 38.9072, lon: -77.0369 },
   'Florida': { lat: 27.6648, lon: -81.5158 },
   'Georgia': { lat: 32.1656, lon: -82.9001 },
   'Hawaii': { lat: 19.8968, lon: -155.5828 },
@@ -182,6 +252,9 @@ const US_STATE_COORDS = {
   'Puerto Rico': { lat: 18.2208, lon: -66.5901 },
 };
 
+// Sort keys longest-first so "democratic republic of the congo" matches before "congo"
+const SORTED_COUNTRY_ENTRIES = Object.entries(COUNTRY_COORDINATES).sort((a, b) => b[0].length - a[0].length);
+
 function determineSeverity(diseaseName, cases = 0, source = 'WHO') {
   const d = (diseaseName || '').toLowerCase();
   
@@ -208,6 +281,8 @@ function determineSeverity(diseaseName, cases = 0, source = 'WHO') {
   // High tier: Arboviruses, drug-resistant fungi/bacteria, measles, mpox, high case volume
   if (
     d.includes('dengue') ||
+    d.includes('chikungunya') ||
+    d.includes('shamonda') ||
     d.includes('mpox') ||
     d.includes('measles') ||
     d.includes('west nile') ||
@@ -240,29 +315,83 @@ function determineSeverity(diseaseName, cases = 0, source = 'WHO') {
   return 'monitoring';
 }
 
-function extractLocationFromTitle(title) {
-  // Common WHO title patterns: "Disease Name – Country", "Disease Name - Country", "Disease in Country"
-  const cleanTitle = title.replace(/\u2013|\u2014/g, '-');
-  const parts = cleanTitle.split('-');
-  if (parts.length > 1) {
-    const locPart = parts[parts.length - 1].trim().toLowerCase();
-    // Check if known country or region
-    for (const [key, coords] of Object.entries(COUNTRY_COORDINATES)) {
-      if (locPart.includes(key)) {
-        return coords;
-      }
+function extractLocationsFromTitle(title) {
+  const cleanTitle = (title || '').replace(/\u2013|\u2014/g, '-');
+  const dashIdx = cleanTitle.indexOf('-');
+  const locPart = dashIdx !== -1 ? cleanTitle.slice(dashIdx + 1).trim().toLowerCase() : cleanTitle.toLowerCase();
+
+  const matched = [];
+  const seenCountries = new Set();
+  let remaining = locPart;
+
+  for (const [key, coords] of SORTED_COUNTRY_ENTRIES) {
+    if (remaining.includes(key) && !seenCountries.has(coords.country)) {
+      matched.push(coords);
+      seenCountries.add(coords.country);
+      remaining = remaining.replace(key, ' ');
     }
   }
 
-  // Scan full title for known country keys
+  if (matched.length > 0) return matched;
+
+  // Fallback scan across full title
   const titleLower = cleanTitle.toLowerCase();
-  for (const [key, coords] of Object.entries(COUNTRY_COORDINATES)) {
-    if (titleLower.includes(key)) {
-      return coords;
+  remaining = titleLower;
+  for (const [key, coords] of SORTED_COUNTRY_ENTRIES) {
+    if (remaining.includes(key) && !seenCountries.has(coords.country)) {
+      matched.push(coords);
+      seenCountries.add(coords.country);
+      remaining = remaining.replace(key, ' ');
     }
   }
 
-  return { lat: 10.0, lon: 0.0, country: 'Global / Multi-region' };
+  if (matched.length > 0) return matched;
+  return [{ lat: 10.0, lon: 0.0, country: 'Global / Multi-region' }];
+}
+
+function normalizeWhoDiseaseName(rawTitle) {
+  const cleanTitle = (rawTitle || '').replace(/\u2013|\u2014/g, '-');
+  const dashPart = cleanTitle.split('-')[0].trim();
+  // Handle titles separated by comma instead of dash: "Ebola disease caused by Bundibugyo virus, Democratic Republic..."
+  return dashPart.split(',')[0].trim() || 'Infectious Disease Outbreak';
+}
+
+function normalizeCdcDiseaseBase(label) {
+  return String(label || 'Infectious Disease')
+    .replace(/\s*\(excluding[^)]*\)/gi, '')
+    .replace(/,\s*(Confirmed|Probable|Total|clinical|screening|Indigenous|all ages).*$/i, '')
+    .trim();
+}
+
+function mmwrWeekToIsoDate(yearNum, weekNum) {
+  const now = Date.now();
+  const y = Number(yearNum) || new Date(now).getFullYear();
+  const w = Number(weekNum);
+  if (!w || w < 1 || w > 53) return new Date(now).toISOString();
+  const jan1 = Date.UTC(y, 0, 1);
+  const weekMs = jan1 + (w - 1) * 7 * 86400000;
+  return new Date(Math.min(now, weekMs)).toISOString();
+}
+
+function deStackCoordinates(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = `${item.lat.toFixed(3)},${item.lon.toFixed(3)}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+
+  const GOLDEN_ANGLE = 2.399963229728653; // ~137.5 degrees in radians
+  for (const group of groups.values()) {
+    if (group.length <= 1) continue;
+    for (let i = 1; i < group.length; i++) {
+      const radius = 0.22 * Math.sqrt(i);
+      const theta = i * GOLDEN_ANGLE;
+      group[i].lat = Number((group[i].lat + radius * Math.sin(theta)).toFixed(4));
+      group[i].lon = Number((group[i].lon + (radius * Math.cos(theta)) / Math.max(0.35, Math.cos((group[i].lat * Math.PI) / 180))).toFixed(4));
+    }
+  }
+  return items;
 }
 
 function cleanHtml(html) {
@@ -276,7 +405,7 @@ function cleanHtml(html) {
 async function fetchWhoOutbreaks() {
   try {
     const d = '$';
-    const url = `https://www.who.int/api/news/diseaseoutbreaknews?${d}orderby=PublicationDateAndTime%20desc&${d}top=35`;
+    const url = `https://www.who.int/api/news/diseaseoutbreaknews?${d}orderby=PublicationDateAndTime%20desc&${d}top=40`;
     const res = await fetch(url, {
       headers: {
         'Accept': 'application/json',
@@ -292,9 +421,16 @@ async function fetchWhoOutbreaks() {
 
     const data = await res.json();
     const items = data.value || [];
+    const cutoffMs = Date.now() - 180 * 86400000; // Last 180 days of active WHO notifications
+    const seenDiseaseCountry = new Set();
+    const results = [];
 
-    return items.map((item) => {
-      const geo = extractLocationFromTitle(item.Title || '');
+    for (const item of items) {
+      const pubDateStr = item.PublicationDateAndTime || item.PublicationDate || new Date().toISOString();
+      const pubMs = new Date(pubDateStr).getTime();
+      if (!isNaN(pubMs) && pubMs < cutoffMs) continue;
+
+      const locations = extractLocationsFromTitle(item.Title || '');
       const rawSummary = item.Summary || item.Overview || '';
       const summary = cleanHtml(rawSummary).slice(0, 320);
       const urlPath = item.ItemDefaultUrl || item.UrlName || '';
@@ -302,27 +438,33 @@ async function fetchWhoOutbreaks() {
         ? urlPath
         : `https://www.who.int/emergencies/disease-outbreak-news/item${urlPath.startsWith('/') ? '' : '/'}${urlPath}`;
 
-      // Derive disease name from Title
-      const titleParts = (item.Title || '').replace(/\u2013|\u2014/g, '-').split('-');
-      const disease = titleParts[0].trim();
-
+      const disease = normalizeWhoDiseaseName(item.Title || '');
+      const diseaseKey = disease.toLowerCase().replace(/[^a-z0-9]/g, '');
       const severity = determineSeverity(disease, 0, 'WHO');
 
-      return {
-        id: `who-${item.Id || item.UrlName || Math.random().toString(36).substring(2, 9)}`,
-        source: 'WHO',
-        title: item.Title,
-        disease,
-        location: geo.country,
-        country: geo.country,
-        lat: geo.lat,
-        lon: geo.lon,
-        date: item.PublicationDateAndTime || item.PublicationDate || new Date().toISOString(),
-        severity,
-        summary: summary || 'Official Disease Outbreak News notification published by the World Health Organization.',
-        url: fullUrl,
-      };
-    });
+      for (const geo of locations) {
+        const dedupKey = `${diseaseKey}::${geo.country.toLowerCase()}`;
+        if (seenDiseaseCountry.has(dedupKey)) continue;
+        seenDiseaseCountry.add(dedupKey);
+
+        results.push({
+          id: `who-${item.Id || item.UrlName || Math.random().toString(36).substring(2, 9)}-${geo.country.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+          source: 'WHO',
+          title: item.Title,
+          disease,
+          location: geo.country,
+          country: geo.country,
+          lat: geo.lat,
+          lon: geo.lon,
+          date: pubDateStr,
+          severity,
+          summary: summary || 'Official Disease Outbreak News notification published by the World Health Organization.',
+          url: fullUrl,
+        });
+      }
+    }
+
+    return results;
   } catch (err) {
     console.warn('[Outbreaks] Failed to fetch WHO outbreaks:', err?.message || err);
     return [];
@@ -335,7 +477,7 @@ async function fetchCdcOutbreaks() {
     const q = "'";
     // Query active weekly infectious disease reports, excluding endemic non-outbreak STDs
     const where = `location1 IS NOT NULL AND m1 > 0 AND year >= ${q}2025${q} AND label NOT LIKE ${q}%Chlamydia%${q} AND label NOT LIKE ${q}%Gonorrhea%${q} AND label NOT LIKE ${q}%Syphilis%${q} AND label NOT LIKE ${q}%chronic%${q}`;
-    const url = `https://data.cdc.gov/resource/x9gk-5huc.json?${d}where=${encodeURIComponent(where)}&${d}order=${encodeURIComponent('year DESC, week DESC, m1 DESC')}&${d}limit=60`;
+    const url = `https://data.cdc.gov/resource/x9gk-5huc.json?${d}where=${encodeURIComponent(where)}&${d}order=${encodeURIComponent('year DESC, week DESC, m1 DESC')}&${d}limit=80`;
 
     const res = await fetch(url, {
       headers: {
@@ -353,7 +495,9 @@ async function fetchCdcOutbreaks() {
     const rows = await res.json();
     if (!Array.isArray(rows)) return [];
 
-    return rows.map((r) => {
+    const dedupedByStateDisease = new Map();
+
+    for (const r of rows) {
       const stateName = r.location1 || r.states || 'USA';
       let lat = 39.8283;
       let lon = -98.5795;
@@ -369,27 +513,36 @@ async function fetchCdcOutbreaks() {
       const weekCases = parseFloat(r.m1) || 0;
       const max52w = parseFloat(r.m2) || 0;
       const ytdCases = parseFloat(r.m3) || 0;
-      const diseaseLabel = r.label || 'Infectious Disease';
-      const severity = determineSeverity(diseaseLabel, weekCases, 'CDC');
+      const rawLabel = r.label || 'Infectious Disease';
+      const baseDisease = normalizeCdcDiseaseBase(rawLabel);
+      const dedupKey = `${stateName.toLowerCase()}::${baseDisease.toLowerCase()}`;
 
-      return {
-        id: `cdc-${r.sort_order || `${r.year}-${r.week}-${stateName}-${diseaseLabel}`.replace(/[^a-zA-Z0-9-]/g, '_')}`,
+      // Keep the entry with the highest weekly case count when Confirmed/Total rows overlap
+      const existing = dedupedByStateDisease.get(dedupKey);
+      if (existing && existing.cases >= weekCases) continue;
+
+      const severity = determineSeverity(baseDisease, weekCases, 'CDC');
+
+      dedupedByStateDisease.set(dedupKey, {
+        id: `cdc-${r.sort_order || `${r.year}-${r.week}-${stateName}-${baseDisease}`.replace(/[^a-zA-Z0-9-]/g, '_')}`,
         source: 'CDC',
-        title: `${diseaseLabel} – ${stateName}`,
-        disease: diseaseLabel,
+        title: `${baseDisease} – ${stateName}`,
+        disease: baseDisease,
         location: `${stateName}, USA`,
         country: 'United States',
         lat,
         lon,
-        date: new Date(Date.now() - (r.week ? (45 - Number(r.week)) * 7 * 86400000 : 0)).toISOString(),
+        date: mmwrWeekToIsoDate(r.year, r.week),
         cases: weekCases,
         max52wCases: max52w,
         ytdCases: ytdCases,
         severity,
         summary: `CDC NNDSS weekly surveillance report for MMWR Week ${r.week || 'latest'}, ${r.year || '2026'}. Registered ${weekCases.toLocaleString()} new confirmed/probable cases (YTD: ${ytdCases.toLocaleString()}, 52-week max: ${max52w.toLocaleString()}).`,
         url: 'https://data.cdc.gov/resource/x9gk-5huc',
-      };
-    });
+      });
+    }
+
+    return Array.from(dedupedByStateDisease.values());
   } catch (err) {
     console.warn('[Outbreaks] Failed to fetch CDC outbreaks:', err?.message || err);
     return [];
@@ -421,10 +574,24 @@ const BASELINE_OUTBREAKS = [
     country: 'Democratic Republic of the Congo',
     lat: -4.0383,
     lon: 21.7587,
-    date: '2026-11-06T20:42:12Z',
+    date: '2026-11-20T19:00:00Z',
     severity: 'critical',
     summary: 'Bundibugyo virus disease (BVD) outbreak response ongoing across central and eastern provinces with multi-country active case contact tracing.',
-    url: 'https://www.who.int/emergencies/disease-outbreak-news/item/2026-DON625',
+    url: 'https://www.who.int/emergencies/disease-outbreak-news/item/2026-DON628',
+  },
+  {
+    id: 'who-baseline-chikungunya-ch',
+    source: 'WHO',
+    title: 'Chikungunya virus disease - Switzerland',
+    disease: 'Chikungunya virus disease',
+    location: 'Switzerland',
+    country: 'Switzerland',
+    lat: 46.8182,
+    lon: 8.2275,
+    date: '2026-11-17T19:00:00Z',
+    severity: 'high',
+    summary: 'WHO Disease Outbreak News notification regarding confirmed Chikungunya virus disease vector surveillance and case investigation in Switzerland.',
+    url: 'https://www.who.int/emergencies/disease-outbreak-news/item/2026-DON627',
   },
   {
     id: 'who-baseline-yellowfever-africa',
@@ -621,6 +788,9 @@ export default async function handler(req) {
           if (rankDiff !== 0) return rankDiff;
           return new Date(b.date).getTime() - new Date(a.date).getTime();
         });
+
+        // Spread out co-located markers so multiple outbreaks in the same state/country are individually clickable
+        deStackCoordinates(combined);
 
         const payload = {
           updatedAt: new Date().toISOString(),
