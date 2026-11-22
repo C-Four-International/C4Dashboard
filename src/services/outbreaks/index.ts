@@ -186,7 +186,7 @@ export const BASELINE_OUTBREAKS: DiseaseOutbreak[] = [
 ];
 
 const breaker = createCircuitBreaker<DiseaseOutbreak[]>({
-  name: 'Outbreaks:v1',
+  name: 'Outbreaks:v2',
   cacheTtlMs: 60 * 60 * 1000, // 1 hour
   persistCache: true,
 });

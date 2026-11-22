@@ -359,7 +359,7 @@ function normalizeWhoDiseaseName(rawTitle) {
 function normalizeCdcDiseaseBase(label) {
   return String(label || 'Infectious Disease')
     .replace(/\s*\(excluding[^)]*\)/gi, '')
-    .replace(/,\s*(Confirmed|Probable|Total|clinical|screening|Indigenous|all ages).*$/i, '')
+    .replace(/,\s*(Confirmed|Probable|Total|clinical|screening|Indigenous|Imported|all ages).*$/i, '')
     .trim();
 }
 
@@ -475,30 +475,57 @@ async function fetchCdcOutbreaks() {
   try {
     const d = '$';
     const q = "'";
-    // Query active weekly infectious disease reports, excluding endemic non-outbreak STDs
-    const where = `location1 IS NOT NULL AND m1 > 0 AND year >= ${q}2025${q} AND label NOT LIKE ${q}%Chlamydia%${q} AND label NOT LIKE ${q}%Gonorrhea%${q} AND label NOT LIKE ${q}%Syphilis%${q} AND label NOT LIKE ${q}%chronic%${q}`;
-    const url = `https://data.cdc.gov/resource/x9gk-5huc.json?${d}where=${encodeURIComponent(where)}&${d}order=${encodeURIComponent('year DESC, week DESC, m1 DESC')}&${d}limit=80`;
+    const headers = {
+      'Accept': 'application/json',
+      'User-Agent': 'WorldMonitor/2.5 (CDC-Socrata-Proxy)',
+    };
 
-    const res = await fetch(url, {
-      headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'WorldMonitor/2.5 (CDC-Socrata-Proxy)',
-      },
-      signal: AbortSignal.timeout(12000),
-    });
+    // 1. High-priority outbreak pathogens (Measles, Candida auris, CPO, Meningococcal, Mpox, etc.)
+    // Include states with active YTD outbreaks (m3 >= 10) even when current single-week m1 is pending/unreported
+    const priorityWhere = `location1 IS NOT NULL AND location1 NOT IN (${q}Total${q}, ${q}United States${q}, ${q}US Residents${q}, ${q}New England${q}, ${q}Middle Atlantic${q}, ${q}East North Central${q}, ${q}West North Central${q}, ${q}South Atlantic${q}, ${q}East South Central${q}, ${q}West South Central${q}, ${q}Mountain${q}, ${q}Pacific${q}, ${q}US Territories${q}, ${q}Non-US Residents${q}) AND year >= ${q}2025${q} AND (m1 > 0 OR m3 >= 10) AND (label LIKE ${q}%Measles%${q} OR label LIKE ${q}%Candida auris%${q} OR label LIKE ${q}%Carbapenemase%${q} OR label LIKE ${q}%Meningococcal%${q} OR label LIKE ${q}%Mpox%${q} OR label LIKE ${q}%Listeriosis%${q} OR label LIKE ${q}%Legionellosis%${q} OR label LIKE ${q}%Dengue%${q} OR label LIKE ${q}%Hantavirus%${q} OR label LIKE ${q}%Anthrax%${q} OR label LIKE ${q}%Plague%${q} OR label LIKE ${q}%Botulism%${q} OR label LIKE ${q}%Tularemia%${q})`;
+    const priorityUrl = `https://data.cdc.gov/resource/x9gk-5huc.json?${d}where=${encodeURIComponent(priorityWhere)}&${d}order=${encodeURIComponent('year DESC, week DESC, m3 DESC')}&${d}limit=150`;
 
-    if (!res.ok) {
-      console.warn(`[Outbreaks] CDC Socrata API returned ${res.status}`);
-      return [];
+    // 2. General weekly infectious disease surges (m1 > 0), excluding routine chronic/STD categories
+    const weeklyWhere = `location1 IS NOT NULL AND m1 > 0 AND year >= ${q}2025${q} AND label NOT LIKE ${q}%Chlamydia%${q} AND label NOT LIKE ${q}%Gonorrhea%${q} AND label NOT LIKE ${q}%Syphilis%${q} AND label NOT LIKE ${q}%chronic%${q}`;
+    const weeklyUrl = `https://data.cdc.gov/resource/x9gk-5huc.json?${d}where=${encodeURIComponent(weeklyWhere)}&${d}order=${encodeURIComponent('year DESC, week DESC, m1 DESC')}&${d}limit=65`;
+
+    const [priorityRes, weeklyRes] = await Promise.all([
+      fetch(priorityUrl, { headers, signal: AbortSignal.timeout(12000) }).catch(() => null),
+      fetch(weeklyUrl, { headers, signal: AbortSignal.timeout(12000) }).catch(() => null),
+    ]);
+
+    const priorityRows = priorityRes && priorityRes.ok ? await priorityRes.json() : [];
+    const weeklyRows = weeklyRes && weeklyRes.ok ? await weeklyRes.json() : [];
+    const rows = [
+      ...(Array.isArray(priorityRows) ? priorityRows : []),
+      ...(Array.isArray(weeklyRows) ? weeklyRows : []),
+    ];
+    if (rows.length === 0) return [];
+
+    // Filter to only the latest reported (year, week) in the dataset so we don't mix old weeks
+    let latestYear = 0;
+    let latestWeek = 0;
+    for (const r of rows) {
+      const y = Number(r.year) || 0;
+      const w = Number(r.week) || 0;
+      if (y > latestYear || (y === latestYear && w > latestWeek)) {
+        latestYear = y;
+        latestWeek = w;
+      }
     }
-
-    const rows = await res.json();
-    if (!Array.isArray(rows)) return [];
 
     const dedupedByStateDisease = new Map();
 
     for (const r of rows) {
+      const y = Number(r.year) || 0;
+      const w = Number(r.week) || 0;
+      if (latestYear > 0 && (y !== latestYear || Math.abs(latestWeek - w) > 1)) continue;
+
       const stateName = r.location1 || r.states || 'USA';
+      if (!US_STATE_COORDS[stateName] && (!r.geocode || !Array.isArray(r.geocode.coordinates))) {
+        continue; // Skip census region rollups without state coordinates
+      }
+
       let lat = 39.8283;
       let lon = -98.5795;
 
@@ -513,15 +540,23 @@ async function fetchCdcOutbreaks() {
       const weekCases = parseFloat(r.m1) || 0;
       const max52w = parseFloat(r.m2) || 0;
       const ytdCases = parseFloat(r.m3) || 0;
+      const effectiveCases = weekCases > 0 ? weekCases : ytdCases;
+      if (effectiveCases <= 0) continue;
+
       const rawLabel = r.label || 'Infectious Disease';
       const baseDisease = normalizeCdcDiseaseBase(rawLabel);
       const dedupKey = `${stateName.toLowerCase()}::${baseDisease.toLowerCase()}`;
 
-      // Keep the entry with the highest weekly case count when Confirmed/Total rows overlap
+      // Keep the entry with the highest case count when Indigenous/Imported or Confirmed/Total rows overlap
       const existing = dedupedByStateDisease.get(dedupKey);
-      if (existing && existing.cases >= weekCases) continue;
+      if (existing && (existing.ytdCases || existing.cases) >= (ytdCases || effectiveCases) && existing.cases >= effectiveCases) {
+        continue;
+      }
 
-      const severity = determineSeverity(baseDisease, weekCases, 'CDC');
+      const severity = determineSeverity(baseDisease, effectiveCases, 'CDC');
+      const caseSummaryText = weekCases > 0
+        ? `Registered ${weekCases.toLocaleString()} new weekly cases (YTD: ${ytdCases.toLocaleString()}, 52-week max: ${max52w.toLocaleString()}).`
+        : `Active outbreak totaling ${ytdCases.toLocaleString()} cumulative YTD cases (52-week weekly peak: ${max52w.toLocaleString()}).`;
 
       dedupedByStateDisease.set(dedupKey, {
         id: `cdc-${r.sort_order || `${r.year}-${r.week}-${stateName}-${baseDisease}`.replace(/[^a-zA-Z0-9-]/g, '_')}`,
@@ -533,11 +568,11 @@ async function fetchCdcOutbreaks() {
         lat,
         lon,
         date: mmwrWeekToIsoDate(r.year, r.week),
-        cases: weekCases,
+        cases: effectiveCases,
         max52wCases: max52w,
         ytdCases: ytdCases,
         severity,
-        summary: `CDC NNDSS weekly surveillance report for MMWR Week ${r.week || 'latest'}, ${r.year || '2026'}. Registered ${weekCases.toLocaleString()} new confirmed/probable cases (YTD: ${ytdCases.toLocaleString()}, 52-week max: ${max52w.toLocaleString()}).`,
+        summary: `CDC NNDSS weekly surveillance report for MMWR Week ${r.week || 'latest'}, ${r.year || '2026'}. ${caseSummaryText}`,
         url: 'https://data.cdc.gov/resource/x9gk-5huc',
       });
     }
