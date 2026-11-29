@@ -9,3 +9,4 @@ gtag('consent', 'default', {
 gtag('js', new Date());
 
 gtag('config', 'G-WNGWLK05V3');
+gtag('config', 'AW-18128324451');
