@@ -17,8 +17,49 @@ interface WebcamFeed {
 }
 
 // Verified active YouTube 24/7 live streams for each feed (strictly matching location only).
+// First 4 entries are the default page-load feeds displayed under the "All" tab (Russia, Iran, Ukraine, Israel).
 const WEBCAM_FEEDS: WebcamFeed[] = [
-  // Middle East
+  // Default Page-1 Priority Feeds (All tab)
+  {
+    id: 'st-petersburg',
+    city: 'St. Petersburg',
+    country: 'Russia',
+    region: 'europe',
+    fallbackVideoId: 'CjtIYbmVfck', // Palace Bridge & Neva River, St. Petersburg
+    fallbackVideoIds: [
+      'w_Dg2vC0tUE', // Nevskiy Avenue & Gostiny Dvor, St. Petersburg
+      'byKS0r0Skn0', // Griboedov Canal, St. Petersburg
+      'RDchI1SLh4Q', // Nevskiy Ave & Sadovaya St, St. Petersburg
+      'dhVzWNos718', // Pionerskaya / Ispytateley Ave, St. Petersburg
+      'jc3NRsILvr4', // Russian Cruiser Aurora, St. Petersburg
+      'kjem5-kanuc', // Senate Square & Bronze Horseman, St. Petersburg
+    ],
+  },
+  {
+    id: 'tehran-iran',
+    city: 'Tehran / Iran',
+    country: 'Iran',
+    region: 'middle-east',
+    fallbackVideoId: 'q1NR5q9tZd0', // Intel Cams OSINT - Live Tehran, Isfahan & Middle East Multi-Cam
+    fallbackVideoIds: [
+      'fn_ZWTr0Tb8', // InquizeX - Live Iran & Middle East HD Multi-Cam
+      'jC8_C4yGHas', // Source Global News - 24/7 Multiple Cameras in Iran & Middle East
+      'j_IhDFlxjho', // OSINT Collective - Live Real-Time Iran - Israel Camera Feeds
+    ],
+  },
+  {
+    id: 'kyiv-ukraine',
+    city: 'Kyiv / Ukraine',
+    country: 'Ukraine',
+    region: 'europe',
+    fallbackVideoId: 'mTEqaZj2aho', // InquizeX - Live HD Multi-Cam (Kyiv, Kharkiv, Zaporizhzhia, Sumy, Donetsk)
+    fallbackVideoIds: [
+      'IcZ-7sFi1HM', // Intel Cams OSINT - Real-Time Skyline Cameras (Kyiv, Kharkiv, Donetsk, Sumy)
+      'c71XKAmyI1Q', // Source Global News - 24/7 Multiple Live Cameras of Ukraine
+      'D86EYZ2djiw', // OSINT Collective - 24/7 Real-Time Ukraine CCTV Cameras
+      'e2gC37ILQmk', // TVL Trzcianka - Ukraine Live Cam (Kyiv, Odesa, Kharkiv, Dnipro, Donetsk)
+    ],
+  },
   {
     id: 'jerusalem',
     city: 'Jerusalem',
@@ -30,6 +71,8 @@ const WEBCAM_FEEDS: WebcamFeed[] = [
       'zp6LNSoq000', // Western Wall, Temple Archaeological Park
     ],
   },
+
+  // Middle East
   {
     id: 'mecca',
     city: 'Mecca',
@@ -45,6 +88,23 @@ const WEBCAM_FEEDS: WebcamFeed[] = [
   },
 
   // Europe
+  {
+    id: 'moscow',
+    city: 'Moscow',
+    country: 'Russia',
+    region: 'europe',
+    fallbackVideoId: 'mFOFyCzV8wM', // Live Camera Novokosino, Moscow, Russia
+  },
+  {
+    id: 'perm-russia',
+    city: 'Perm / Solikamsk',
+    country: 'Russia',
+    region: 'europe',
+    fallbackVideoId: '_6thFzLFy2E', // Perm Fairground Live PTZ Camera, Perm, Russia
+    fallbackVideoIds: [
+      'N7Qr7B43jig', // Solikamsk Street Intersection Live Camera, Perm Krai, Russia
+    ],
+  },
   {
     id: 'london',
     city: 'London',
@@ -90,17 +150,6 @@ const WEBCAM_FEEDS: WebcamFeed[] = [
       'b_mKk1uL6ZI', // Live Webcam Palma de Mallorca - Paseo Marítimo
       'g6Y8HM9AVnA', // Mallorca Webcam LIVE Magaluf Beach & Punta Ballena
       'SCXirfESCck', // Mallorca Webcam Magaluf/Palmanova Playa Son Maties
-    ],
-  },
-  {
-    id: 'st-petersburg',
-    city: 'St. Petersburg',
-    country: 'Russia',
-    region: 'europe',
-    fallbackVideoId: 'CjtIYbmVfck', // Palace Bridge 4K, Saint Petersburg
-    fallbackVideoIds: [
-      'eqJf0FloKyQ', // Neva River Palace Bridge
-      'c6E86ojXhNs', // St. Petersburg Pavlov Sky
     ],
   },
 

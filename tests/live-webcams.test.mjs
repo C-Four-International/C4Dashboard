@@ -193,6 +193,51 @@ describe('Live Webcams Geographic Accuracy and Feed Verification', () => {
     assert.ok(!meccaSection.includes('uFBt3KHGApI'), 'Must NOT include private/dead stream uFBt3KHGApI');
   });
 
+  it('configures verified live webcams and backups for Russia, Ukraine, and Iran with strict geographic accuracy', () => {
+    // Iran
+    const iranSection = panelTs.substring(panelTs.indexOf("id: 'tehran-iran'"), panelTs.indexOf("id: 'tehran-iran'") + 450);
+    assert.ok(panelTs.includes("id: 'tehran-iran'"), 'Tehran / Iran feed must exist');
+    assert.ok(iranSection.includes("fallbackVideoId: 'q1NR5q9tZd0'"), 'Iran primary must be Intel Cams OSINT live feed');
+    assert.ok(iranSection.includes("'fn_ZWTr0Tb8'"), 'Iran must include InquizeX fallback');
+    assert.ok(iranSection.includes("'jC8_C4yGHas'"), 'Iran must include Source Global News fallback');
+    assert.ok(iranSection.includes("'j_IhDFlxjho'"), 'Iran must include OSINT Collective fallback');
+
+    // Ukraine
+    const ukraineSection = panelTs.substring(panelTs.indexOf("id: 'kyiv-ukraine'"), panelTs.indexOf("id: 'kyiv-ukraine'") + 650);
+    assert.ok(panelTs.includes("id: 'kyiv-ukraine'"), 'Kyiv / Ukraine feed must exist');
+    assert.ok(ukraineSection.includes("fallbackVideoId: 'mTEqaZj2aho'"), 'Ukraine primary must be InquizeX live multi-cam');
+    assert.ok(ukraineSection.includes("'IcZ-7sFi1HM'"), 'Ukraine must include Intel Cams OSINT fallback');
+    assert.ok(ukraineSection.includes("'c71XKAmyI1Q'"), 'Ukraine must include Source Global News fallback');
+    assert.ok(ukraineSection.includes("'D86EYZ2djiw'"), 'Ukraine must include OSINT Collective fallback');
+    assert.ok(ukraineSection.includes("'e2gC37ILQmk'"), 'Ukraine must include TVL Trzcianka fallback');
+
+    // Russia (St. Petersburg, Moscow, Perm / Solikamsk)
+    const stPeteSection = panelTs.substring(panelTs.indexOf("id: 'st-petersburg'"), panelTs.indexOf("id: 'st-petersburg'") + 600);
+    assert.ok(stPeteSection.includes("fallbackVideoId: 'CjtIYbmVfck'"), 'St. Petersburg must include Palace Bridge');
+    assert.ok(stPeteSection.includes("'w_Dg2vC0tUE'"), 'St. Petersburg must include Nevskiy Ave Gostiny Dvor');
+    assert.ok(stPeteSection.includes("'byKS0r0Skn0'"), 'St. Petersburg must include Griboedov Canal');
+    assert.ok(!stPeteSection.includes('eqJf0FloKyQ'), 'St. Petersburg must NOT include dead stream eqJf0FloKyQ');
+    assert.ok(!stPeteSection.includes('c6E86ojXhNs'), 'St. Petersburg must NOT include dead stream c6E86ojXhNs');
+
+    const moscowSection = panelTs.substring(panelTs.indexOf("id: 'moscow'"), panelTs.indexOf("id: 'moscow'") + 250);
+    assert.ok(moscowSection.includes("fallbackVideoId: 'mFOFyCzV8wM'"), 'Moscow must include Novokosino live cam');
+    assert.ok(!moscowSection.includes('uzugYoG9Wyo'), 'Moscow must NOT include pre-recorded study/relax loop');
+    assert.ok(!moscowSection.includes('w_Dg2vC0tUE'), 'Moscow must NOT cross-mix St. Petersburg streams');
+
+    const permSection = panelTs.substring(panelTs.indexOf("id: 'perm-russia'"), panelTs.indexOf("id: 'perm-russia'") + 350);
+    assert.ok(permSection.includes("fallbackVideoId: '_6thFzLFy2E'"), 'Perm / Solikamsk must include Perm Fairground PTZ');
+    assert.ok(permSection.includes("'N7Qr7B43jig'"), 'Perm / Solikamsk must include Solikamsk street cam');
+
+    // Verify first 4 default feeds under the "All" tab are Russia, Iran, Ukraine, and Israel
+    const feedsBlock = panelTs.substring(panelTs.indexOf('const WEBCAM_FEEDS'), panelTs.indexOf('const MAX_GRID_CELLS'));
+    const orderedIds = [...feedsBlock.matchAll(/id:\s*'([^']+)'/g)].map((m) => m[1]);
+    assert.deepEqual(
+      orderedIds.slice(0, 4),
+      ['st-petersburg', 'tehran-iran', 'kyiv-ukraine', 'jerusalem'],
+      'First 4 default webcams on page load under "All" tab must be Russia, Iran, Ukraine, and Israel'
+    );
+  });
+
   it('ensures New Orleans fallbacks are strictly located in New Orleans and excludes Tennessee', () => {
     assert.ok(panelTs.includes("id: 'new-orleans'"), 'New Orleans feed must exist');
     assert.ok(panelTs.includes("'QxFFjXu_zqs'"), 'Must include Bourbon Street Balcony');
