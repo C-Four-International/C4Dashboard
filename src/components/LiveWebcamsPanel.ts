@@ -35,10 +35,12 @@ const WEBCAM_FEEDS: WebcamFeed[] = [
     city: 'Mecca',
     country: 'Saudi Arabia',
     region: 'middle-east',
-    fallbackVideoId: '9Bmair0q8Ss', // Makkah Live Kaaba View
+    fallbackVideoId: 'IsJTAdC3-Jw', // Saudi Quran TV Official - Makkah Live (Al-Masjid al-Haram)
     fallbackVideoIds: [
-      '0R1KE0wxDe8', // Makkah Live Haram Plaza
-      'uFBt3KHGApI', // Mecca Live 4K
+      '0_NhTJXFGnM', // Makkah Live HD - Kaaba & Haram View
+      'C9dwTGXmOw8', // Makkah Live - Al-Masjid al-Haram 24/7
+      'rONwEZBP0S8', // Makkah Live - Saudi Quran Channel 24/7
+      'PTdySADKiJk', // Makkah Live - Haram Plaza 24/7
     ],
   },
 

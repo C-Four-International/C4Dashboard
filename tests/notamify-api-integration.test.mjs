@@ -10,6 +10,8 @@ import handler, {
   extractCoordinates,
   classifyNotamType,
   normalizeNotamifyNotams,
+  isNotamActive,
+  filterActiveNotams,
   ICAO_COORDINATES,
   NOTAM_CACHE_TTL_HOURS,
   CACHE_MAX_AGE_SEC,
@@ -322,5 +324,42 @@ describe('Notamify API Edge Endpoint Request Handling', () => {
     // Verify client service circuit breaker TTL
     const notamsSrc = readSrc('src/services/notams.ts');
     assert.ok(notamsSrc.includes('18 * 60 * 60 * 1000'), 'Client circuit breaker must use 18-hour TTL');
+  });
+
+  it('filters out expired/stale and cancelled NOTAMs while retaining active and PERM notices', async () => {
+    const now = Date.parse('2026-11-30T18:00:00Z');
+    const sample = [
+      { id: 'active-1', notamNumber: '!FDC 4/1001', effectiveEnd: '2026-12-05T00:00:00Z', reason: 'Active TFR' },
+      { id: 'expired-1', notamNumber: '!FDC 4/1002', effectiveEnd: '2026-11-20T23:59:59Z', reason: 'Expired VIP TFR' },
+      { id: 'cancelled-1', notamNumber: 'A1234/26 NOTAMC', effectiveEnd: '2026-12-10T00:00:00Z', reason: 'NOTAMC cancelling A1200/26' },
+      { id: 'perm-1', notamNumber: 'P-56', effectiveEnd: 'PERM', reason: 'Permanent Prohibited Area' },
+      { id: 'inactive-1', notamNumber: 'R-2508', status: 'EXPIRED', effectiveEnd: '2026-12-10T00:00:00Z', reason: 'Expired status' },
+    ];
+
+    assert.equal(isNotamActive(sample[0], now), true);
+    assert.equal(isNotamActive(sample[1], now), false);
+    assert.equal(isNotamActive(sample[2], now), false);
+    assert.equal(isNotamActive(sample[3], now), true);
+    assert.equal(isNotamActive(sample[4], now), false);
+
+    const active = filterActiveNotams(sample, now);
+    assert.deepEqual(active.map((n) => n.id), ['active-1', 'perm-1']);
+
+    // Verify handler never returns expired NOTAMs
+    const req = new Request('http://localhost/api/notams?fresh=1', { method: 'GET' });
+    const res = await handler(req);
+    const returned = await res.json();
+    assert.ok(returned.length > 0);
+    for (const item of returned) {
+      assert.equal(isNotamActive(item, Date.now()), true, `Returned NOTAM ${item.id} must be active, got effectiveEnd=${item.effectiveEnd}`);
+    }
+
+    // Verify client service & map renderers enforce active filtering
+    const serviceSrc = readSrc('src/services/notams.ts');
+    const deckSrc = readSrc('src/components/DeckGLMap.ts');
+    const mapSrc = readSrc('src/components/Map.ts');
+    assert.ok(serviceSrc.includes('export function filterActiveNotams('), 'Client service must export filterActiveNotams');
+    assert.ok(deckSrc.includes('filterActiveNotams(this.notams)'), 'DeckGLMap must filter expired NOTAMs before rendering');
+    assert.ok(mapSrc.includes('filterActiveNotams(this.notams)'), 'Map must filter expired NOTAMs before rendering');
   });
 });

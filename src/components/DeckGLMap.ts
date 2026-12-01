@@ -50,7 +50,7 @@ import {
 } from '@/services/aqi';
 import { calculateRegionalThreats } from '@/services/aggregate-threat';
 import type { AirportDelayAlert } from '@/services/aviation';
-import { type FaaNotam, getNotamColor } from '@/services/notams';
+import { type FaaNotam, getNotamColor, filterActiveNotams } from '@/services/notams';
 import type { DisplacementFlow } from '@/services/displacement';
 import type { Earthquake } from '@/services/earthquakes';
 import type { ClimateAnomaly } from '@/services/climate';
@@ -1643,9 +1643,10 @@ export class DeckGLMap {
     }
 
     // FAA NOTAMs layer (temporary flight restrictions, restricted, danger, prohibited, MOAs, closures)
-    if (mapLayers.flights && this.notams.length > 0) {
-      console.log(`[DeckGLMap] Adding notams-layer to deck.gl with ${this.notams.length} restrictions`);
-      layers.push(this.createNotamsLayer(this.notams));
+    const activeNotams = filterActiveNotams(this.notams);
+    if (mapLayers.flights && activeNotams.length > 0) {
+      console.log(`[DeckGLMap] Adding notams-layer to deck.gl with ${activeNotams.length} restrictions`);
+      layers.push(this.createNotamsLayer(activeNotams));
     }
 
     // Protests layer (Supercluster-based deck.gl layers)
@@ -6393,8 +6394,9 @@ export class DeckGLMap {
   }
 
   public setNotams(notams: FaaNotam[]): void {
-    console.log(`[DeckGLMap] setNotams called with ${notams.length} NOTAMs (flights layer enabled: ${Boolean(this.state.layers.flights)})`);
-    this.notams = notams;
+    const activeNotams = filterActiveNotams(notams);
+    console.log(`[DeckGLMap] setNotams called with ${activeNotams.length} active NOTAMs (flights layer enabled: ${Boolean(this.state.layers.flights)})`);
+    this.notams = activeNotams;
     this.render();
   }
 

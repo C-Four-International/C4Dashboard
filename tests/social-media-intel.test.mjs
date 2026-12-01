@@ -447,4 +447,28 @@ describe('Social Media Intel - Fluid Active CPU & Performance Optimizations', ()
   });
 });
 
+describe('Social Media Intel - Automatic Reload When Stale on Page Load', () => {
+  it('checks staleness against server cachedUntil/generatedAt and triggers automatic reload on page load', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve, dirname } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const __dirname = dirname(fileURLToPath(import.meta.url));
+
+    const serviceSrc = readFileSync(resolve(__dirname, '../src/services/social-intel.ts'), 'utf-8');
+    const panelSrc = readFileSync(resolve(__dirname, '../src/components/SocialMediaIntelPanel.ts'), 'utf-8');
+    const apiSrc = readFileSync(resolve(__dirname, '../api/social-intel.js'), 'utf-8');
+
+    assert.ok(serviceSrc.includes('export function isSocialIntelDataStale('), 'Service must export isSocialIntelDataStale');
+    assert.ok(serviceSrc.includes('export function getCachedSocialIntelBriefings('), 'Service must export getCachedSocialIntelBriefings');
+    assert.ok(serviceSrc.includes("cache: 'no-cache'"), 'Service fetch must bypass browser HTTP disk cache');
+    assert.ok(serviceSrc.includes('expiresAt = Math.min(expiresAt, cachedUntilMs)'), 'Stored cache must anchor expiry to server cachedUntil');
+
+    assert.ok(panelSrc.includes('if (isSocialIntelDataStale(cached))'), 'Panel init must detect stale cached data on page load');
+    assert.ok(panelSrc.includes('await this.loadData(true);'), 'Panel must automatically force-reload when stale on page load');
+    assert.ok(panelSrc.includes('if (!forceRefresh && isSocialIntelDataStale(data))'), 'Panel loadData must auto-retry live refresh if server returns stale fallback');
+
+    assert.ok(apiSrc.includes('getRemainingCacheSeconds('), 'API must enforce remaining TTL from cachedUntil/generatedAt on cache hits');
+  });
+});
+
 

@@ -73,6 +73,39 @@ export function getNotamColor(type: NotamType): NotamColorConfig {
   return NOTAM_COLOR_MAP[type] || NOTAM_COLOR_MAP.tfr;
 }
 
+const PERMANENT_END_PATTERNS = /^(perm|permanent|ufn|until further notice|indefinite|none)$/i;
+
+/**
+ * Returns true if a NOTAM is currently active (not expired and not a cancellation notice).
+ */
+export function isNotamActive(notam: FaaNotam, now = Date.now()): boolean {
+  if (!notam) return false;
+
+  if (/\bNOTAMC\b/i.test(notam.notamNumber || '') || /\bNOTAMC\b/i.test(notam.reason || '')) {
+    return false;
+  }
+
+  if (notam.effectiveEnd) {
+    const trimmed = String(notam.effectiveEnd).trim();
+    if (!PERMANENT_END_PATTERNS.test(trimmed)) {
+      const endMs = Date.parse(trimmed);
+      if (Number.isFinite(endMs) && endMs <= now) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Filters out expired/stale NOTAMs so only active airspace restrictions are displayed.
+ */
+export function filterActiveNotams(notams: FaaNotam[], now = Date.now()): FaaNotam[] {
+  if (!Array.isArray(notams)) return [];
+  return notams.filter((n) => isNotamActive(n, now));
+}
+
 // 18-hour circuit breaker cache TTL (18 * 60 * 60 * 1000 ms = 64,800,000 ms)
 // Guarantees <= 41 requests per 31-day month, strictly staying under the 50 requests/month limit
 export const NOTAMS_CACHE_TTL_MS = 18 * 60 * 60 * 1000;
@@ -92,8 +125,9 @@ const notamsCircuitBreaker = createCircuitBreaker<FaaNotam[]>({
 });
 
 /**
- * Fetches FAA / international NOTAMs using Notamify API via the /api/notams endpoint with 6-hour caching.
+ * Fetches FAA / international NOTAMs using Notamify API via the /api/notams endpoint with 18-hour caching.
  * Supports querying by ICAO location codes (up to 5) or coordinates proximity.
+ * Automatically filters out any expired/stale NOTAMs from both cache and live responses.
  */
 export async function fetchFaaNotams(
   optionsOrForceRefresh: boolean | FetchNotamsOptions = false
@@ -112,7 +146,13 @@ export async function fetchFaaNotams(
 
   const cached = notamsCircuitBreaker.getCached();
   if (cached && !options.forceRefresh) {
-    console.log(`[NOTAMs] Serving ${cached.length} NOTAMs directly from circuit breaker cache (TTL: 18h)`);
+    const activeCached = filterActiveNotams(cached);
+    if (cached.length > 0 && activeCached.length === 0) {
+      console.log('[NOTAMs] All cached NOTAMs have expired - clearing cache to fetch fresh data');
+      notamsCircuitBreaker.clearCache();
+    } else {
+      console.log(`[NOTAMs] Serving ${activeCached.length} active NOTAMs directly from circuit breaker cache (TTL: 18h)`);
+    }
   }
 
   const fetcher = async (): Promise<FaaNotam[]> => {
@@ -132,6 +172,7 @@ export async function fetchFaaNotams(
     console.log(`[NOTAMs] Requesting NOTAMs from endpoint: ${url}`);
 
     const response = await fetch(url, {
+      cache: 'no-cache',
       headers: {
         'Accept': 'application/json',
       },
@@ -145,12 +186,13 @@ export async function fetchFaaNotams(
     }
 
     const data = await response.json();
-    const count = Array.isArray(data) ? data.length : 0;
-    console.log(`[NOTAMs] Successfully parsed ${count} NOTAM airspace restriction features`);
-    return Array.isArray(data) ? (data as FaaNotam[]) : [];
+    const active = Array.isArray(data) ? filterActiveNotams(data as FaaNotam[]) : [];
+    console.log(`[NOTAMs] Successfully parsed ${active.length} active NOTAM airspace restriction features`);
+    return active;
   };
 
-  const notams = await notamsCircuitBreaker.execute(fetcher, []);
-  console.log(`[NOTAMs] Returning ${notams.length} NOTAMs (circuit breaker status: ${notamsCircuitBreaker.getStatus()})`);
-  return notams;
+  const rawNotams = await notamsCircuitBreaker.execute(fetcher, []);
+  const activeNotams = filterActiveNotams(rawNotams);
+  console.log(`[NOTAMs] Returning ${activeNotams.length} active NOTAMs (circuit breaker status: ${notamsCircuitBreaker.getStatus()})`);
+  return activeNotams;
 }

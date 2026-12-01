@@ -5,6 +5,8 @@ import { replaceChildren, rawHtml } from '@/utils/dom-utils';
 import { t, getCurrentLanguage } from '@/services/i18n';
 import {
   fetchSocialIntelBriefings,
+  getCachedSocialIntelBriefings,
+  isSocialIntelDataStale,
   type SocialIntelBriefing,
   type SocialSourcePost,
   type SocialIntelResponse,
@@ -33,11 +35,39 @@ export class SocialMediaIntelPanel extends Panel {
   }
 
   private async init(): Promise<void> {
-    await this.loadData();
+    const cached = getCachedSocialIntelBriefings(true);
+    if (cached && cached.briefings && cached.briefings.length > 0) {
+      this.responseMeta = cached;
+      this.briefings = cached.briefings;
+      this.setCount(this.briefings.length);
+      this.setDataBadge('cached');
+      this.render();
+
+      // If cached data is stale on page load, automatically trigger a live reload in the background
+      if (isSocialIntelDataStale(cached)) {
+        await this.loadData(true);
+      }
+      return;
+    }
+
+    await this.loadData(false);
   }
 
   public async refresh(): Promise<void> {
     await this.loadData(true);
+  }
+
+  private formatRelativeFreshness(isoDate: string | undefined, fallback: string): string {
+    if (!isoDate) return fallback;
+    const ts = Date.parse(isoDate);
+    if (!Number.isFinite(ts)) return fallback;
+    const diffMins = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+    if (diffMins < 1) return 'Just now';
+    if (diffMins < 60) return `${diffMins}m ago`;
+    const diffHrs = Math.floor(diffMins / 60);
+    if (diffHrs < 24) return `${diffHrs}h ago`;
+    const diffDays = Math.floor(diffHrs / 24);
+    return `${diffDays}d ago`;
   }
 
   public override showLoading(message = t('components.socialIntel.loading') || 'Correlating OSINT and breaking news...'): void {
@@ -73,12 +103,31 @@ export class SocialMediaIntelPanel extends Panel {
     }
 
     try {
-      const data = await fetchSocialIntelBriefings(forceRefresh);
+      let data = await fetchSocialIntelBriefings(forceRefresh);
+
+      // If initial load returned stale or degraded server data, automatically retry with a forced live refresh
+      if (!forceRefresh && isSocialIntelDataStale(data)) {
+        if (data.briefings && data.briefings.length > 0) {
+          this.responseMeta = data;
+          this.briefings = data.briefings;
+          this.setCount(this.briefings.length);
+          this.setDataBadge('cached');
+          this.render();
+          const btn = this.content.querySelector('#social-intel-refresh-btn');
+          if (btn) btn.classList.add('loading');
+        }
+        const freshData = await fetchSocialIntelBriefings(true);
+        if (freshData.briefings && freshData.briefings.length > 0) {
+          data = freshData;
+          forceRefresh = true;
+        }
+      }
+
       this.responseMeta = data;
       this.briefings = data.briefings || [];
       this.setCount(this.briefings.length);
 
-      const cacheState = forceRefresh ? 'live' : 'cached';
+      const cacheState = (forceRefresh && !isSocialIntelDataStale(data)) ? 'live' : 'cached';
       this.setDataBadge(cacheState);
 
       this.render();
@@ -307,7 +356,7 @@ export class SocialMediaIntelPanel extends Panel {
         <div class="social-intel-card-header">
           <div class="social-card-meta-left">
             <span class="social-freshness-dot"></span>
-            <span class="social-freshness-text" title="Generated ${escapeHtml(b.createdAt)}">${escapeHtml(b.freshness)}</span>
+            <span class="social-freshness-text" title="Generated ${escapeHtml(b.createdAt)}">${escapeHtml(this.formatRelativeFreshness(b.createdAt, b.freshness))}</span>
             <span class="social-wordcount-chip">${b.wordCount} words</span>
           </div>
           <div class="social-card-meta-right">
@@ -366,7 +415,7 @@ export class SocialMediaIntelPanel extends Panel {
                       <span class="social-source-author">${escapeHtml(s.author)}</span>
                     </div>
                     <div class="social-source-right">
-                      <span class="social-source-freshness">${escapeHtml(s.freshness)}</span>
+                      <span class="social-source-freshness">${escapeHtml(this.formatRelativeFreshness(s.publishedAt, s.freshness))}</span>
                       <a
                         href="${sanitizeUrl(s.url)}"
                         target="_blank"

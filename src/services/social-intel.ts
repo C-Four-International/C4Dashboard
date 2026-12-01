@@ -94,10 +94,13 @@ export interface SocialIntelResponse {
     bluesky: string[];
     telegram: string[];
   };
+  warning?: string;
+  isStale?: boolean;
 }
 
 const STORAGE_CACHE_KEY = 'worldmonitor:social-intel:cache:v1';
-const CACHE_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours
+export const SOCIAL_INTEL_CACHE_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours
+const CACHE_TTL_MS = SOCIAL_INTEL_CACHE_TTL_MS;
 
 const defaultEmptyResponse: SocialIntelResponse = {
   briefings: [],
@@ -118,15 +121,48 @@ const socialIntelCircuitBreaker = createCircuitBreaker<SocialIntelResponse>({
   maxFailures: 3,
   cooldownMs: 60_000,
   cacheTtlMs: CACHE_TTL_MS,
-  persistCache: true,
+  persistCache: false,
 });
+
+/**
+ * Determines whether a SocialIntelResponse is stale based on its actual server timestamps
+ * (`cachedUntil`, `generatedAt`) or degraded/empty state.
+ */
+export function isSocialIntelDataStale(
+  data: SocialIntelResponse | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!data || !Array.isArray(data.briefings) || data.briefings.length === 0) {
+    return true;
+  }
+  if (data.isStale || data.warning) {
+    return true;
+  }
+
+  const cachedUntilMs = data.cachedUntil ? Date.parse(data.cachedUntil) : NaN;
+  if (Number.isFinite(cachedUntilMs)) {
+    return now >= cachedUntilMs;
+  }
+
+  const generatedAtMs = data.generatedAt ? Date.parse(data.generatedAt) : NaN;
+  if (Number.isFinite(generatedAtMs)) {
+    return now - generatedAtMs >= CACHE_TTL_MS;
+  }
+
+  return true;
+}
 
 function getStoredCache(allowStale = false): SocialIntelResponse | null {
   try {
     const raw = localStorage.getItem(STORAGE_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { data: SocialIntelResponse; expiresAt: number };
-    if (allowStale || (parsed.expiresAt && parsed.expiresAt > Date.now())) {
+    if (!parsed?.data) return null;
+    if (allowStale) {
+      return parsed.data;
+    }
+    const withinExpiry = Boolean(parsed.expiresAt && parsed.expiresAt > Date.now());
+    if (withinExpiry && !isSocialIntelDataStale(parsed.data)) {
       return parsed.data;
     }
   } catch {
@@ -135,11 +171,27 @@ function getStoredCache(allowStale = false): SocialIntelResponse | null {
   return null;
 }
 
+export function getCachedSocialIntelBriefings(allowStale = true): SocialIntelResponse | null {
+  return getStoredCache(allowStale);
+}
+
 function setStoredCache(data: SocialIntelResponse): void {
   try {
+    // Anchor expiry to the server's actual cachedUntil / generatedAt timestamp
+    // so stale or near-expiry responses are never extended for another full 3h TTL.
+    const now = Date.now();
+    const cachedUntilMs = data.cachedUntil ? Date.parse(data.cachedUntil) : NaN;
+    const generatedAtMs = data.generatedAt ? Date.parse(data.generatedAt) : NaN;
+    let expiresAt = now + CACHE_TTL_MS;
+    if (Number.isFinite(cachedUntilMs)) {
+      expiresAt = Math.min(expiresAt, cachedUntilMs);
+    } else if (Number.isFinite(generatedAtMs)) {
+      expiresAt = Math.min(expiresAt, generatedAtMs + CACHE_TTL_MS);
+    }
+
     const payload = {
       data,
-      expiresAt: Date.now() + CACHE_TTL_MS,
+      expiresAt,
     };
     localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(payload));
   } catch {
@@ -151,19 +203,23 @@ export async function fetchSocialIntelBriefings(forceRefresh = false): Promise<S
   if (forceRefresh) {
     socialIntelCircuitBreaker.clearCache();
   } else {
-    // Check client storage cache (valid for 3 hours)
+    // Check client storage cache (must be both unexpired and non-stale by server timestamps)
     const cached = getStoredCache(false);
     if (cached && cached.briefings && cached.briefings.length > 0) {
       return cached;
     }
+    // Local cache is missing or stale — clear circuit breaker cache so it fetches fresh from server
+    socialIntelCircuitBreaker.clearCache();
   }
 
   return socialIntelCircuitBreaker.execute(async () => {
     const url = `/api/social-intel${forceRefresh ? '?fresh=1' : ''}`;
     try {
       const res = await fetch(url, {
+        cache: 'no-cache',
         headers: {
           'Accept': 'application/json',
+          ...(forceRefresh ? { 'Cache-Control': 'no-cache' } : {}),
         },
         signal: AbortSignal.timeout(12000),
       });
@@ -173,13 +229,18 @@ export async function fetchSocialIntelBriefings(forceRefresh = false): Promise<S
         const stale = getStoredCache(true);
         if (stale && stale.briefings && stale.briefings.length > 0) {
           console.warn(`[SocialIntel] HTTP ${res.status} received, serving stale cached briefings.`);
-          return stale;
+          return { ...stale, isStale: true };
         }
         throw new Error(`Social intel service error: HTTP ${res.status}`);
       }
 
       const data = (await res.json()) as SocialIntelResponse;
-      if (data && Array.isArray(data.briefings) && data.briefings.length > 0) {
+      const cacheHeader = (res.headers.get('X-Cache-Status') || '').toUpperCase();
+      if (cacheHeader.includes('STALE') || cacheHeader.includes('DEGRADED')) {
+        data.isStale = true;
+      }
+
+      if (data && Array.isArray(data.briefings) && data.briefings.length > 0 && !data.isStale) {
         setStoredCache(data);
       }
       return data;
@@ -188,7 +249,7 @@ export async function fetchSocialIntelBriefings(forceRefresh = false): Promise<S
       const stale = getStoredCache(true);
       if (stale && stale.briefings && stale.briefings.length > 0) {
         console.warn('[SocialIntel] Fetch failed, serving stale cached briefings:', err);
-        return stale;
+        return { ...stale, isStale: true };
       }
       throw err;
     }

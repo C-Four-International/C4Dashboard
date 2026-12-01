@@ -736,6 +736,74 @@ export function normalizeNotamifyNotams(rawItems) {
 
 export const normalizeDipNotams = normalizeNotamifyNotams;
 
+const PERMANENT_END_PATTERNS = /^(perm|permanent|ufn|until further notice|indefinite|none)$/i;
+
+/**
+ * Returns true if a NOTAM has not expired and is not cancelled.
+ * Permanent/UFN NOTAMs remain active; NOTAMs with a valid effectiveEnd <= now are stale and excluded.
+ */
+export function isNotamActive(notam, now = Date.now()) {
+  if (!notam) return false;
+
+  const status = String(notam.status || '').toUpperCase();
+  if (status === 'EXPIRED' || status === 'CANCELLED' || status === 'CANCELED' || status === 'INACTIVE') {
+    return false;
+  }
+  if (notam.is_active === false || notam.isActive === false) {
+    return false;
+  }
+
+  const numberStr = String(notam.notamNumber || notam.notam_number || '');
+  const reasonStr = String(notam.reason || notam.icao_message || '');
+  if (/\bNOTAMC\b/i.test(numberStr) || /\bNOTAMC\b/i.test(reasonStr)) {
+    return false;
+  }
+
+  const rawEnd = notam.effectiveEnd || notam.ends_at || notam.endTime;
+  if (rawEnd) {
+    const trimmed = String(rawEnd).trim();
+    if (!PERMANENT_END_PATTERNS.test(trimmed)) {
+      const endMs = Date.parse(trimmed);
+      if (Number.isFinite(endMs) && endMs <= now) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Filters out expired/stale or cancelled NOTAMs.
+ */
+export function filterActiveNotams(notams, now = Date.now()) {
+  if (!Array.isArray(notams)) return [];
+  return notams.filter((n) => isNotamActive(n, now));
+}
+
+/**
+ * Generates active rolling effective windows for the baseline fallback catalog
+ * so fallback NOTAMs are never served with expired historical timestamps.
+ */
+function getActiveBaselineNotams(now = Date.now()) {
+  const todayStart = new Date(now);
+  todayStart.setUTCHours(0, 0, 0, 0);
+  const startIso = todayStart.toISOString();
+  const endOfYearIso = `${todayStart.getUTCFullYear()}-12-31T23:59:59Z`;
+
+  return BASELINE_NOTAMS.map((item) => {
+    const isPermanent = item.type === 'prohibited';
+    const rollingEndIso = isPermanent
+      ? endOfYearIso
+      : new Date(todayStart.getTime() + 14 * 86400000 - 1000).toISOString();
+    return {
+      ...item,
+      effectiveStart: isPermanent ? `${todayStart.getUTCFullYear()}-01-01T00:00:00Z` : startIso,
+      effectiveEnd: rollingEndIso,
+    };
+  });
+}
+
 export default async function handler(req) {
   const corsHeaders = getCorsHeaders(req, 'GET, OPTIONS');
 
@@ -761,19 +829,23 @@ export default async function handler(req) {
   const forceFresh = url.searchParams.get('fresh') === '1';
   const now = Date.now();
 
-  // Serve from edge in-memory cache if fresh within 18-hour window (<= 41 requests/month)
+  // Serve from edge in-memory cache if fresh within 18-hour window (<= 41 requests/month),
+  // always stripping any NOTAMs that have expired since the cache was populated
   if (!forceFresh && cachedNotams && (now - lastCacheTime < CACHE_TTL_MS)) {
-    const ageSec = Math.round((now - lastCacheTime) / 1000);
-    console.log(`[NOTAM Edge] Cache HIT: returning ${cachedNotams.length} cached NOTAMs (age: ${ageSec}s / TTL: ${CACHE_MAX_AGE_SEC}s)`);
-    return new Response(JSON.stringify(cachedNotams), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': `public, max-age=${CACHE_MAX_AGE_SEC}, s-maxage=${CACHE_MAX_AGE_SEC}, stale-while-revalidate=86400`,
-        'X-Cache': 'HIT',
-        ...corsHeaders,
-      },
-    });
+    const activeCached = filterActiveNotams(cachedNotams, now);
+    if (activeCached.length > 0) {
+      const ageSec = Math.round((now - lastCacheTime) / 1000);
+      console.log(`[NOTAM Edge] Cache HIT: returning ${activeCached.length} active cached NOTAMs (age: ${ageSec}s / TTL: ${CACHE_MAX_AGE_SEC}s)`);
+      return new Response(JSON.stringify(activeCached), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': `public, max-age=${CACHE_MAX_AGE_SEC}, s-maxage=${CACHE_MAX_AGE_SEC}, stale-while-revalidate=86400`,
+          'X-Cache': 'HIT',
+          ...corsHeaders,
+        },
+      });
+    }
   }
 
   // Notamify.com API configuration with legacy fallback support
@@ -856,19 +928,21 @@ export default async function handler(req) {
         ? data
         : data?.notams || data?.items || data?.data || data?.features;
       const parsed = normalizeNotamifyNotams(rawList);
-      if (parsed && parsed.length > 0) {
-        notams = parsed;
-        console.log(`[NOTAM Edge] Successfully parsed ${parsed.length} NOTAMs from Notamify upstream`);
+      const activeParsed = filterActiveNotams(parsed, now);
+      if (activeParsed.length > 0) {
+        notams = activeParsed;
+        console.log(`[NOTAM Edge] Successfully parsed ${activeParsed.length} active NOTAMs (${(parsed?.length || 0) - activeParsed.length} expired filtered) from Notamify upstream`);
       }
     }
   } catch (err) {
     console.warn('[NOTAM Edge] Upstream Notamify query note:', err.message);
   }
 
-  // Fallback to our authentic 6-category NOTAM catalog if upstream is unreachable or empty
+  // Fallback to our authentic 6-category NOTAM catalog with active rolling windows if upstream is unreachable or empty
   if (!notams || notams.length === 0) {
-    console.log(`[NOTAM Edge] Using baseline catalog fallback with ${BASELINE_NOTAMS.length} NOTAMs across 6 categories`);
-    notams = BASELINE_NOTAMS;
+    const activeBaseline = getActiveBaselineNotams(now);
+    console.log(`[NOTAM Edge] Using active baseline catalog fallback with ${activeBaseline.length} NOTAMs across 6 categories`);
+    notams = activeBaseline;
   }
 
   // Update in-memory cache

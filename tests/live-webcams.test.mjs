@@ -180,6 +180,19 @@ describe('Live Webcams Seoul and Hong Kong Stream Configuration', () => {
 });
 
 describe('Live Webcams Geographic Accuracy and Feed Verification', () => {
+  it('configures active verified fallbacks for Mecca with multiple independent live streams', () => {
+    const meccaSection = panelTs.substring(panelTs.indexOf("id: 'mecca'"), panelTs.indexOf("id: 'mecca'") + 500);
+    assert.ok(panelTs.includes("id: 'mecca'"), 'Mecca feed must exist');
+    assert.ok(meccaSection.includes("fallbackVideoId: 'IsJTAdC3-Jw'"), 'Must include official Saudi Quran TV Makkah Live primary stream');
+    assert.ok(meccaSection.includes("'0_NhTJXFGnM'"), 'Must include Makkah Live fallback 1');
+    assert.ok(meccaSection.includes("'C9dwTGXmOw8'"), 'Must include Makkah Live fallback 2');
+    assert.ok(meccaSection.includes("'rONwEZBP0S8'"), 'Must include Makkah Live fallback 3');
+    assert.ok(meccaSection.includes("'PTdySADKiJk'"), 'Must include Makkah Live fallback 4');
+    assert.ok(!meccaSection.includes('9Bmair0q8Ss'), 'Must NOT include private/dead stream 9Bmair0q8Ss');
+    assert.ok(!meccaSection.includes('0R1KE0wxDe8'), 'Must NOT include ended stream 0R1KE0wxDe8');
+    assert.ok(!meccaSection.includes('uFBt3KHGApI'), 'Must NOT include private/dead stream uFBt3KHGApI');
+  });
+
   it('ensures New Orleans fallbacks are strictly located in New Orleans and excludes Tennessee', () => {
     assert.ok(panelTs.includes("id: 'new-orleans'"), 'New Orleans feed must exist');
     assert.ok(panelTs.includes("'QxFFjXu_zqs'"), 'Must include Bourbon Street Balcony');

@@ -1223,35 +1223,53 @@ export default async function handler(req) {
       headers: { 'Content-Type': 'application/json', ...corsHeaders },
     });
   }
+function getRemainingCacheSeconds(payload) {
+  if (!payload || !Array.isArray(payload.briefings) || payload.briefings.length === 0) return 0;
+  const now = Date.now();
+  const cachedUntilMs = payload.cachedUntil ? Date.parse(payload.cachedUntil) : NaN;
+  if (Number.isFinite(cachedUntilMs)) {
+    return Math.max(0, Math.floor((cachedUntilMs - now) / 1000));
+  }
+  const generatedAtMs = payload.generatedAt ? Date.parse(payload.generatedAt) : NaN;
+  if (Number.isFinite(generatedAtMs)) {
+    return Math.max(0, Math.floor((generatedAtMs + CACHE_TTL_MS - now) / 1000));
+  }
+  return 0;
+}
+
   const bypassCache = url.searchParams.get('fresh') === '1' || url.searchParams.get('fresh') === 'true';
 
-  // 1. Check in-memory cache (3 hours)
+  // 1. Check in-memory cache (3 hours, validating payload cachedUntil/generatedAt is not stale)
   if (!bypassCache && memoryCache.data && memoryCache.expiresAt > Date.now()) {
-    return new Response(JSON.stringify(memoryCache.data), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}, stale-while-revalidate=1800`,
-        'X-Cache-Status': 'HIT-MEMORY',
-        ...corsHeaders,
-      },
-    });
+    const remainingSec = getRemainingCacheSeconds(memoryCache.data);
+    if (remainingSec > 0) {
+      return new Response(JSON.stringify(memoryCache.data), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': `public, max-age=${remainingSec}, s-maxage=${remainingSec}, stale-while-revalidate=1800`,
+          'X-Cache-Status': 'HIT-MEMORY',
+          ...corsHeaders,
+        },
+      });
+    }
   }
 
-  // 2. Check Upstash Redis cache (3 hours)
+  // 2. Check Upstash Redis cache (3 hours, validating payload cachedUntil/generatedAt is not stale)
   const redisKey = 'worldmonitor:social-intel:briefings:v1';
   if (!bypassCache) {
     const redisCached = await getRedisCache(redisKey);
-    if (redisCached && redisCached.briefings) {
+    const remainingSec = getRemainingCacheSeconds(redisCached);
+    if (redisCached && redisCached.briefings && remainingSec > 0) {
       memoryCache = {
         data: redisCached,
-        expiresAt: Date.now() + Math.min(CACHE_TTL_MS, 300000), // Pop into local memory
+        expiresAt: Math.min(Date.now() + remainingSec * 1000, Date.now() + 300000), // Pop into local memory bounded by true expiry
       };
       return new Response(JSON.stringify(redisCached), {
         status: 200,
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}, stale-while-revalidate=1800`,
+          'Cache-Control': `public, max-age=${remainingSec}, s-maxage=${remainingSec}, stale-while-revalidate=1800`,
           'X-Cache-Status': 'HIT-REDIS',
           ...corsHeaders,
         },

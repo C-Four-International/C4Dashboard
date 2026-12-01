@@ -6,7 +6,7 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { Feature, Geometry } from 'geojson';
 import type { MapLayers, Hotspot, NewsItem, InternetOutage, RelatedAsset, AssetType, AisDisruptionEvent, AisDensityZone, CableAdvisory, RepairShip, SocialUnrestEvent, MilitaryFlight, MilitaryVessel, MilitaryFlightCluster, MilitaryVesselCluster, NaturalEvent, CyberThreat, CableHealthRecord } from '@/types';
 import type { AirportDelayAlert } from '@/services/aviation';
-import { type FaaNotam, getNotamColor } from '@/services/notams';
+import { type FaaNotam, getNotamColor, filterActiveNotams } from '@/services/notams';
 import type { Earthquake } from '@/services/earthquakes';
 import type { TechHubActivity } from '@/services/tech-activity';
 import type { GeoHubActivity } from '@/services/geo-activity';
@@ -2644,9 +2644,10 @@ export class MapComponent {
       });
 
       // FAA NOTAM Airspace Bubbles
-      if (this.notams.length > 0) {
-        console.log(`[Map] Rendering ${this.notams.length} NOTAM markers on SVG map`);
-        this.notams.forEach((notam) => {
+      const activeNotams = filterActiveNotams(this.notams);
+      if (activeNotams.length > 0) {
+        console.log(`[Map] Rendering ${activeNotams.length} NOTAM markers on SVG map`);
+        activeNotams.forEach((notam) => {
           const pos = projection([notam.lon, notam.lat]);
           if (!pos) return;
 
@@ -3854,8 +3855,9 @@ export class MapComponent {
   }
 
   public setNotams(notams: FaaNotam[]): void {
-    console.log(`[Map] setNotams called with ${notams.length} NOTAMs (flights layer enabled: ${Boolean(this.state.layers.flights)})`);
-    this.notams = notams;
+    const activeNotams = filterActiveNotams(notams);
+    console.log(`[Map] setNotams called with ${activeNotams.length} active NOTAMs (flights layer enabled: ${Boolean(this.state.layers.flights)})`);
+    this.notams = activeNotams;
     this.render();
   }
 
