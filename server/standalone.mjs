@@ -398,6 +398,131 @@ async function serveStaticFile(req, res, filePath, urlPath) {
   }
 }
 
+// ── Health Dependency Probing (15s cache to avoid quota/CPU overhead) ────────
+const HEALTH_PROBE_CACHE_MS = 15_000;
+let cachedHealthProbe = null;
+let cachedHealthProbeAt = 0;
+
+async function probeRelayHealth(relayHost, relayPort) {
+  const started = Date.now();
+  const target = `http://${relayHost}:${relayPort}/health`;
+  try {
+    const res = await fetch(target, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(2500),
+    });
+    const latencyMs = Date.now() - started;
+    if (!res.ok) {
+      return { status: 'down', latencyMs, error: `HTTP ${res.status}` };
+    }
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    return {
+      status: 'ok',
+      latencyMs,
+      connected: Boolean(body?.connected),
+      vessels: typeof body?.vessels === 'number' ? body.vessels : undefined,
+      telegramEnabled: body?.telegram?.enabled,
+      telegramItems: typeof body?.telegram?.items === 'number' ? body.telegram.items : undefined,
+      telegramHasError: Boolean(body?.telegram?.hasError),
+    };
+  } catch (err) {
+    return {
+      status: 'down',
+      latencyMs: Date.now() - started,
+      error: err?.message || 'unreachable',
+    };
+  }
+}
+
+async function probeRedisHealth() {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) {
+    return { status: 'unconfigured' };
+  }
+  const started = Date.now();
+  try {
+    const pingUrl = `${url.replace(/\/+$/, '')}/ping`;
+    const res = await fetch(pingUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(2500),
+    });
+    const latencyMs = Date.now() - started;
+    if (!res.ok) {
+      return { status: 'down', latencyMs, error: `HTTP ${res.status}` };
+    }
+    const json = await res.json().catch(() => null);
+    if (json && json.result === 'PONG') {
+      return { status: 'ok', latencyMs };
+    }
+    return { status: 'down', latencyMs, error: 'unexpected ping response' };
+  } catch (err) {
+    return {
+      status: 'down',
+      latencyMs: Date.now() - started,
+      error: err?.message || 'unreachable',
+    };
+  }
+}
+
+export async function checkHealthDependencies({
+  forceFresh = false,
+  routesCount = 0,
+  relayHost = RELAY_HOST,
+  relayPort = RELAY_PORT,
+  distDir = DIST_DIR,
+} = {}) {
+  const now = Date.now();
+  let deps;
+
+  if (!forceFresh && cachedHealthProbe && (now - cachedHealthProbeAt < HEALTH_PROBE_CACHE_MS)) {
+    deps = cachedHealthProbe;
+  } else {
+    const [relay, redis] = await Promise.all([
+      probeRelayHealth(relayHost, relayPort),
+      probeRedisHealth(),
+    ]);
+    const staticDist = {
+      status: fs.existsSync(path.join(distDir, 'index.html')) ? 'ok' : 'missing',
+    };
+    deps = { relay, redis, staticDist };
+    cachedHealthProbe = deps;
+    cachedHealthProbeAt = now;
+  }
+
+  const mem = process.memoryUsage();
+  const allHealthy =
+    deps.relay.status === 'ok' &&
+    (deps.redis.status === 'ok' || deps.redis.status === 'unconfigured') &&
+    deps.staticDist.status === 'ok';
+
+  return {
+    status: allHealthy ? 'ok' : 'degraded',
+    uptime: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+    relay: `${relayHost}:${relayPort}`,
+    web: {
+      status: 'ok',
+      apiRoutes: routesCount,
+      memoryRssMb: Math.round(mem.rss / 1024 / 1024),
+      heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
+    },
+    dependencies: deps,
+  };
+}
+
+export function resetHealthProbeCache() {
+  cachedHealthProbe = null;
+  cachedHealthProbeAt = 0;
+}
+
 // ── Main Server Factory ──────────────────────────────────────────────────────
 export async function createStandaloneServer() {
   const rpcBundle = path.join(API_DIR, '[domain]', 'v1', '[rpc].js');
@@ -420,17 +545,38 @@ export async function createStandaloneServer() {
     const parsedUrl = new URL(rawUrl, `http://${req.headers.host || 'localhost'}`);
     const pathname = parsedUrl.pathname;
 
-    // 1. Health Probe
-    if (pathname === '/health' || pathname === '/api/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        status: 'ok',
-        uptime: Math.round(process.uptime()),
-        timestamp: new Date().toISOString(),
-        relay: `${RELAY_HOST}:${RELAY_PORT}`,
-        envLoadedFrom: envLoadedFrom || 'systemd/environment',
-        allowedOrigins: process.env.ALLOWED_ORIGINS || '(default domain list)',
-      }));
+    // 1. Health Probes (/health, /api/health, /health/dependencies, /api/health/dependencies)
+    if (
+      pathname === '/health' ||
+      pathname === '/api/health' ||
+      pathname === '/health/dependencies' ||
+      pathname === '/api/health/dependencies'
+    ) {
+      const strict =
+        pathname.endsWith('/dependencies') ||
+        parsedUrl.searchParams.get('strict') === '1' ||
+        parsedUrl.searchParams.get('strict') === 'true';
+      const forceFresh =
+        parsedUrl.searchParams.get('fresh') === '1' ||
+        parsedUrl.searchParams.get('fresh') === 'true';
+
+      const payload = await checkHealthDependencies({
+        forceFresh,
+        routesCount: routes.length,
+      });
+
+      const statusCode = strict && payload.status !== 'ok' ? 503 : 200;
+      const headers = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'X-Health-Status': payload.status,
+      };
+      res.writeHead(statusCode, headers);
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(JSON.stringify(payload));
+      }
       return;
     }
 
