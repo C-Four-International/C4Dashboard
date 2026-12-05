@@ -171,6 +171,14 @@ export class PanelLayoutManager implements AppModule {
           <div class="map-resize-handle" id="mapResizeHandle"></div>
         </div>
         <div class="panels-grid" id="panelsGrid"></div>
+        <footer class="dashboard-footer" id="dashboardFooter">
+          <a
+            href="https://donorbox.org/cooperative-contingent-of-concerned-world-citizens-fund-our-movement"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="dashboard-footer-link"
+          >C⁴ Dashboard is community-funded. Please consider a small donation to help maintain service.</a>
+        </footer>
       </div>
     `;
 
