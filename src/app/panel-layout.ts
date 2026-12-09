@@ -19,6 +19,11 @@ import { BETA_MODE } from '@/config/beta';
 import { t } from '@/services/i18n';
 import { getCurrentTheme } from '@/utils';
 import { trackCriticalBannerAction } from '@/services/analytics';
+import {
+  fetchPlatformStatus,
+  PLATFORM_STATUS_PAGE_URL,
+  type PlatformStatusResponse,
+} from '@/services/platform-status';
 
 export interface PanelLayoutCallbacks {
   openCountryStory: (code: string, name: string) => void;
@@ -33,6 +38,9 @@ export class PanelLayoutManager implements AppModule {
   private criticalBannerEl: HTMLElement | null = null;
   private lazyPanelFactories = new Map<string, () => Promise<void>>();
   private readonly applyTimeRangeFilterDebounced: () => void;
+  private platformStatusTimer: ReturnType<typeof setInterval> | null = null;
+  private platformStatusVisibilityHandler: (() => void) | null = null;
+  private platformStatusLastFetchedAt = 0;
 
   constructor(ctx: AppContext, callbacks: PanelLayoutCallbacks) {
     this.ctx = ctx;
@@ -47,6 +55,7 @@ export class PanelLayoutManager implements AppModule {
   }
 
   destroy(): void {
+    this.stopPlatformStatusPolling();
     this.panelDragCleanupHandlers.forEach((cleanup) => cleanup());
     this.panelDragCleanupHandlers = [];
     this.lazyPanelFactories.clear();
@@ -174,6 +183,19 @@ export class PanelLayoutManager implements AppModule {
       </div>
       <footer class="dashboard-footer" id="dashboardFooter">
         <a
+          href="${PLATFORM_STATUS_PAGE_URL}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="dashboard-footer-status"
+          id="platformStatusLink"
+          data-status="loading"
+          title="Checking platform status…"
+          aria-label="Platform Status: Checking…"
+        >
+          <span class="platform-status-dot status-loading" id="platformStatusDot" aria-hidden="true"></span>
+          <span class="platform-status-text">Platform Status</span>
+        </a>
+        <a
           href="https://donorbox.org/cooperative-contingent-of-concerned-world-citizens-fund-our-movement"
           target="_blank"
           rel="noopener noreferrer"
@@ -182,7 +204,60 @@ export class PanelLayoutManager implements AppModule {
       </footer>
     `;
 
+    this.startPlatformStatusPolling();
     await this.createPanels();
+  }
+
+  private startPlatformStatusPolling(): void {
+    this.stopPlatformStatusPolling();
+    void this.refreshPlatformStatus();
+
+    const POLL_INTERVAL_MS = 120_000;
+    const STALE_ON_RESUME_MS = 60_000;
+
+    this.platformStatusTimer = setInterval(() => {
+      if (!document.hidden) {
+        void this.refreshPlatformStatus();
+      }
+    }, POLL_INTERVAL_MS);
+
+    this.platformStatusVisibilityHandler = () => {
+      if (!document.hidden && Date.now() - this.platformStatusLastFetchedAt >= STALE_ON_RESUME_MS) {
+        void this.refreshPlatformStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', this.platformStatusVisibilityHandler);
+  }
+
+  private stopPlatformStatusPolling(): void {
+    if (this.platformStatusTimer !== null) {
+      clearInterval(this.platformStatusTimer);
+      this.platformStatusTimer = null;
+    }
+    if (this.platformStatusVisibilityHandler) {
+      document.removeEventListener('visibilitychange', this.platformStatusVisibilityHandler);
+      this.platformStatusVisibilityHandler = null;
+    }
+  }
+
+  private async refreshPlatformStatus(): Promise<void> {
+    this.platformStatusLastFetchedAt = Date.now();
+    const result = await fetchPlatformStatus();
+    this.applyPlatformStatus(result);
+  }
+
+  private applyPlatformStatus(result: PlatformStatusResponse): void {
+    const link = document.getElementById('platformStatusLink') as HTMLAnchorElement | null;
+    const dot = document.getElementById('platformStatusDot');
+    if (!link || !dot) return;
+
+    dot.className = `platform-status-dot status-${result.status}`;
+    link.dataset.status = result.status;
+    link.title = `Platform Status — ${result.label}`;
+    link.setAttribute('aria-label', `Platform Status: ${result.label}`);
+    if (/^https:\/\//i.test(result.statusPageUrl)) {
+      link.href = result.statusPageUrl;
+    }
   }
 
   renderCriticalBanner(postures: TheaterPostureSummary[]): void {
