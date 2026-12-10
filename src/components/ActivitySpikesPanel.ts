@@ -3,6 +3,11 @@ import { Panel } from './Panel';
 import { escapeHtml } from '@/utils/sanitize';
 import { t } from '@/services/i18n';
 import { getCurrentTheme } from '@/utils';
+import {
+  fetchEamActivityBands,
+  type EamActivityStats,
+  type EamShadedBand,
+} from '@/services/eam-activity';
 
 export type SpikeTheaterId = 'all' | 'east-med' | 'iran-centcom' | 'black-sea' | 'taiwan-scs';
 
@@ -61,6 +66,8 @@ interface SeriesItem {
 }
 
 const REFRESH_INTERVAL_MS = 15 * 60 * 1000; // 15-minute bucket
+const EAM_SYNC_MIN_INTERVAL_MS = 60 * 60 * 1000; // 60-minute EAM poll guard
+const EAM_TOGGLE_STORAGE_KEY = 'wm:activity-spikes:show-eam';
 const TOTAL_BUCKETS = 720; // 180 days (6 months) @ 6-hour buckets
 
 const THEATERS: Record<Exclude<SpikeTheaterId, 'all'>, TheaterSampleConfig> = {
@@ -222,6 +229,13 @@ export class ActivitySpikesPanel extends Panel {
   private modalZoomTransform: d3.ZoomTransform = d3.zoomIdentity;
   private isOvhLiveFeed = false;
 
+  // NEETINTEL HFGCS EAM Shaded Band Overlay State
+  private eamBands: EamShadedBand[] = [];
+  private eamStats: EamActivityStats | null = null;
+  private showEamBands = true;
+  private eamLoading = false;
+  private eamLastSyncAt = 0;
+
   // DOM & Modal References
   private resizeObserver: ResizeObserver | null = null;
   private fullscreenModalEl: HTMLElement | null = null;
@@ -235,10 +249,11 @@ export class ActivitySpikesPanel extends Panel {
       showCount: false,
       trackActivity: true,
       infoTooltip:
-        'Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).',
+        '<strong>Signal Activity Spikes (6mo)</strong><br>Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).<br><br><strong>EAM Shaded Bands:</strong> Toggleable HFGCS Emergency Action Message backdrop (excluding SKYMASTER &amp; Exercise broadcasts). EAM data attribution: <a href="https://github.com/NEETINTEL" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">NEET INTEL</a>.',
     });
 
     this.element.classList.add('panel-wide');
+    this.showEamBands = this.loadEamTogglePreference();
 
     this.themeHandler = () => {
       this.render();
@@ -252,6 +267,7 @@ export class ActivitySpikesPanel extends Panel {
     this.initFallbackData();
     this.render();
     void this.syncTelemetryData();
+    void this.syncEamActivityData();
     this.startAutoRefresh();
   }
 
@@ -374,7 +390,55 @@ export class ActivitySpikesPanel extends Panel {
     this.refreshTimer = setInterval(() => {
       this.lastBucket = Math.floor(Date.now() / REFRESH_INTERVAL_MS);
       void this.syncTelemetryData();
+      if (Date.now() - this.eamLastSyncAt >= EAM_SYNC_MIN_INTERVAL_MS) {
+        void this.syncEamActivityData();
+      }
     }, REFRESH_INTERVAL_MS);
+  }
+
+  private loadEamTogglePreference(): boolean {
+    try {
+      const saved = localStorage.getItem(EAM_TOGGLE_STORAGE_KEY);
+      if (saved === '0' || saved === 'false') return false;
+      if (saved === '1' || saved === 'true') return true;
+    } catch {
+      // Ignore storage failures
+    }
+    return true;
+  }
+
+  private saveEamTogglePreference(enabled: boolean): void {
+    try {
+      localStorage.setItem(EAM_TOGGLE_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  private async syncEamActivityData(): Promise<void> {
+    const now = Date.now();
+    if (this.eamLoading) return;
+    if (this.eamLastSyncAt > 0 && now - this.eamLastSyncAt < EAM_SYNC_MIN_INTERVAL_MS) {
+      return;
+    }
+
+    this.eamLoading = true;
+    try {
+      const data = await fetchEamActivityBands({ days: 180 });
+      this.eamLastSyncAt = Date.now();
+      if (data && Array.isArray(data.bands)) {
+        this.eamBands = data.bands;
+        this.eamStats = data.stats ?? null;
+        this.render();
+        if (this.fullscreenModalEl) {
+          this.renderFullscreenModalChart();
+        }
+      }
+    } catch {
+      // Retain any existing bands cleanly
+    } finally {
+      this.eamLoading = false;
+    }
   }
 
   private async syncTelemetryData(): Promise<void> {
@@ -614,10 +678,13 @@ export class ActivitySpikesPanel extends Panel {
         .text(`+${sigma}σ`);
     });
 
-    // Clipped Content Group (Zoomable curves, area fills & spike bands)
+    // Clipped Content Group (Zoomable EAM backdrop bands, anomaly bands & curves)
     const plotContent = svg.append('g').attr('clip-path', `url(#${clipId})`);
 
-    // Vertical Anomaly Spike Bands
+    // 1. Toggleable HFGCS EAM Vertical Shaded Bands (rendered BEHIND military activity graph)
+    const eamBandsG = plotContent.append('g').attr('class', 'eam-shaded-bands');
+
+    // 2. Vertical Anomaly Spike Bands
     const relevantEvents =
       this.selectedTheater === 'all'
         ? this.events
@@ -626,8 +693,67 @@ export class ActivitySpikesPanel extends Panel {
     const bandsG = plotContent.append('g').attr('class', 'anomaly-bands');
     const markersG = plotContent.append('g').attr('class', 'anomaly-markers');
 
-    // Curves & Areas Container
+    // 3. Curves & Areas Container
     const curvesG = plotContent.append('g').attr('class', 'curves-layer');
+
+    const updateEamBands = (currentX: d3.ScaleTime<number, number>) => {
+      if (!this.showEamBands || this.eamBands.length === 0) {
+        eamBandsG.selectAll('*').remove();
+        return;
+      }
+
+      const [domainStart, domainEnd] = currentX.domain();
+      if (!domainStart || !domainEnd) return;
+      const visStart = domainStart.getTime();
+      const visEnd = domainEnd.getTime();
+      const visibleBands = this.eamBands.filter((b) => b.endTs >= visStart && b.startTs <= visEnd);
+
+      const bandGroups = eamBandsG
+        .selectAll<SVGGElement, EamShadedBand>('.eam-band-group')
+        .data(visibleBands, (d) => d.startTs);
+
+      const bandEnter = bandGroups.enter().append('g').attr('class', 'eam-band-group');
+
+      bandEnter
+        .append('rect')
+        .attr('class', 'eam-band-rect')
+        .attr('y', margin.top)
+        .attr('height', plotH)
+        .attr('pointer-events', 'none');
+
+      bandEnter
+        .append('rect')
+        .attr('class', 'eam-band-cap')
+        .attr('y', margin.top)
+        .attr('height', 2.5)
+        .attr('pointer-events', 'none');
+
+      const merged = bandEnter.merge(bandGroups);
+
+      merged
+        .select<SVGRectElement>('.eam-band-rect')
+        .attr('x', (d) => currentX(d.startTs))
+        .attr('width', (d) => Math.max(1.5, currentX(d.endTs) - currentX(d.startTs)))
+        .attr('fill', (d) => {
+          const alpha = isLight
+            ? 0.05 + d.intensity * 0.23
+            : 0.06 + d.intensity * 0.25;
+          return isLight
+            ? `rgba(13, 148, 136, ${alpha.toFixed(3)})`
+            : `rgba(45, 212, 191, ${alpha.toFixed(3)})`;
+        });
+
+      merged
+        .select<SVGRectElement>('.eam-band-cap')
+        .attr('x', (d) => currentX(d.startTs))
+        .attr('width', (d) => Math.max(1.5, currentX(d.endTs) - currentX(d.startTs)))
+        .attr('fill', (d) => {
+          if (d.count < 8) return 'transparent';
+          return isLight ? 'rgba(13, 148, 136, 0.72)' : 'rgba(45, 212, 191, 0.78)';
+        });
+
+      bandGroups.exit().remove();
+    };
 
     const updateSpikeAnnotations = (currentX: d3.ScaleTime<number, number>) => {
       // 1. Bands
@@ -780,6 +906,7 @@ export class ActivitySpikesPanel extends Panel {
     // Initial render
     const currentTransform = isFullscreen ? this.modalZoomTransform : this.currentZoomTransform;
     const initialX = currentTransform.rescaleX(xScale);
+    updateEamBands(initialX);
     renderCurves(initialX);
     updateSpikeAnnotations(initialX);
 
@@ -845,6 +972,7 @@ export class ActivitySpikesPanel extends Panel {
           .attr('font-size', '9.5px')
           .attr('font-family', 'monospace');
 
+        updateEamBands(rescaledX);
         renderCurves(rescaledX);
         updateSpikeAnnotations(rescaledX);
         const isZoomed = Math.abs(transform.k - 1) > 0.01 || Math.abs(transform.x) > 2;
@@ -913,6 +1041,21 @@ export class ActivitySpikesPanel extends Panel {
             </div>
           `;
         });
+
+        if (this.showEamBands && this.eamBands.length > 0) {
+          const activeBand = this.eamBands.find((b) => point.ts >= b.startTs && point.ts < b.endTs);
+          if (activeBand) {
+            const eamAccent = isLight ? '#0f766e' : '#2dd4bf';
+            const e6bText = activeBand.e6bCount > 0 ? ` (${activeBand.e6bCount} E-6B)` : '';
+            const prefixText = activeBand.prefixes.length > 0 ? ` • ${escapeHtml(activeBand.prefixes.join(', '))}` : '';
+            tooltipHtml += `
+              <div style="margin-top: 7px; padding-top: 5px; border-top: 1px dashed ${isLight ? '#cbd5e1' : '#334155'}; font-size: 10px; color: ${eamAccent}; line-height: 1.35;">
+                <strong>📻 HFGCS EAMs (6h):</strong> ${activeBand.count} broadcast${activeBand.count === 1 ? '' : 's'}${e6bText}${prefixText}
+                <div style="opacity: 0.72; font-size: 9px;">NEETINTEL • SKYMASTER/Exercise filtered</div>
+              </div>
+            `;
+          }
+        }
 
         if (matchingEvent) {
           tooltipHtml += `
@@ -1245,12 +1388,48 @@ export class ActivitySpikesPanel extends Panel {
       })
       .join('');
 
+    const eamAccent = isLight ? '#0d9488' : '#2dd4bf';
+    const eamActive = this.showEamBands;
+    const eamCountBadge = this.eamStats
+      ? ` (${this.eamStats.windowBroadcasts.toLocaleString()})`
+      : this.eamLoading
+        ? ' (…)'
+        : '';
+    const eamTooltip = this.eamStats
+      ? `Toggle HFGCS EAM shaded bands behind chart — ${this.eamStats.windowBroadcasts.toLocaleString()} broadcasts across ${this.eamStats.activeBands} 6h windows (${this.eamStats.windowExcludedBroadcasts} SKYMASTER/Exercise filtered out, NEETINTEL)`
+      : 'Toggle HFGCS EAM vertical shaded bands behind chart (NEETINTEL, excluding SKYMASTER/Exercise broadcasts)';
+
     return `
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
         <span style="font-size: 10px; color: ${isLight ? '#64748b' : '#94a3b8'}; font-family: monospace; font-weight: 700;">SERIES:</span>
         ${chips}
       </div>
-      <div style="display: flex; align-items: center; gap: 6px;">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+        <button
+          type="button"
+          class="spikes-eam-toggle-btn"
+          aria-pressed="${eamActive ? 'true' : 'false'}"
+          style="
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 10.5px;
+            font-family: monospace;
+            font-weight: ${eamActive ? '600' : '400'};
+            cursor: pointer;
+            transition: all 0.15s ease;
+            background: ${eamActive ? (isLight ? 'rgba(13, 148, 136, 0.12)' : 'rgba(45, 212, 191, 0.14)') : 'transparent'};
+            border: 1px solid ${eamActive ? eamAccent : (isLight ? '#cbd5e1' : '#334155')};
+            color: ${eamActive ? (isLight ? '#0f766e' : '#5eead4') : (isLight ? '#64748b' : '#94a3b8')};
+            opacity: ${eamActive ? '1' : '0.68'};
+          "
+          title="${escapeHtml(eamTooltip)}"
+        >
+          <span style="display: inline-block; width: 7px; height: 11px; border-radius: 1.5px; background: ${eamActive ? eamAccent : (isLight ? '#94a3b8' : '#475569')}; opacity: ${eamActive ? '0.65' : '0.45'};"></span>
+          <span>EAM Bands${escapeHtml(eamCountBadge)}</span>
+        </button>
         ${
           hasHidden
             ? `<button type="button" class="spikes-show-all-btn social-chip" style="font-size: 10px; padding: 2px 7px; cursor: pointer;">Show All (${seriesList.length})</button>`
@@ -1301,6 +1480,30 @@ export class ActivitySpikesPanel extends Panel {
         this.hoveredSeries = null;
         onUpdate();
       });
+    });
+
+    container.querySelector<HTMLButtonElement>('.spikes-eam-toggle-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.showEamBands = !this.showEamBands;
+      this.saveEamTogglePreference(this.showEamBands);
+      if (this.showEamBands && this.eamBands.length === 0) {
+        void this.syncEamActivityData();
+      }
+      // Refresh both main legend/chart and modal if open
+      const mainLegend = this.content.querySelector<HTMLElement>('#activity-spikes-main-legend-bar');
+      const mainCanvas = this.content.querySelector<HTMLElement>('#activity-spikes-d3-canvas');
+      if (mainLegend) {
+        mainLegend.innerHTML = this.generateLegendHtml();
+        this.attachLegendListeners(mainLegend, () => {
+          if (mainCanvas) this.renderD3Chart(mainCanvas);
+        });
+      }
+      if (mainCanvas) {
+        this.renderD3Chart(mainCanvas);
+      }
+      if (this.fullscreenModalEl) {
+        this.renderFullscreenModalChart();
+      }
     });
 
     container.querySelector<HTMLButtonElement>('.spikes-show-all-btn')?.addEventListener('click', (e) => {
@@ -1481,6 +1684,7 @@ export class ActivitySpikesPanel extends Panel {
       e.stopPropagation();
       this.lastBucket = Math.floor(Date.now() / 1000);
       void this.syncTelemetryData();
+      void this.syncEamActivityData();
       this.setDataBadge('live', 'synced just now');
     });
 

@@ -1,0 +1,5617 @@
+{
+  "source": "https://github.com/NEETINTEL/neetintel.github.io",
+  "filter": "Excluded SKYMASTER, FAKEMASTER/NOTHINGMASTER, and Exercise/Test broadcasts",
+  "windowDays": 180,
+  "bucketHours": 6,
+  "stats": {
+    "windowBroadcasts": 2257,
+    "windowExcludedBroadcasts": 216,
+    "windowExcludedDays": 3,
+    "activeBands": 391,
+    "maxBandCount": 42,
+    "totalDatasetRaw": 16060,
+    "totalDatasetFilteredOut": 1102,
+    "latestBroadcastIso": "2026-12-10T00:48:00Z"
+  },
+  "excludedDates": [
+    {
+      "date": "2026-08-12",
+      "reasons": [
+        "SKYMASTER"
+      ],
+      "count": 105
+    },
+    {
+      "date": "2026-09-24",
+      "reasons": [
+        "FAKEMASTER/Exercise"
+      ],
+      "count": 40
+    },
+    {
+      "date": "2026-10-29",
+      "reasons": [
+        "FAKEMASTER/Exercise"
+      ],
+      "count": 71
+    }
+  ],
+  "bands": [
+    {
+      "startTs": 1781546400000,
+      "endTs": 1781568000000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1781611200000,
+      "endTs": 1781632800000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1781632800000,
+      "endTs": 1781654400000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1781654400000,
+      "endTs": 1781676000000,
+      "count": 17,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "EE",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.949
+    },
+    {
+      "startTs": 1781697600000,
+      "endTs": 1781719200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1781740800000,
+      "endTs": 1781762400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1781762400000,
+      "endTs": 1781784000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "EY"
+      ],
+      "groups": [
+        4
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1781784000000,
+      "endTs": 1781805600000,
+      "count": 15,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "EE",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.911
+    },
+    {
+      "startTs": 1781805600000,
+      "endTs": 1781827200000,
+      "count": 21,
+      "e6bCount": 8,
+      "prefixes": [
+        "3G",
+        "EE",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1781827200000,
+      "endTs": 1781848800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1781848800000,
+      "endTs": 1781870400000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "EE"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1781870400000,
+      "endTs": 1781892000000,
+      "count": 11,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1781913600000,
+      "endTs": 1781935200000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "EE",
+        "3G"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1781935200000,
+      "endTs": 1781956800000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1781978400000,
+      "endTs": 1782000000000,
+      "count": 18,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "JA",
+        "EE"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.967
+    },
+    {
+      "startTs": 1782000000000,
+      "endTs": 1782021600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "EE"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1782021600000,
+      "endTs": 1782043200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1782043200000,
+      "endTs": 1782064800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "EE"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1782064800000,
+      "endTs": 1782086400000,
+      "count": 22,
+      "e6bCount": 15,
+      "prefixes": [
+        "3G",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1782086400000,
+      "endTs": 1782108000000,
+      "count": 11,
+      "e6bCount": 4,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1782129600000,
+      "endTs": 1782151200000,
+      "count": 8,
+      "e6bCount": 1,
+      "prefixes": [
+        "3G",
+        "EE",
+        "QB"
+      ],
+      "groups": [
+        1,
+        3,
+        4
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1782151200000,
+      "endTs": 1782172800000,
+      "count": 10,
+      "e6bCount": 4,
+      "prefixes": [
+        "3G",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1782172800000,
+      "endTs": 1782194400000,
+      "count": 8,
+      "e6bCount": 5,
+      "prefixes": [
+        "3G",
+        "QB"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1782194400000,
+      "endTs": 1782216000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "EE",
+        "3G"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1782216000000,
+      "endTs": 1782237600000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "JA",
+        "EE",
+        "3G"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1782237600000,
+      "endTs": 1782259200000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1782280800000,
+      "endTs": 1782302400000,
+      "count": 13,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "EE",
+        "QB"
+      ],
+      "groups": [
+        1,
+        3,
+        4
+      ],
+      "intensity": 0.867
+    },
+    {
+      "startTs": 1782302400000,
+      "endTs": 1782324000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "UU"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1782324000000,
+      "endTs": 1782345600000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "JA"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1782345600000,
+      "endTs": 1782367200000,
+      "count": 2,
+      "e6bCount": 1,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1782367200000,
+      "endTs": 1782388800000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "JA",
+        "UU",
+        "3G"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1782388800000,
+      "endTs": 1782410400000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "JA",
+        "3G"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1782410400000,
+      "endTs": 1782432000000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1782432000000,
+      "endTs": 1782453600000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1782475200000,
+      "endTs": 1782496800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "JA"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1782496800000,
+      "endTs": 1782518400000,
+      "count": 13,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "UU"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.867
+    },
+    {
+      "startTs": 1782518400000,
+      "endTs": 1782540000000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "UU"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1782540000000,
+      "endTs": 1782561600000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1782604800000,
+      "endTs": 1782626400000,
+      "count": 5,
+      "e6bCount": 3,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1782626400000,
+      "endTs": 1782648000000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "UU"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1782648000000,
+      "endTs": 1782669600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1782669600000,
+      "endTs": 1782691200000,
+      "count": 4,
+      "e6bCount": 2,
+      "prefixes": [
+        "3G",
+        "UU"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1782691200000,
+      "endTs": 1782712800000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "UU"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1782712800000,
+      "endTs": 1782734400000,
+      "count": 9,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1782734400000,
+      "endTs": 1782756000000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU",
+        "QB",
+        "GP"
+      ],
+      "groups": [
+        2,
+        3,
+        4
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1782756000000,
+      "endTs": 1782777600000,
+      "count": 12,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G",
+        "UU",
+        "QB",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1782799200000,
+      "endTs": 1782820800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1782820800000,
+      "endTs": 1782842400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1782842400000,
+      "endTs": 1782864000000,
+      "count": 7,
+      "e6bCount": 3,
+      "prefixes": [
+        "3G",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1782907200000,
+      "endTs": 1782928800000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1782928800000,
+      "endTs": 1782950400000,
+      "count": 12,
+      "e6bCount": 8,
+      "prefixes": [
+        "3G",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1782950400000,
+      "endTs": 1782972000000,
+      "count": 3,
+      "e6bCount": 2,
+      "prefixes": [
+        "3G"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1783015200000,
+      "endTs": 1783036800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1783058400000,
+      "endTs": 1783080000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU",
+        "QB"
+      ],
+      "groups": [
+        3,
+        4
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1783123200000,
+      "endTs": 1783144800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1783274400000,
+      "endTs": 1783296000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "QB"
+      ],
+      "groups": [
+        4
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1783382400000,
+      "endTs": 1783404000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU",
+        "B7"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1783404000000,
+      "endTs": 1783425600000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1783425600000,
+      "endTs": 1783447200000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP",
+        "UU"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1783447200000,
+      "endTs": 1783468800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "B7",
+        "QB"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1783598400000,
+      "endTs": 1783620000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1783620000000,
+      "endTs": 1783641600000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1783728000000,
+      "endTs": 1783749600000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "UU",
+        "GP"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1783749600000,
+      "endTs": 1783771200000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "B7",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1783792800000,
+      "endTs": 1783814400000,
+      "count": 42,
+      "e6bCount": 7,
+      "prefixes": [
+        "B7",
+        "GP",
+        "QL"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1783814400000,
+      "endTs": 1783836000000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "B7"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1783965600000,
+      "endTs": 1783987200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1783987200000,
+      "endTs": 1784008800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1784008800000,
+      "endTs": 1784030400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1784030400000,
+      "endTs": 1784052000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1784073600000,
+      "endTs": 1784095200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1784138400000,
+      "endTs": 1784160000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1784246400000,
+      "endTs": 1784268000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1784419200000,
+      "endTs": 1784440800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1784505600000,
+      "endTs": 1784527200000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL",
+        "B7"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1784527200000,
+      "endTs": 1784548800000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "B7",
+        "QB"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1784570400000,
+      "endTs": 1784592000000,
+      "count": 9,
+      "e6bCount": 3,
+      "prefixes": [
+        "B7",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1784592000000,
+      "endTs": 1784613600000,
+      "count": 10,
+      "e6bCount": 4,
+      "prefixes": [
+        "B7",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1784635200000,
+      "endTs": 1784656800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1784656800000,
+      "endTs": 1784678400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1784678400000,
+      "endTs": 1784700000000,
+      "count": 14,
+      "e6bCount": 0,
+      "prefixes": [
+        "B7",
+        "QL"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.889
+    },
+    {
+      "startTs": 1784700000000,
+      "endTs": 1784721600000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "B7",
+        "QL"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1784721600000,
+      "endTs": 1784743200000,
+      "count": 11,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "GP",
+        "QL"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1784743200000,
+      "endTs": 1784764800000,
+      "count": 6,
+      "e6bCount": 3,
+      "prefixes": [
+        "IQ",
+        "Y6",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1784764800000,
+      "endTs": 1784786400000,
+      "count": 13,
+      "e6bCount": 3,
+      "prefixes": [
+        "IQ",
+        "QL",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.867
+    },
+    {
+      "startTs": 1784808000000,
+      "endTs": 1784829600000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP",
+        "QL"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1784829600000,
+      "endTs": 1784851200000,
+      "count": 7,
+      "e6bCount": 4,
+      "prefixes": [
+        "IQ",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1784851200000,
+      "endTs": 1784872800000,
+      "count": 10,
+      "e6bCount": 4,
+      "prefixes": [
+        "IQ",
+        "GP",
+        "QL"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1784872800000,
+      "endTs": 1784894400000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1784894400000,
+      "endTs": 1784916000000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "QL",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1784916000000,
+      "endTs": 1784937600000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1784937600000,
+      "endTs": 1784959200000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1784959200000,
+      "endTs": 1784980800000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL",
+        "IQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1785024000000,
+      "endTs": 1785045600000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "QL"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1785045600000,
+      "endTs": 1785067200000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1785067200000,
+      "endTs": 1785088800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1785088800000,
+      "endTs": 1785110400000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1785110400000,
+      "endTs": 1785132000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QL"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1785132000000,
+      "endTs": 1785153600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1785153600000,
+      "endTs": 1785175200000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1785175200000,
+      "endTs": 1785196800000,
+      "count": 7,
+      "e6bCount": 4,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1785196800000,
+      "endTs": 1785218400000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "QL"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1785218400000,
+      "endTs": 1785240000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1785240000000,
+      "endTs": 1785261600000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP",
+        "IQ"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1785261600000,
+      "endTs": 1785283200000,
+      "count": 9,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "GP",
+        "QL"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1785283200000,
+      "endTs": 1785304800000,
+      "count": 11,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1785304800000,
+      "endTs": 1785326400000,
+      "count": 12,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1785326400000,
+      "endTs": 1785348000000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1785348000000,
+      "endTs": 1785369600000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1785369600000,
+      "endTs": 1785391200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1785412800000,
+      "endTs": 1785434400000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "IQ",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1785499200000,
+      "endTs": 1785520800000,
+      "count": 11,
+      "e6bCount": 0,
+      "prefixes": [
+        "GP",
+        "NB"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1785607200000,
+      "endTs": 1785628800000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "TM",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1785650400000,
+      "endTs": 1785672000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1785672000000,
+      "endTs": 1785693600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1785693600000,
+      "endTs": 1785715200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "FF"
+      ],
+      "groups": [
+        4
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1785801600000,
+      "endTs": 1785823200000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "GP"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1785952800000,
+      "endTs": 1785974400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "FF"
+      ],
+      "groups": [
+        4
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786060800000,
+      "endTs": 1786082400000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1786104000000,
+      "endTs": 1786125600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786125600000,
+      "endTs": 1786147200000,
+      "count": 20,
+      "e6bCount": 6,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1786147200000,
+      "endTs": 1786168800000,
+      "count": 1,
+      "e6bCount": 1,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786190400000,
+      "endTs": 1786212000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "FF"
+      ],
+      "groups": [
+        4
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1786298400000,
+      "endTs": 1786320000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1786320000000,
+      "endTs": 1786341600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786363200000,
+      "endTs": 1786384800000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1786449600000,
+      "endTs": 1786471200000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1786471200000,
+      "endTs": 1786492800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1786579200000,
+      "endTs": 1786600800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786622400000,
+      "endTs": 1786644000000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1786644000000,
+      "endTs": 1786665600000,
+      "count": 22,
+      "e6bCount": 12,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1786665600000,
+      "endTs": 1786687200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786687200000,
+      "endTs": 1786708800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786708800000,
+      "endTs": 1786730400000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "TM"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1786730400000,
+      "endTs": 1786752000000,
+      "count": 8,
+      "e6bCount": 4,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1786795200000,
+      "endTs": 1786816800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1786816800000,
+      "endTs": 1786838400000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "NB",
+        "K7"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1786838400000,
+      "endTs": 1786860000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1786881600000,
+      "endTs": 1786903200000,
+      "count": 16,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "K7",
+        "NB"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.931
+    },
+    {
+      "startTs": 1786903200000,
+      "endTs": 1786924800000,
+      "count": 11,
+      "e6bCount": 8,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1786968000000,
+      "endTs": 1786989600000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1786989600000,
+      "endTs": 1787011200000,
+      "count": 16,
+      "e6bCount": 4,
+      "prefixes": [
+        "TM",
+        "NB",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.931
+    },
+    {
+      "startTs": 1787011200000,
+      "endTs": 1787032800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1787032800000,
+      "endTs": 1787054400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1787054400000,
+      "endTs": 1787076000000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "K7",
+        "NB"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1787076000000,
+      "endTs": 1787097600000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1787097600000,
+      "endTs": 1787119200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "NU"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1787140800000,
+      "endTs": 1787162400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1787162400000,
+      "endTs": 1787184000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "TM"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1787443200000,
+      "endTs": 1787464800000,
+      "count": 11,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1787464800000,
+      "endTs": 1787486400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1787486400000,
+      "endTs": 1787508000000,
+      "count": 14,
+      "e6bCount": 1,
+      "prefixes": [
+        "TM",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.889
+    },
+    {
+      "startTs": 1787508000000,
+      "endTs": 1787529600000,
+      "count": 7,
+      "e6bCount": 3,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1787529600000,
+      "endTs": 1787551200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "NB"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1787551200000,
+      "endTs": 1787572800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1787594400000,
+      "endTs": 1787616000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "TM"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1787659200000,
+      "endTs": 1787680800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1787702400000,
+      "endTs": 1787724000000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1787745600000,
+      "endTs": 1787767200000,
+      "count": 3,
+      "e6bCount": 1,
+      "prefixes": [
+        "TM",
+        "I6"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1787767200000,
+      "endTs": 1787788800000,
+      "count": 8,
+      "e6bCount": 7,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1787788800000,
+      "endTs": 1787810400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1787810400000,
+      "endTs": 1787832000000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "TM"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1787853600000,
+      "endTs": 1787875200000,
+      "count": 12,
+      "e6bCount": 9,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1787875200000,
+      "endTs": 1787896800000,
+      "count": 10,
+      "e6bCount": 1,
+      "prefixes": [
+        "TM",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1787918400000,
+      "endTs": 1787940000000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1787940000000,
+      "endTs": 1787961600000,
+      "count": 19,
+      "e6bCount": 5,
+      "prefixes": [
+        "TM",
+        "NB",
+        "AC"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.984
+    },
+    {
+      "startTs": 1788004800000,
+      "endTs": 1788026400000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1788199200000,
+      "endTs": 1788220800000,
+      "count": 11,
+      "e6bCount": 4,
+      "prefixes": [
+        "NB",
+        "AC"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.816
+    },
+    {
+      "startTs": 1788220800000,
+      "endTs": 1788242400000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1788264000000,
+      "endTs": 1788285600000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1788285600000,
+      "endTs": 1788307200000,
+      "count": 7,
+      "e6bCount": 1,
+      "prefixes": [
+        "K7",
+        "MM",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1788307200000,
+      "endTs": 1788328800000,
+      "count": 5,
+      "e6bCount": 1,
+      "prefixes": [
+        "K7",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1788350400000,
+      "endTs": 1788372000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1788372000000,
+      "endTs": 1788393600000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "MM"
+      ],
+      "groups": [
+        2,
+        4
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1788393600000,
+      "endTs": 1788415200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1788436800000,
+      "endTs": 1788458400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "MM",
+        "K7",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1788458400000,
+      "endTs": 1788480000000,
+      "count": 27,
+      "e6bCount": 4,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1788480000000,
+      "endTs": 1788501600000,
+      "count": 17,
+      "e6bCount": 4,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.949
+    },
+    {
+      "startTs": 1788523200000,
+      "endTs": 1788544800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1788544800000,
+      "endTs": 1788566400000,
+      "count": 17,
+      "e6bCount": 12,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.949
+    },
+    {
+      "startTs": 1788566400000,
+      "endTs": 1788588000000,
+      "count": 21,
+      "e6bCount": 4,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1788609600000,
+      "endTs": 1788631200000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1788631200000,
+      "endTs": 1788652800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1788652800000,
+      "endTs": 1788674400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1788696000000,
+      "endTs": 1788717600000,
+      "count": 3,
+      "e6bCount": 2,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1788717600000,
+      "endTs": 1788739200000,
+      "count": 22,
+      "e6bCount": 10,
+      "prefixes": [
+        "AC",
+        "NB"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1788804000000,
+      "endTs": 1788825600000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "NB",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1788825600000,
+      "endTs": 1788847200000,
+      "count": 13,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.867
+    },
+    {
+      "startTs": 1788868800000,
+      "endTs": 1788890400000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1788890400000,
+      "endTs": 1788912000000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1788912000000,
+      "endTs": 1788933600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1788933600000,
+      "endTs": 1788955200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1788955200000,
+      "endTs": 1788976800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1788976800000,
+      "endTs": 1788998400000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "MM",
+        "K7"
+      ],
+      "groups": [
+        2,
+        4
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1788998400000,
+      "endTs": 1789020000000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "AC",
+        "NB"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1789041600000,
+      "endTs": 1789063200000,
+      "count": 9,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "K7",
+        "NB"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1789063200000,
+      "endTs": 1789084800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1789084800000,
+      "endTs": 1789106400000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1789149600000,
+      "endTs": 1789171200000,
+      "count": 13,
+      "e6bCount": 4,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.867
+    },
+    {
+      "startTs": 1789214400000,
+      "endTs": 1789236000000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "MM"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1789236000000,
+      "endTs": 1789257600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1789322400000,
+      "endTs": 1789344000000,
+      "count": 9,
+      "e6bCount": 7,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1789344000000,
+      "endTs": 1789365600000,
+      "count": 2,
+      "e6bCount": 1,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789365600000,
+      "endTs": 1789387200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1789387200000,
+      "endTs": 1789408800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789408800000,
+      "endTs": 1789430400000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1789430400000,
+      "endTs": 1789452000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789473600000,
+      "endTs": 1789495200000,
+      "count": 12,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "AC",
+        "NB"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1789495200000,
+      "endTs": 1789516800000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "NB",
+        "AC"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1789516800000,
+      "endTs": 1789538400000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1789538400000,
+      "endTs": 1789560000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1789560000000,
+      "endTs": 1789581600000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789581600000,
+      "endTs": 1789603200000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1789603200000,
+      "endTs": 1789624800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789646400000,
+      "endTs": 1789668000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1789668000000,
+      "endTs": 1789689600000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1789689600000,
+      "endTs": 1789711200000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789711200000,
+      "endTs": 1789732800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789754400000,
+      "endTs": 1789776000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789776000000,
+      "endTs": 1789797600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1789797600000,
+      "endTs": 1789819200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1789819200000,
+      "endTs": 1789840800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1789840800000,
+      "endTs": 1789862400000,
+      "count": 10,
+      "e6bCount": 5,
+      "prefixes": [
+        "AC",
+        "K7"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1789905600000,
+      "endTs": 1789927200000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "K7"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1789927200000,
+      "endTs": 1789948800000,
+      "count": 12,
+      "e6bCount": 7,
+      "prefixes": [
+        "AC",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1789948800000,
+      "endTs": 1789970400000,
+      "count": 12,
+      "e6bCount": 1,
+      "prefixes": [
+        "AC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1789970400000,
+      "endTs": 1789992000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1789992000000,
+      "endTs": 1790013600000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1790013600000,
+      "endTs": 1790035200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1790035200000,
+      "endTs": 1790056800000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1790078400000,
+      "endTs": 1790100000000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1790121600000,
+      "endTs": 1790143200000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1790164800000,
+      "endTs": 1790186400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH",
+        "AC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1790186400000,
+      "endTs": 1790208000000,
+      "count": 12,
+      "e6bCount": 0,
+      "prefixes": [
+        "AC",
+        "VQ",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1790294400000,
+      "endTs": 1790316000000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1790337600000,
+      "endTs": 1790359200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1790359200000,
+      "endTs": 1790380800000,
+      "count": 7,
+      "e6bCount": 4,
+      "prefixes": [
+        "56",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1790380800000,
+      "endTs": 1790402400000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1790402400000,
+      "endTs": 1790424000000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1790424000000,
+      "endTs": 1790445600000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "QH",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1790445600000,
+      "endTs": 1790467200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1790488800000,
+      "endTs": 1790510400000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1790510400000,
+      "endTs": 1790532000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1790618400000,
+      "endTs": 1790640000000,
+      "count": 10,
+      "e6bCount": 7,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1790640000000,
+      "endTs": 1790661600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1790683200000,
+      "endTs": 1790704800000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1790704800000,
+      "endTs": 1790726400000,
+      "count": 1,
+      "e6bCount": 1,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1790791200000,
+      "endTs": 1790812800000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1790856000000,
+      "endTs": 1790877600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1790877600000,
+      "endTs": 1790899200000,
+      "count": 10,
+      "e6bCount": 8,
+      "prefixes": [
+        "56",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1790942400000,
+      "endTs": 1790964000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1790964000000,
+      "endTs": 1790985600000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1791028800000,
+      "endTs": 1791050400000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1791050400000,
+      "endTs": 1791072000000,
+      "count": 10,
+      "e6bCount": 2,
+      "prefixes": [
+        "56",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1791072000000,
+      "endTs": 1791093600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1791136800000,
+      "endTs": 1791158400000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "56",
+        "MM"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1791158400000,
+      "endTs": 1791180000000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1791223200000,
+      "endTs": 1791244800000,
+      "count": 5,
+      "e6bCount": 3,
+      "prefixes": [
+        "56",
+        "MM"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1791288000000,
+      "endTs": 1791309600000,
+      "count": 30,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "VQ",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1791309600000,
+      "endTs": 1791331200000,
+      "count": 17,
+      "e6bCount": 8,
+      "prefixes": [
+        "56",
+        "VQ",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.949
+    },
+    {
+      "startTs": 1791331200000,
+      "endTs": 1791352800000,
+      "count": 8,
+      "e6bCount": 5,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1791352800000,
+      "endTs": 1791374400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1791396000000,
+      "endTs": 1791417600000,
+      "count": 7,
+      "e6bCount": 6,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1791460800000,
+      "endTs": 1791482400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH",
+        "VQ"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1791482400000,
+      "endTs": 1791504000000,
+      "count": 16,
+      "e6bCount": 7,
+      "prefixes": [
+        "56",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.931
+    },
+    {
+      "startTs": 1791504000000,
+      "endTs": 1791525600000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1791547200000,
+      "endTs": 1791568800000,
+      "count": 2,
+      "e6bCount": 1,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1791568800000,
+      "endTs": 1791590400000,
+      "count": 15,
+      "e6bCount": 11,
+      "prefixes": [
+        "56",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.911
+    },
+    {
+      "startTs": 1791590400000,
+      "endTs": 1791612000000,
+      "count": 4,
+      "e6bCount": 3,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1791633600000,
+      "endTs": 1791655200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1791655200000,
+      "endTs": 1791676800000,
+      "count": 4,
+      "e6bCount": 4,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1791741600000,
+      "endTs": 1791763200000,
+      "count": 10,
+      "e6bCount": 3,
+      "prefixes": [
+        "56",
+        "QH",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1791806400000,
+      "endTs": 1791828000000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "VQ",
+        "MM"
+      ],
+      "groups": [
+        1,
+        3,
+        4
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1791828000000,
+      "endTs": 1791849600000,
+      "count": 14,
+      "e6bCount": 10,
+      "prefixes": [
+        "56",
+        "QH",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.889
+    },
+    {
+      "startTs": 1791849600000,
+      "endTs": 1791871200000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1791892800000,
+      "endTs": 1791914400000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "VQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1791914400000,
+      "endTs": 1791936000000,
+      "count": 7,
+      "e6bCount": 4,
+      "prefixes": [
+        "56",
+        "QH",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1791936000000,
+      "endTs": 1791957600000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1791979200000,
+      "endTs": 1792000800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "VQ",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1792022400000,
+      "endTs": 1792044000000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1792065600000,
+      "endTs": 1792087200000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "VQ",
+        "QH"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1792152000000,
+      "endTs": 1792173600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1792173600000,
+      "endTs": 1792195200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH",
+        "VQ"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1792238400000,
+      "endTs": 1792260000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "QH"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1792260000000,
+      "endTs": 1792281600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1792281600000,
+      "endTs": 1792303200000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1792324800000,
+      "endTs": 1792346400000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "WE"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1792346400000,
+      "endTs": 1792368000000,
+      "count": 6,
+      "e6bCount": 4,
+      "prefixes": [
+        "56",
+        "WE"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1792368000000,
+      "endTs": 1792389600000,
+      "count": 10,
+      "e6bCount": 3,
+      "prefixes": [
+        "56",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1792389600000,
+      "endTs": 1792411200000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1792411200000,
+      "endTs": 1792432800000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "VQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1792432800000,
+      "endTs": 1792454400000,
+      "count": 7,
+      "e6bCount": 3,
+      "prefixes": [
+        "56",
+        "WE",
+        "MM"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1792519200000,
+      "endTs": 1792540800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1792562400000,
+      "endTs": 1792584000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1792584000000,
+      "endTs": 1792605600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1792605600000,
+      "endTs": 1792627200000,
+      "count": 7,
+      "e6bCount": 3,
+      "prefixes": [
+        "56",
+        "4S"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1792627200000,
+      "endTs": 1792648800000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1792670400000,
+      "endTs": 1792692000000,
+      "count": 9,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "4S"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1792692000000,
+      "endTs": 1792713600000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1792713600000,
+      "endTs": 1792735200000,
+      "count": 13,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "4S"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.867
+    },
+    {
+      "startTs": 1792735200000,
+      "endTs": 1792756800000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1792756800000,
+      "endTs": 1792778400000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1792778400000,
+      "endTs": 1792800000000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "WE"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1792800000000,
+      "endTs": 1792821600000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1792843200000,
+      "endTs": 1792864800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1792864800000,
+      "endTs": 1792886400000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "4S"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1792929600000,
+      "endTs": 1792951200000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1793037600000,
+      "endTs": 1793059200000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "4S"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1793059200000,
+      "endTs": 1793080800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1793124000000,
+      "endTs": 1793145600000,
+      "count": 17,
+      "e6bCount": 4,
+      "prefixes": [
+        "WE",
+        "4S"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.949
+    },
+    {
+      "startTs": 1793145600000,
+      "endTs": 1793167200000,
+      "count": 12,
+      "e6bCount": 9,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1793167200000,
+      "endTs": 1793188800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "MM"
+      ],
+      "groups": [
+        4
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1793188800000,
+      "endTs": 1793210400000,
+      "count": 3,
+      "e6bCount": 1,
+      "prefixes": [
+        "WE",
+        "MM"
+      ],
+      "groups": [
+        2,
+        4
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1793210400000,
+      "endTs": 1793232000000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1793318400000,
+      "endTs": 1793340000000,
+      "count": 1,
+      "e6bCount": 1,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1793361600000,
+      "endTs": 1793383200000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "4S",
+        "56"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1793469600000,
+      "endTs": 1793491200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1793577600000,
+      "endTs": 1793599200000,
+      "count": 3,
+      "e6bCount": 2,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1793620800000,
+      "endTs": 1793642400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "4S"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1793642400000,
+      "endTs": 1793664000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "MM"
+      ],
+      "groups": [
+        1,
+        4
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1793707200000,
+      "endTs": 1793728800000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "WE",
+        "4S"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1793793600000,
+      "endTs": 1793815200000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "WE",
+        "4S"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1793815200000,
+      "endTs": 1793836800000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "WE",
+        "MM"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1793836800000,
+      "endTs": 1793858400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1793880000000,
+      "endTs": 1793901600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1793901600000,
+      "endTs": 1793923200000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "WE"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1793923200000,
+      "endTs": 1793944800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1793966400000,
+      "endTs": 1793988000000,
+      "count": 20,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "WE"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1793988000000,
+      "endTs": 1794009600000,
+      "count": 9,
+      "e6bCount": 4,
+      "prefixes": [
+        "56",
+        "WE"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1794031200000,
+      "endTs": 1794052800000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "56"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1794074400000,
+      "endTs": 1794096000000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "56"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1794096000000,
+      "endTs": 1794117600000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1794117600000,
+      "endTs": 1794139200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1794139200000,
+      "endTs": 1794160800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1794160800000,
+      "endTs": 1794182400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "56"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1794182400000,
+      "endTs": 1794204000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "56",
+        "4S"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1794225600000,
+      "endTs": 1794247200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1794247200000,
+      "endTs": 1794268800000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "YA"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1794312000000,
+      "endTs": 1794333600000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "4S"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1794398400000,
+      "endTs": 1794420000000,
+      "count": 5,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA",
+        "WE"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1794571200000,
+      "endTs": 1794592800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "MM"
+      ],
+      "groups": [
+        4
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1794679200000,
+      "endTs": 1794700800000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA",
+        "JQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1794744000000,
+      "endTs": 1794765600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1794830400000,
+      "endTs": 1794852000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1794852000000,
+      "endTs": 1794873600000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1794873600000,
+      "endTs": 1794895200000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1794916800000,
+      "endTs": 1794938400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ",
+        "WE"
+      ],
+      "groups": [
+        2,
+        3
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1795068000000,
+      "endTs": 1795089600000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "WE",
+        "SC"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1795089600000,
+      "endTs": 1795111200000,
+      "count": 8,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC",
+        "YA",
+        "JQ"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.722
+    },
+    {
+      "startTs": 1795111200000,
+      "endTs": 1795132800000,
+      "count": 15,
+      "e6bCount": 4,
+      "prefixes": [
+        "YA",
+        "SC",
+        "JQ"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.911
+    },
+    {
+      "startTs": 1795132800000,
+      "endTs": 1795154400000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1795154400000,
+      "endTs": 1795176000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1795284000000,
+      "endTs": 1795305600000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1795348800000,
+      "endTs": 1795370400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1795370400000,
+      "endTs": 1795392000000,
+      "count": 6,
+      "e6bCount": 3,
+      "prefixes": [
+        "YA",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1795392000000,
+      "endTs": 1795413600000,
+      "count": 2,
+      "e6bCount": 1,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1795435200000,
+      "endTs": 1795456800000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA",
+        "SC",
+        "MM"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1795456800000,
+      "endTs": 1795478400000,
+      "count": 7,
+      "e6bCount": 6,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1795478400000,
+      "endTs": 1795500000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1795521600000,
+      "endTs": 1795543200000,
+      "count": 7,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC",
+        "JQ",
+        "YA"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1795543200000,
+      "endTs": 1795564800000,
+      "count": 7,
+      "e6bCount": 4,
+      "prefixes": [
+        "YA",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1795586400000,
+      "endTs": 1795608000000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1795629600000,
+      "endTs": 1795651200000,
+      "count": 5,
+      "e6bCount": 2,
+      "prefixes": [
+        "YA",
+        "MM",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1795651200000,
+      "endTs": 1795672800000,
+      "count": 1,
+      "e6bCount": 1,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1795867200000,
+      "endTs": 1795888800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1795910400000,
+      "endTs": 1795932000000,
+      "count": 4,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.529
+    },
+    {
+      "startTs": 1795932000000,
+      "endTs": 1795953600000,
+      "count": 13,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.867
+    },
+    {
+      "startTs": 1795953600000,
+      "endTs": 1795975200000,
+      "count": 19,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA",
+        "JQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.984
+    },
+    {
+      "startTs": 1796018400000,
+      "endTs": 1796040000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1796040000000,
+      "endTs": 1796061600000,
+      "count": 5,
+      "e6bCount": 4,
+      "prefixes": [
+        "SC"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.589
+    },
+    {
+      "startTs": 1796061600000,
+      "endTs": 1796083200000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1796126400000,
+      "endTs": 1796148000000,
+      "count": 12,
+      "e6bCount": 1,
+      "prefixes": [
+        "YA",
+        "SC",
+        "JQ"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1796148000000,
+      "endTs": 1796169600000,
+      "count": 34,
+      "e6bCount": 5,
+      "prefixes": [
+        "YA",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 1
+    },
+    {
+      "startTs": 1796169600000,
+      "endTs": 1796191200000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1796191200000,
+      "endTs": 1796212800000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1796234400000,
+      "endTs": 1796256000000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "JQ"
+      ],
+      "groups": [
+        3
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1796256000000,
+      "endTs": 1796277600000,
+      "count": 6,
+      "e6bCount": 0,
+      "prefixes": [
+        "YA"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.639
+    },
+    {
+      "startTs": 1796320800000,
+      "endTs": 1796342400000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1796364000000,
+      "endTs": 1796385600000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1796385600000,
+      "endTs": 1796407200000,
+      "count": 7,
+      "e6bCount": 3,
+      "prefixes": [
+        "ZC",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.683
+    },
+    {
+      "startTs": 1796407200000,
+      "endTs": 1796428800000,
+      "count": 19,
+      "e6bCount": 6,
+      "prefixes": [
+        "ZC",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.984
+    },
+    {
+      "startTs": 1796428800000,
+      "endTs": 1796450400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "ZC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1796493600000,
+      "endTs": 1796515200000,
+      "count": 3,
+      "e6bCount": 0,
+      "prefixes": [
+        "ZC",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2
+      ],
+      "intensity": 0.455
+    },
+    {
+      "startTs": 1796666400000,
+      "endTs": 1796688000000,
+      "count": 10,
+      "e6bCount": 4,
+      "prefixes": [
+        "ZC",
+        "JQ",
+        "MM",
+        "SC"
+      ],
+      "groups": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1796688000000,
+      "endTs": 1796709600000,
+      "count": 15,
+      "e6bCount": 3,
+      "prefixes": [
+        "ZC",
+        "JQ"
+      ],
+      "groups": [
+        1,
+        3
+      ],
+      "intensity": 0.911
+    },
+    {
+      "startTs": 1796731200000,
+      "endTs": 1796752800000,
+      "count": 10,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC",
+        "ZC",
+        "FG"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.788
+    },
+    {
+      "startTs": 1796752800000,
+      "endTs": 1796774400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "ZC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.228
+    },
+    {
+      "startTs": 1796774400000,
+      "endTs": 1796796000000,
+      "count": 2,
+      "e6bCount": 0,
+      "prefixes": [
+        "ZC"
+      ],
+      "groups": [
+        1
+      ],
+      "intensity": 0.361
+    },
+    {
+      "startTs": 1796817600000,
+      "endTs": 1796839200000,
+      "count": 12,
+      "e6bCount": 1,
+      "prefixes": [
+        "ZC",
+        "SC",
+        "FG"
+      ],
+      "groups": [
+        1,
+        2,
+        3
+      ],
+      "intensity": 0.842
+    },
+    {
+      "startTs": 1796839200000,
+      "endTs": 1796860800000,
+      "count": 9,
+      "e6bCount": 3,
+      "prefixes": [
+        "SC",
+        "ZC",
+        "57"
+      ],
+      "groups": [
+        1,
+        2,
+        4
+      ],
+      "intensity": 0.756
+    },
+    {
+      "startTs": 1796860800000,
+      "endTs": 1796882400000,
+      "count": 1,
+      "e6bCount": 0,
+      "prefixes": [
+        "SC"
+      ],
+      "groups": [
+        2
+      ],
+      "intensity": 0.228
+    }
+  ],
+  "rateLimit": {
+    "sourceUrl": "https://raw.githubusercontent.com/NEETINTEL/neetintel.github.io/main/messages_calendar_2022_2026.html",
+    "etag": "W/\"d34e772abdd4d84899af6dfcdbff8499ef7f43d9376791cfa2c1fec465a92f70\"",
+    "lastModified": null,
+    "fetchedAt": "2026-12-10T06:10:21.584Z",
+    "checkedAt": "2026-12-10T06:10:21.584Z",
+    "nextPollAfter": "2026-12-10T07:10:21.584Z",
+    "pollIntervalSeconds": 3600,
+    "cacheStatus": "upstream-fetched",
+    "stale": false
+  }
+}
