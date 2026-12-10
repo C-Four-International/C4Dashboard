@@ -227,9 +227,13 @@ test('api/eam-activity handler enforces HTTP methods and returns cached bands', 
   }
 });
 
-test('ActivitySpikesPanel renders toggleable EAM bands behind military activity curves', () => {
+test('ActivitySpikesPanel renders toggleable EAM density heatmap behind military activity curves', () => {
   const panelSource = fs.readFileSync(
     path.join(repoRoot, 'src', 'components', 'ActivitySpikesPanel.ts'),
+    'utf8',
+  );
+  const serviceSource = fs.readFileSync(
+    path.join(repoRoot, 'src', 'services', 'eam-activity.ts'),
     'utf8',
   );
 
@@ -238,11 +242,18 @@ test('ActivitySpikesPanel renders toggleable EAM bands behind military activity 
   const curvesGroupIdx = panelSource.indexOf("attr('class', 'curves-layer')");
 
   assert.ok(eamGroupIdx > 0, 'eam-shaded-bands SVG group should exist');
-  assert.ok(eamGroupIdx < anomalyGroupIdx, 'EAM shaded bands should render behind anomaly bands');
-  assert.ok(eamGroupIdx < curvesGroupIdx, 'EAM shaded bands should render behind military activity curves');
+  assert.ok(eamGroupIdx < anomalyGroupIdx, 'EAM heatmap should render behind anomaly bands');
+  assert.ok(eamGroupIdx < curvesGroupIdx, 'EAM heatmap should render behind military activity curves');
+  assert.match(panelSource, /clusterEamBandsForHeatmap/);
+  assert.match(panelSource, /eam-band-ribbon/);
+  assert.match(panelSource, /d3\.interpolateRgbBasis/);
+  assert.match(panelSource, /EAM Heatmap/);
   assert.match(panelSource, /class="spikes-eam-toggle-btn"/);
   assert.match(panelSource, /EAM_SYNC_MIN_INTERVAL_MS\s*=\s*60\s*\*\s*60\s*\*\s*1000/);
   assert.match(panelSource, /updateEamBands\(rescaledX\)/);
   assert.match(panelSource, /https:\/\/github\.com\/NEETINTEL/);
   assert.match(panelSource, /NEET INTEL/);
+
+  assert.match(serviceSource, /export function selectEamClusterHours/);
+  assert.match(serviceSource, /export function clusterEamBandsForHeatmap/);
 });
