@@ -273,7 +273,7 @@ export class ActivitySpikesPanel extends Panel {
       showCount: false,
       trackActivity: true,
       infoTooltip:
-        '<strong>Signal Activity Spikes (6mo)</strong><br>Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).<br><br><strong>EAM Density Heatmap:</strong> Toggleable HFGCS Emergency Action Message density heatmap clustered dynamically by zoom level (excluding SKYMASTER &amp; Exercise broadcasts). EAM data attribution: <a href="https://github.com/NEETINTEL" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">NEET INTEL</a>.<br><br><strong>UCDP Military Actions (◆) &amp; Non-Fatal Tensions (△):</strong> Toggleable timestamps of fatal military actions and non-fatal geopolitical altercations involving NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea belligerents, color-coded by conflict theater. Sources: <a href="https://ucdp.uu.se/" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">UCDP</a> &amp; <a href="https://en.wikipedia.org/wiki/Portal:Current_events" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">Wikipedia Current Events</a>.',
+        '<strong>Signal Activity Spikes (6mo)</strong><br>Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).<br><br><strong>EAM Density Heatmap:</strong> Toggleable HFGCS Emergency Action Message density heatmap clustered dynamically by zoom level (excluding SKYMASTER &amp; Exercise broadcasts). EAM data attribution: <a href="https://github.com/NEETINTEL" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">NEET INTEL</a>.<br><br><strong>UCDP Actions (◆) &amp; Non-Fatal Tensions (△):</strong> Filtered strictly to high-intensity or strategic air, missile, naval, EW/radar, and nuclear-posture actions involving NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea that warrant AWACS, patrol, GNSS jamming, or EAM spikes, color-coded by theater. Sources: <a href="https://ucdp.uu.se/" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">UCDP</a> &amp; <a href="https://en.wikipedia.org/wiki/Portal:Current_events" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">Wikipedia Current Events</a>.',
     });
 
     this.element.classList.add('panel-wide');
@@ -1388,6 +1388,9 @@ export class ActivitySpikesPanel extends Panel {
               ? ` (${closestAction.eventCount} events)`
               : '';
             const srcLabel = closestAction.source === 'ucdp' ? 'UCDP' : 'UCDP Conflict Feed';
+            const signalsLine = closestAction.signalHints?.length
+              ? `<div style="opacity: 0.72; font-size: 9px; margin-top: 2px;">Signals: ${escapeHtml(closestAction.signalHints.join(' • '))}</div>`
+              : '';
             tooltipHtml += `
               <div style="margin-top: 7px; padding-top: 5px; border-top: 1px dashed ${isLight ? '#cbd5e1' : '#334155'}; font-size: 10px; line-height: 1.35;">
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
@@ -1396,6 +1399,7 @@ export class ActivitySpikesPanel extends Panel {
                 </div>
                 <div style="margin-top: 2px; color: ${isLight ? '#0f172a' : '#f1f5f9'}; font-weight: 600;">${escapeHtml(closestAction.title)}</div>
                 <div style="opacity: 0.78; font-size: 9.5px;">${escapeHtml(closestAction.country)}${fatText}${countText}</div>
+                ${signalsLine}
               </div>
             `;
           }
@@ -1421,6 +1425,9 @@ export class ActivitySpikesPanel extends Panel {
               ? ` (${closestTension.eventCount} reports)`
               : '';
             const srcText = closestTension.sourceOriginal ? ` • ${escapeHtml(closestTension.sourceOriginal)}` : '';
+            const signalsLine = closestTension.signalHints?.length
+              ? `<div style="opacity: 0.72; font-size: 9px; margin-top: 2px;">Signals: ${escapeHtml(closestTension.signalHints.join(' • '))}</div>`
+              : '';
             tooltipHtml += `
               <div style="margin-top: 7px; padding-top: 5px; border-top: 1px dashed ${isLight ? '#cbd5e1' : '#334155'}; font-size: 10px; line-height: 1.35;">
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
@@ -1429,6 +1436,7 @@ export class ActivitySpikesPanel extends Panel {
                 </div>
                 <div style="margin-top: 2px; color: ${isLight ? '#0f172a' : '#f1f5f9'}; font-weight: 600;">${escapeHtml(closestTension.title)}</div>
                 <div style="opacity: 0.78; font-size: 9.5px;">${escapeHtml(closestTension.country)}${countText}${srcText}</div>
+                ${signalsLine}
               </div>
             `;
           }

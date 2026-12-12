@@ -39,7 +39,8 @@ function makeFixtureMonthHtml() {
       <p><b>International relations</b></p>
       <ul>
         <li>North Korea fires two short-range ballistic missiles into the Sea of Japan ahead of joint U.S. naval drills. (AP)</li>
-        <li>Estonia closes its border crossings with Russia following a sabotage incident near the Baltic frontier. (Reuters)</li>
+        <li>Estonia announces the closure of its border crossings with Russia following a diplomatic dispute. (Reuters)</li>
+        <li>Israel and Greece sign a $3 billion arms export deal for future air defense deliveries. (AFP)</li>
         <li>Taiwan scrambles fighter jets after 24 Chinese PLA aircraft cross the Taiwan Strait median line in an airspace incursion. (AFP)</li>
         <li>East London activists clash outside a community hall in the United Kingdom during a local dispute. (BBC)</li>
       </ul>
@@ -47,14 +48,16 @@ function makeFixtureMonthHtml() {
   `;
 }
 
-test('parseWikipediaCurrentEventsTensions extracts non-fatal tracked-belligerent altercations and excludes fatal & unrelated items', () => {
+test('parseWikipediaCurrentEventsTensions extracts only signal-warranting non-fatal altercations and excludes diplomatic chatter & fatal items', () => {
   const events = parseWikipediaCurrentEventsTensions(makeFixtureMonthHtml(), '2026-11', Date.parse('2026-12-11T00:00:00Z'));
 
-  // Should keep: Hormuz mine (iran-centcom), Crimean Bridge drone (black-sea),
-  // DPRK missile launch (taiwan-scs), Estonia border closure (black-sea), PLA Taiwan incursion (taiwan-scs)
-  // Should exclude: Gaza fatal strike ("killed"), Myanmar (untracked belligerents), East London (domestic noise)
-  assert.equal(events.length, 5);
-  assert.ok(events.every((e) => !/killed|myanmar|east london/i.test(e.title)));
+  // Should keep ONLY operational events warranting AWACS/Patrols/GNSS/EAM spikes:
+  // Hormuz naval mine (iran-centcom), Crimean Bridge drone (black-sea),
+  // DPRK ballistic missile launch (taiwan-scs), PLA Taiwan ADIZ incursion (taiwan-scs)
+  // Should exclude: Gaza fatal strike ("killed"), Myanmar (untracked belligerents),
+  // Estonia diplomatic border closure, arms export deal, East London domestic dispute
+  assert.equal(events.length, 4);
+  assert.ok(events.every((e) => !/killed|myanmar|east london|arms export deal|border crossings/i.test(e.title)));
 
   const theaters = new Set(events.map((e) => e.theater_id));
   assert.ok(theaters.has('iran-centcom'));
@@ -101,7 +104,7 @@ test('syncGeopoliticalTensionsToSqlite seals completed past months, enforces 6h 
     assert.equal(fetchedPages.length, 3);
 
     const cached = queryCachedGeopoliticalTensions(db);
-    assert.equal(cached.length, 5); // Deduplicated across identical fixture IDs
+    assert.equal(cached.length, 4); // Deduplicated across identical fixture IDs
 
     // 2. Immediate re-sync within 6h cooldown makes ZERO upstream requests
     nowMs += 2 * 60 * 60 * 1000;
@@ -128,7 +131,7 @@ test('syncGeopoliticalTensionsToSqlite seals completed past months, enforces 6h 
     // 4. Verify ovh-collector exports geopolitical-tensions.json from shared SQLite DB
     renderStaticGraphsFromDb(db, outDir);
     const exported = JSON.parse(fs.readFileSync(path.join(outDir, 'geopolitical-tensions.json'), 'utf8'));
-    assert.equal(exported.count, 5);
+    assert.equal(exported.count, 4);
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

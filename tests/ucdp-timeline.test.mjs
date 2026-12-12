@@ -73,6 +73,68 @@ test('matchesTrackedBelligerents keeps NATO/US, Iran/Israel, Ukraine/Russia, Tai
   assert.equal(matchesTrackedBelligerents({ actors: [] }), false);
 });
 
+test('signal-warrant filters keep operational air/missile/naval/EW/high-intensity actions and reject diplomatic/low-level noise', async () => {
+  const { isSignalWarrantingTensionTitle, isSignalWarrantingUcdpAction } = await loadPureUcdpHelpers();
+
+  // Warranted non-fatal tensions
+  assert.equal(isSignalWarrantingTensionTitle('Romanian F-16 fighter jet shoots down a Russian drone in NATO airspace'), true);
+  assert.equal(isSignalWarrantingTensionTitle('North Korea launches a series of ballistic missiles into the Sea of Japan'), true);
+  assert.equal(isSignalWarrantingTensionTitle('Three oil tankers hit naval mines in the Strait of Hormuz'), true);
+
+  // Non-warranted diplomatic/administrative chatter
+  assert.equal(isSignalWarrantingTensionTitle('German government summons the Russian ambassador over sanctions'), false);
+  assert.equal(isSignalWarrantingTensionTitle('Israel and Greece sign a $3 billion arms export deal for air defense'), false);
+  assert.equal(isSignalWarrantingTensionTitle('United Nations investigation concludes war crimes occurred'), false);
+
+  // Warranted UCDP actions (strategic op OR high-intensity state-based >= 25 fatalities)
+  assert.equal(
+    isSignalWarrantingUcdpAction({
+      title: 'US and Israeli precision strikes on IRGC weapons facilities',
+      actors: 'US CENTCOM vs IRGC',
+      country: 'Iran',
+      fatalities: 15,
+      eventCount: 1,
+      violenceType: 'state-based',
+    }),
+    true,
+  );
+  assert.equal(
+    isSignalWarrantingUcdpAction({
+      title: 'Government of Ukraine vs Government of Russia',
+      actors: 'Government of Ukraine vs Government of Russia',
+      country: 'Ukraine',
+      fatalities: 34,
+      eventCount: 2,
+      violenceType: 'state-based',
+    }),
+    true,
+  );
+
+  // Low-intensity skirmishes & non-state/one-sided events rejected
+  assert.equal(
+    isSignalWarrantingUcdpAction({
+      title: 'Armed confrontations during security raids in Jenin',
+      actors: 'IDF vs Militants',
+      country: 'West Bank',
+      fatalities: 7,
+      eventCount: 1,
+      violenceType: 'state-based',
+    }),
+    false,
+  );
+  assert.equal(
+    isSignalWarrantingUcdpAction({
+      title: 'Local faction clash',
+      actors: 'Militia A vs Militia B',
+      country: 'Syria',
+      fatalities: 40,
+      eventCount: 3,
+      violenceType: 'non-state',
+    }),
+    false,
+  );
+});
+
 test('buildMajorUcdpActionsFromRaw merges multi-day theater bursts, filters low-severity noise, and preserves theater tags', async () => {
   const { buildMajorUcdpActionsFromRaw } = await loadPureUcdpHelpers();
   const minTs = Date.parse('2026-06-01T00:00:00Z');

@@ -3,6 +3,7 @@ import { fetchHumanConflictEvents } from '@/services/human-conflict';
 import type { HumanConflictEvent, UcdpGeoEvent } from '@/types';
 
 export type ConflictTheaterId = 'east-med' | 'iran-centcom' | 'black-sea' | 'taiwan-scs';
+export type SignalWarrantCategory = 'AWACS/Patrols' | 'GNSS/EW' | 'EAM/Strategic' | 'Naval/ISR';
 
 export interface UcdpMajorAction {
   id: string;
@@ -20,6 +21,7 @@ export interface UcdpMajorAction {
   eventCount: number;
   violenceType: 'state-based' | 'non-state' | 'one-sided' | 'non-fatal-tension';
   actionKind: 'combat' | 'tension';
+  signalHints: SignalWarrantCategory[];
   lat: number;
   lon: number;
   source: 'ucdp' | 'ucdp-fallback' | 'tension-intel';
@@ -168,6 +170,107 @@ export function matchesTrackedBelligerents(input: {
   return TRACKED_BELLIGERENT_PATTERNS.some((pattern) => pattern.test(combined));
 }
 
+const SIGNAL_WARRANT_AIR_PATTERN =
+  /\b(?:airstrike[s]?|air\s+raid[s]?|fighter\s+jet[s]?|f-16|f-35|f-15|su-\d+|tu-\d+|b-52|b-1b?|b-2|scramble[ds]?|airspace\s+(?:incursion|violation|breach)|crossed?\s+from\s+.*airspace|adiz|median\s+line|bomber[s]?|awacs|air\s+defense[s]?|air\s+defence[s]?|air\s+force|airbase|airfield|drone\s+(?:strike[s]?|attack[s]?|swarm|barrage|shot\s+down|downed)|kamikaze\s+drone|mq-9|reaper|shot\s+down|shoot[s]?\s+down|downed\s+(?:a|an|another)|precision\s+strike[s]?|long-range\s+missile|aerial\s+bombardment)\b/i;
+
+const SIGNAL_WARRANT_STRATEGIC_EAM_PATTERN =
+  /\b(?:ballistic\s+missile[s]?|cruise\s+missile[s]?|hypersonic|icbm|slbm|nuclear\s+(?:weapon[s]?|alert|readiness|posture|drill[s]?|exercise[s]?|bomber[s]?|submarine[s]?|test[s]?|facility|site)|strategic\s+bomber|us\s+centcom|centcom|irgc\s+leadership|weapons\s+facilit(?:y|ies)|underground\s+(?:munition|facilit)|early-warning\s+radar|retaliatory\s+ballistic|missile\s+(?:launch(?:es|ed)?|barrage|volley|test[s]?|fired|strike[s]?)|anti-ship\s+missile|surface-to-air\s+missile|coalition\s+strikes|b-52|b-2)\b/i;
+
+const SIGNAL_WARRANT_GNSS_EW_PATTERN =
+  /\b(?:gps\s+jamming|gnss|electronic\s+warfare|radar\s+(?:site|station|destroyed|struck|jamming)|spoofing|drone\s+(?:strike[s]?|attack[s]?|swarm|barrage|clashes)|kamikaze\s+drone|air\s+defense[s]?|air\s+defence[s]?|energy\s+infrastructure|power\s+grid|crimean\s+bridge|kerch\s+bridge|early-warning\s+radar|long-range\s+missile|intercept(?:s|ed|ing|ion)?)\b/i;
+
+const SIGNAL_WARRANT_NAVAL_PATTERN =
+  /\b(?:strait\s+of\s+hormuz|red\s+sea|taiwan\s+strait|south\s+china\s+sea|black\s+sea|baltic\s+sea|persian\s+gulf|naval\s+mine[s]?|warship[s]?|destroyer[s]?|frigate[s]?|aircraft\s+carrier|carrier\s+strike|submarine|supertanker|oil\s+tanker|tanker[s]?|maritime\s+engagement|us\s+5th\s+fleet|irgc\s+navy|anti-ship|water\s+cannon|ramm(?:ed|ing)|naval\s+(?:clash|standoff|blockade|drill|exercise)|hodeidah\s+port)\b/i;
+
+const NON_OPERATIONAL_TENSION_CHATTER =
+  /\b(?:summons\s+(?:the\s+)?.*ambassador|un\s+investigation|united\s+nations\s+investigation|war\s+crimes|peace\s+(?:talks|negotiations)|memorandum\s+of\s+understanding|\bmou\b|reaffirms\s+that|sanction(?:s|ed)?\s+(?:eight|several|\d+|companies|officials|individuals)|designates?\s+.*as\s+(?:a\s+)?terrorist\s+organization|trilateral\s+meeting|bilateral\s+meeting|secretary-general|health\s+ministry\s+spokesperson|reports?\s+no\s+u\.?s\.?\s+military|president\s+.*says\s+that\s+the\s+ceasefire|announces\s+the\s+closure\s+of\s+.*border\s+crossings|condemns\s+the|urges\s+restraint|travel\s+warning|diplomatic\s+ties|expels?\s+.*diplomat|parliament\s+(?:votes|approves|passes)|court\s+rules|arrested\s+for|indicted|prosecutor|crashes\s+near|security\s+raids?\s+in\s+jenin|arms\s+(?:export\s+)?deal|sign(?:s|ed)?\s+a\s+.*(?:deal|contract|agreement)|defense\s+contract)\b/i;
+
+const LOW_INTENSITY_SKIRMISH_PATTERN =
+  /\b(?:security\s+raids?|small[- ]arms|police\s+raid|checkpoint\s+shooting|protest|demonstration|riot)\b/i;
+
+/**
+ * Determine which Signal Activity Spikes streams (AWACS/Patrols, GNSS/EW,
+ * EAM/Strategic, Naval/ISR) a given military action or tension would warrant.
+ */
+export function inferWarrantedSignals(input: {
+  title?: string;
+  actors?: string;
+  country?: string;
+  fatalities?: number;
+  eventCount?: number;
+  violenceType?: string;
+}): SignalWarrantCategory[] {
+  const text = `${input.title || ''} ${input.actors || ''} ${input.country || ''}`;
+  const hints: SignalWarrantCategory[] = [];
+
+  if (SIGNAL_WARRANT_AIR_PATTERN.test(text)) hints.push('AWACS/Patrols');
+  if (SIGNAL_WARRANT_STRATEGIC_EAM_PATTERN.test(text)) hints.push('EAM/Strategic');
+  if (SIGNAL_WARRANT_GNSS_EW_PATTERN.test(text)) hints.push('GNSS/EW');
+  if (SIGNAL_WARRANT_NAVAL_PATTERN.test(text)) hints.push('Naval/ISR');
+
+  // High-intensity state-based military operations also drive AWACS/ISR/EW surges
+  // even when UCDP GED only provides actor names ("Government of Ukraine vs Government of Russia")
+  const deaths = Number(input.fatalities) || 0;
+  const count = Number(input.eventCount) || 0;
+  if (hints.length === 0 && input.violenceType === 'state-based' && (deaths >= 25 || count >= 4)) {
+    hints.push('AWACS/Patrols', 'GNSS/EW');
+    if (deaths >= 50 || /\b(?:united\s+states|nato|iran|israel|china|taiwan|north\s+korea)\b/i.test(text)) {
+      hints.push('EAM/Strategic');
+    }
+  }
+
+  return hints;
+}
+
+/**
+ * Returns true only if a non-fatal tension headline represents an operational
+ * military/aerospace/maritime/strategic action that would warrant a spike in
+ * AWACS, patrols, GNSS blackouts, or EAM broadcasts.
+ */
+export function isSignalWarrantingTensionTitle(title: string): boolean {
+  if (!title || NON_OPERATIONAL_TENSION_CHATTER.test(title) || LOW_INTENSITY_SKIRMISH_PATTERN.test(title)) {
+    return false;
+  }
+  return (
+    SIGNAL_WARRANT_AIR_PATTERN.test(title) ||
+    SIGNAL_WARRANT_STRATEGIC_EAM_PATTERN.test(title) ||
+    SIGNAL_WARRANT_GNSS_EW_PATTERN.test(title) ||
+    SIGNAL_WARRANT_NAVAL_PATTERN.test(title)
+  );
+}
+
+/**
+ * Returns true only if a fatal UCDP military action warrants a spike in
+ * AWACS, ISR/patrols, GNSS jamming/blackouts, or EAM broadcasts.
+ */
+export function isSignalWarrantingUcdpAction(action: {
+  title: string;
+  actors: string;
+  country: string;
+  fatalities: number;
+  eventCount: number;
+  violenceType: string;
+}): boolean {
+  if (action.violenceType !== 'state-based') return false;
+  const combined = `${action.title} ${action.actors}`;
+  if (LOW_INTENSITY_SKIRMISH_PATTERN.test(combined) || NON_OPERATIONAL_TENSION_CHATTER.test(combined)) {
+    return false;
+  }
+
+  // Strategic air / missile / naval / EW / nuclear operations warrant signals at lower casualty thresholds
+  const hasExplicitSignalOp =
+    SIGNAL_WARRANT_AIR_PATTERN.test(combined) ||
+    SIGNAL_WARRANT_STRATEGIC_EAM_PATTERN.test(combined) ||
+    SIGNAL_WARRANT_GNSS_EW_PATTERN.test(combined) ||
+    SIGNAL_WARRANT_NAVAL_PATTERN.test(combined);
+  if (hasExplicitSignalOp && (action.fatalities >= 10 || action.eventCount >= 2)) {
+    return true;
+  }
+
+  // High-intensity state-on-state / interstate offensives (e.g. UCDP GED actor-only rows)
+  return action.fatalities >= 25 || action.eventCount >= 4;
+}
+
 /**
  * Map a conflict event's country, text context, and coordinates to one of the
  * 4 tracked Signal Activity Spikes theaters.
@@ -256,10 +359,9 @@ function normalizeUcdpGeoEvents(
       : Date.parse(`${dateIso}T12:00:00Z`);
     if (!Number.isFinite(ts) || ts < minTs || ts > maxTs) continue;
 
-    // Prioritize state-based military actions; include major non-state clashes (>= 15 fatalities)
+    // Only retain state-based military actions (non-state/one-sided don't trigger AWACS/EAM/GNSS surges)
     const deaths = Math.max(0, Number(ev.deaths_best) || 0);
-    if (ev.type_of_violence === 'one-sided' && deaths < 25) continue;
-    if (ev.type_of_violence === 'non-state' && deaths < 15) continue;
+    if (ev.type_of_violence !== 'state-based') continue;
 
     // Filter to belligerents associated with NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea
     if (!matchesTrackedBelligerents({ sideA: ev.side_a, sideB: ev.side_b })) continue;
@@ -429,6 +531,14 @@ export function selectMajorUcdpActions(
           ? 'state-based'
           : day.lead.violenceType,
       actionKind: day.lead.actionKind,
+      signalHints: inferWarrantedSignals({
+        title: day.lead.title,
+        actors: day.lead.actors,
+        country: day.lead.country,
+        fatalities: day.totalFatalities,
+        eventCount: day.eventCount,
+        violenceType: day.lead.actionKind === 'tension' ? 'non-fatal-tension' : 'state-based',
+      }),
       lat: day.lead.lat,
       lon: day.lead.lon,
       source: day.lead.source,
@@ -467,15 +577,21 @@ export function selectMajorUcdpActions(
     byTheater.set(day.theaterId, list);
   }
 
-  // 3. Pick the top major actions per theater, then enforce overall cap
+  // 3. Pick only actions that warrant AWACS/patrols, GNSS blackouts, or EAM spikes, capped per theater
   const selected: Array<UcdpMajorAction & { score: number }> = [];
   for (const [, theaterActions] of byTheater) {
-    // Prefer significant military actions (>= 10 fatalities, >= 2 events, or high significance)
-    const majorOnly = theaterActions.filter(
-      (a) => a.fatalities >= 10 || a.eventCount >= 2 || a.score >= 30,
-    );
-    const pool = majorOnly.length > 0 ? majorOnly : theaterActions;
-    const topForTheater = pool
+    const warranted = theaterActions
+      .map((a) => ({
+        ...a,
+        signalHints: inferWarrantedSignals(a),
+      }))
+      .filter((a) =>
+        a.actionKind === 'tension'
+          ? isSignalWarrantingTensionTitle(a.title) && a.signalHints.length > 0
+          : isSignalWarrantingUcdpAction(a) && a.signalHints.length > 0,
+      );
+
+    const topForTheater = warranted
       .slice()
       .sort((a, b) => b.score - a.score)
       .slice(0, maxPerTheater);
@@ -612,8 +728,9 @@ export function buildMajorTensionActionsFromRaw(
     const ts = Number(ev.ts) || Date.parse(`${ev.dateIso}T12:00:00Z`);
     if (!Number.isFinite(ts) || ts < minTs || ts > maxTs) continue;
 
-    // Enforce exact same tracked belligerent filter (NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, North Korea)
+    // Enforce exact same tracked belligerent & signal-warrant filters
     if (!matchesTrackedBelligerents({ sideA: ev.title, sideB: ev.country })) continue;
+    if (!isSignalWarrantingTensionTitle(ev.title)) continue;
 
     const theaterId = VALID_THEATER_IDS.has(ev.theaterId)
       ? (ev.theaterId as ConflictTheaterId)
@@ -652,7 +769,7 @@ export function buildMajorTensionActionsFromRaw(
   });
 }
 
-const TENSIONS_STORAGE_KEY = 'wm:geopolitical-tensions:v2';
+const TENSIONS_STORAGE_KEY = 'wm:geopolitical-tensions:v3';
 const TENSIONS_CLIENT_TTL_MS = 60 * 60 * 1000; // 60 min client cache (matches server 6h sync)
 let cachedTensions: { cachedAt: number; events: RawGeopoliticalTensionEvent[] } | null = null;
 let inFlightTensions: Promise<RawGeopoliticalTensionEvent[]> | null = null;

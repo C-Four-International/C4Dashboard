@@ -41,21 +41,29 @@ export const TRACKED_BELLIGERENT_PATTERNS = [
   /\b(?:north\s+korea|north\s+korean|dprk|korean\s+people['’]?s\s+army|kpa)\b/i,
 ];
 
-const HIGH_SIGNAL_TENSION_PATTERN =
-  /\b(?:missile|ballistic|hypersonic|intercept(?:s|ed|ing|ion)?|incursion|airspace|scramble[ds]?|standoff|warship|destroyer|frigate|aircraft\s+carrier|submarine|drone|uav|mq-9|shot\s+down|shoot\s+down|seize[ds]?|seizure|tanker|blockade|naval\s+mine|radar|jamming|spoofing|cyberattack|sabotage|nuclear|bomber|airstrike|airstrikes|strike[ds]?|shelling|water\s+cannon|ramm(?:ed|ing)|warning\s+shot|military\s+drill|live[- ]fire|bridge\s+is\s+struck|retaliat(?:ion|ory))\b/i;
+/**
+ * Operational events that genuinely warrant spikes in AWACS/Tanker/ISR patrols,
+ * GNSS jamming/blackouts, or HFGCS EAM broadcasts.
+ */
+export const SIGNAL_WARRANT_OPERATION_PATTERN =
+  /\b(?:airstrike[s]?|air\s+raid[s]?|fighter\s+jet[s]?|f-16|f-35|f-15|su-\d+|tu-\d+|b-52|b-1b?|b-2|scramble[ds]?|airspace\s+(?:incursion|violation|breach)|crossed?\s+from\s+.*airspace|adiz|median\s+line|strategic\s+bomber[s]?|bomber\s+patrol|awacs|air\s+defense[s]?|air\s+defence[s]?|ballistic\s+missile[s]?|cruise\s+missile[s]?|hypersonic|icbm|slbm|surface-to-air\s+missile[s]?|anti-ship\s+missile[s]?|missile\s+(?:launch(?:es|ed)?|strike[s]?|attack[s]?|barrage|volley|test[s]?|fired|intercept(?:s|ed|ion)?)|intercept(?:s|ed)?\s+(?:a\s+|an\s+|several\s+|multiple\s+)?(?:houthi|iranian|russian|ukrainian|north\s+korean|ballistic|cruise|anti-ship)?\s*(?:missile[s]?|drone[s]?|uav[s]?|aircraft|jet[s]?|bomber[s]?)|drone\s+(?:strike[s]?|attack[s]?|swarm|barrage|shot\s+down|downed)|kamikaze\s+drone|mq-9|reaper\s+drone|shot\s+down|shoot[s]?\s+down|downed\s+(?:a|an|another)|naval\s+mine[s]?|warship[s]?|destroyer[s]?|frigate[s]?|aircraft\s+carrier|carrier\s+strike|nuclear\s+(?:weapon[s]?|alert|readiness|posture|drill[s]?|exercise[s]?|bomber[s]?|submarine[s]?|test[s]?|facility|site)|submarine\s+(?:launch|patrol|deploy)|early-warning\s+radar|radar\s+(?:site|station|destroyed|struck|jamming)|gps\s+jamming|gnss\s+(?:jamming|spoofing|interference|blackout)|electronic\s+warfare|crimean\s+bridge|kerch\s+bridge|oil\s+tanker\s+(?:has\s+sunk|sunk|sank|caught\s+on\s+fire|hit|struck|damaged|seized|attacked)|supertanker|tankers?\s+(?:have\s+hit|hit|struck|seized|attacked)|water\s+cannon|ramm(?:ed|ing)|warning\s+shot[s]?|naval\s+(?:clash|standoff|blockade|engagement|drill|exercise)|airbase|airfield|munition[s]?\s+depot|ammunition\s+depot|weapons\s+facilit(?:y|ies)|underground\s+facilit(?:y|ies)|strikes?\s+(?:on|against|in)\s+(?:qeshm|tehran|isfahan|natanz|iranian|hezbollah|houthi|russian|ukrainian|crimea|hormuz|bahrain|military|radar|telecom|energy|oil|gas\s+field)|launched\s+(?:a\s+)?(?:series\s+of\s+)?(?:air)?strike[s]?|conducts?\s+(?:a\s+)?(?:series\s+of\s+)?(?:air)?strike[s]?|military\s+(?:drill[s]?|exercise[s]?|offensive|buildup)|live[- ]fire\s+(?:drill|exercise))\b/i;
 
-const GEOPOLITICAL_TENSION_PATTERN =
-  /\b(?:sanction(?:s|ed)?|expel(?:s|led|ling)?|border\s+crossing|close[ds]?\s+(?:its|the)\s+.*border|deploy(?:s|ed|ment)|ultimatum|ceasefire|truce|violation|embargo|terrorist\s+organization|defense\s+pact|naval|fleet|strait\s+of\s+hormuz|taiwan\s+strait|south\s+china\s+sea|black\s+sea|baltic\s+sea|red\s+sea|crimea|golan|gaza|lebanon)\b/i;
+/**
+ * Purely diplomatic, legal, rhetorical, or administrative headlines that do NOT
+ * trigger AWACS/ISR orbits, GNSS jamming, or HFGCS EAM spikes.
+ */
+export const NON_OPERATIONAL_CHATTER_PATTERN =
+  /\b(?:summons\s+(?:the\s+)?.*ambassador|un\s+investigation|united\s+nations\s+investigation|war\s+crimes|peace\s+(?:talks|negotiations)|memorandum\s+of\s+understanding|\bmou\b|reaffirms\s+that|sanction(?:s|ed)?\s+(?:eight|several|\d+|companies|officials|individuals)|designates?\s+.*as\s+(?:a\s+)?terrorist\s+organization|trilateral\s+meeting|bilateral\s+meeting|secretary-general|health\s+ministry\s+spokesperson|reports?\s+no\s+u\.?s\.?\s+military|president\s+.*says\s+that\s+the\s+ceasefire|announces\s+the\s+closure\s+of\s+.*border\s+crossings|condemns\s+the|urges\s+restraint|travel\s+warning|diplomatic\s+ties|expels?\s+.*diplomat|parliament\s+(?:votes|approves|passes)|court\s+rules|arrested\s+for|indicted|prosecutor|crashes\s+near|arms\s+(?:export\s+)?deal|sign(?:s|ed)?\s+a\s+.*(?:deal|contract|agreement)|defense\s+contract)\b/i;
 
 const FATAL_EVENT_PATTERN =
   /\b(?:kill(?:s|ed|ing)?|dead|deaths?|fatalit(?:y|ies)|slain|assassinated|dies|died|casualties|massacre|beheaded|executed)\b/i;
 
 const DOMESTIC_NOISE_PATTERN =
-  /\b(?:awami\s+league|east\s+london|football|soccer|olympic|box\s+office|film\s+festival|concert|protest(?:ers)?\s+in\s+(?:london|paris|berlin|new\s+york|washington)|local\s+election|mayor|municipal|sudan(?:ese)?|darfur|rapid\s+support\s+forces|rsf\b)\b/i;
+  /\b(?:awami\s+league|east\s+london|football|soccer|olympic|box\s+office|film\s+festival|concert|protest(?:ers)?\s+in\s+(?:london|paris|berlin|new\s+york|washington)|local\s+election|mayor|municipal|sudan(?:ese)?|darfur|rapid\s+support\s+forces|rsf\b|refugee\s+camp|stadium|mosque|hospital|school)\b/i;
 
 const LANDMARK_COORDS = [
   { re: /\bstrait\s+of\s+hormuz|qeshm\b/i, theaterId: 'iran-centcom', country: 'Iran / Hormuz', lat: 26.56, lon: 56.25 },
-  { re: /\bbahrain|persian\s+gulf|arabian\s+sea\b/i, theaterId: 'iran-centcom', country: 'Persian Gulf', lat: 26.22, lon: 50.58 },
+  { re: /\bbahrain|kuwait(?:i)?|qatar|persian\s+gulf|arabian\s+sea|saudi\s+arabia|riyadh\b/i, theaterId: 'iran-centcom', country: 'Persian Gulf', lat: 26.22, lon: 50.58 },
   { re: /\bred\s+sea|bab\s+el-mandeb|houthi|yemen|hodeidah|aden\b/i, theaterId: 'iran-centcom', country: 'Yemen / Red Sea', lat: 14.79, lon: 42.95 },
   { re: /\btehran|isfahan|natanz|iran(?:ian)?|irgc|iraq(?:i)?|kurdistan|khor\s+mor\b/i, theaterId: 'iran-centcom', country: 'Iran / Iraq', lat: 33.5, lon: 49.0 },
   { re: /\bgaza|rafah|west\s+bank|israel(?:i)?|idf|jerusalem|tel\s+aviv\b/i, theaterId: 'east-med', country: 'Israel / Gaza', lat: 31.52, lon: 34.45 },
@@ -214,17 +222,16 @@ export function parseWikipediaCurrentEventsTensions(html, monthKey, nowMs = Date
         const cleanText = decodeHtmlEntities(liMatch[1].replace(/<[^>]+>/g, ' '));
         if (cleanText.length < 32) continue;
 
-        // 1. Exclude fatal events (handled by UCDP) and domestic non-geopolitical items
+        // 1. Exclude fatal events (handled by UCDP), diplomatic chatter, and domestic/non-military items
         if (FATAL_EVENT_PATTERN.test(cleanText)) continue;
         if (DOMESTIC_NOISE_PATTERN.test(cleanText)) continue;
+        if (NON_OPERATIONAL_CHATTER_PATTERN.test(cleanText)) continue;
 
         // 2. Must involve tracked belligerents (NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, North Korea)
         if (!matchesTrackedTensionBelligerents(cleanText)) continue;
 
-        // 3. Must describe an altercation, military posture move, or geopolitical escalation
-        const isHighSignal = HIGH_SIGNAL_TENSION_PATTERN.test(cleanText);
-        const isGeopolitical = GEOPOLITICAL_TENSION_PATTERN.test(cleanText);
-        if (!isHighSignal && !isGeopolitical) continue;
+        // 3. Must describe an operational action that would warrant AWACS, ISR/patrols, GNSS blackouts, or EAM spikes
+        if (!SIGNAL_WARRANT_OPERATION_PATTERN.test(cleanText)) continue;
 
         // 4. Must map to one of the 4 tracked conflict theaters
         const loc = classifyTensionLocation(cleanText);
@@ -243,7 +250,11 @@ export function parseWikipediaCurrentEventsTensions(html, monthKey, nowMs = Date
           title = `${title.slice(0, 217).trimEnd()}…`;
         }
 
-        const severity = (isHighSignal ? 7 : 4) + (isArmedSection ? 2 : 0);
+        const isStrategicPeak =
+          /\b(?:ballistic|icbm|slbm|nuclear|hypersonic|carrier|early-warning\s+radar|crimean\s+bridge|kerch\s+bridge|supertanker|naval\s+mine|shot\s+down|airspace\s+incursion|adiz|median\s+line|largest\s+ever\s+drone)\b/i.test(
+            title,
+          );
+        const severity = (isStrategicPeak ? 9 : 7) + (isArmedSection ? 1 : 0);
 
         events.push({
           id: hashStableId(dateIso, loc.theaterId, title),
