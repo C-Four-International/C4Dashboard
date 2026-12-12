@@ -11,6 +11,7 @@ import {
   type EamShadedBand,
 } from '@/services/eam-activity';
 import {
+  fetchGeopoliticalTensionActions,
   fetchUcdpTimelineActions,
   type UcdpMajorAction,
 } from '@/services/ucdp-timeline';
@@ -74,8 +75,10 @@ interface SeriesItem {
 const REFRESH_INTERVAL_MS = 15 * 60 * 1000; // 15-minute bucket
 const EAM_SYNC_MIN_INTERVAL_MS = 60 * 60 * 1000; // 60-minute EAM poll guard
 const UCDP_SYNC_MIN_INTERVAL_MS = 15 * 60 * 1000; // 15-minute UCDP poll guard (backed by 10m client / 6h server cache)
+const TENSIONS_SYNC_MIN_INTERVAL_MS = 60 * 60 * 1000; // 60-minute non-fatal tensions poll guard (backed by 6h SQLite sync)
 const EAM_TOGGLE_STORAGE_KEY = 'wm:activity-spikes:show-eam';
 const UCDP_TOGGLE_STORAGE_KEY = 'wm:activity-spikes:show-ucdp';
+const TENSIONS_TOGGLE_STORAGE_KEY = 'wm:activity-spikes:show-tensions';
 const TOTAL_BUCKETS = 720; // 180 days (6 months) @ 6-hour buckets
 
 const THEATERS: Record<Exclude<SpikeTheaterId, 'all'>, TheaterSampleConfig> = {
@@ -251,6 +254,12 @@ export class ActivitySpikesPanel extends Panel {
   private ucdpLoading = false;
   private ucdpLastSyncAt = 0;
 
+  // Non-Fatal Geopolitical Tension Altercations Overlay State
+  private tensionActions: UcdpMajorAction[] = [];
+  private showTensionActions = true;
+  private tensionsLoading = false;
+  private tensionsLastSyncAt = 0;
+
   // DOM & Modal References
   private resizeObserver: ResizeObserver | null = null;
   private fullscreenModalEl: HTMLElement | null = null;
@@ -264,12 +273,13 @@ export class ActivitySpikesPanel extends Panel {
       showCount: false,
       trackActivity: true,
       infoTooltip:
-        '<strong>Signal Activity Spikes (6mo)</strong><br>Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).<br><br><strong>EAM Density Heatmap:</strong> Toggleable HFGCS Emergency Action Message density heatmap clustered dynamically by zoom level (excluding SKYMASTER &amp; Exercise broadcasts). EAM data attribution: <a href="https://github.com/NEETINTEL" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">NEET INTEL</a>.<br><br><strong>UCDP Military Actions:</strong> Toggleable timestamps of major military actions involving NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea belligerents, color-coded by conflict theater. Conflict data: <a href="https://ucdp.uu.se/" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">UCDP</a>.',
+        '<strong>Signal Activity Spikes (6mo)</strong><br>Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).<br><br><strong>EAM Density Heatmap:</strong> Toggleable HFGCS Emergency Action Message density heatmap clustered dynamically by zoom level (excluding SKYMASTER &amp; Exercise broadcasts). EAM data attribution: <a href="https://github.com/NEETINTEL" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">NEET INTEL</a>.<br><br><strong>UCDP Military Actions (◆) &amp; Non-Fatal Tensions (△):</strong> Toggleable timestamps of fatal military actions and non-fatal geopolitical altercations involving NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea belligerents, color-coded by conflict theater. Sources: <a href="https://ucdp.uu.se/" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">UCDP</a> &amp; <a href="https://en.wikipedia.org/wiki/Portal:Current_events" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">Wikipedia Current Events</a>.',
     });
 
     this.element.classList.add('panel-wide');
     this.showEamBands = this.loadEamTogglePreference();
     this.showUcdpActions = this.loadUcdpTogglePreference();
+    this.showTensionActions = this.loadTensionTogglePreference();
 
     this.themeHandler = () => {
       this.render();
@@ -285,6 +295,7 @@ export class ActivitySpikesPanel extends Panel {
     void this.syncTelemetryData();
     void this.syncEamActivityData();
     void this.syncUcdpActions();
+    void this.syncTensionActions();
     this.startAutoRefresh();
   }
 
@@ -413,7 +424,62 @@ export class ActivitySpikesPanel extends Panel {
       if (Date.now() - this.ucdpLastSyncAt >= UCDP_SYNC_MIN_INTERVAL_MS) {
         void this.syncUcdpActions();
       }
+      if (Date.now() - this.tensionsLastSyncAt >= TENSIONS_SYNC_MIN_INTERVAL_MS) {
+        void this.syncTensionActions();
+      }
     }, REFRESH_INTERVAL_MS);
+  }
+
+  private loadTensionTogglePreference(): boolean {
+    try {
+      const saved = localStorage.getItem(TENSIONS_TOGGLE_STORAGE_KEY);
+      if (saved === '0' || saved === 'false') return false;
+      if (saved === '1' || saved === 'true') return true;
+    } catch {
+      // Ignore storage failures
+    }
+    return true;
+  }
+
+  private saveTensionTogglePreference(enabled: boolean): void {
+    try {
+      localStorage.setItem(TENSIONS_TOGGLE_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  private getVisibleTensionActions(): UcdpMajorAction[] {
+    if (this.selectedTheater === 'all') {
+      return this.tensionActions.filter((a) => !this.hiddenSeries.has(a.theaterId));
+    }
+    return this.tensionActions.filter((a) => a.theaterId === this.selectedTheater);
+  }
+
+  private async syncTensionActions(): Promise<void> {
+    const now = Date.now();
+    if (this.tensionsLoading) return;
+    if (this.tensionsLastSyncAt > 0 && now - this.tensionsLastSyncAt < TENSIONS_SYNC_MIN_INTERVAL_MS) {
+      return;
+    }
+
+    const minTs = this.buckets.length > 0 ? this.buckets[0]!.ts : now - 180 * 24 * 60 * 60 * 1000;
+    const maxTs = this.buckets.length > 0 ? this.buckets[this.buckets.length - 1]!.ts + 24 * 3600 * 1000 : now;
+
+    this.tensionsLoading = true;
+    try {
+      const actions = await fetchGeopoliticalTensionActions({ minTs, maxTs });
+      this.tensionsLastSyncAt = Date.now();
+      this.tensionActions = actions;
+      this.render();
+      if (this.fullscreenModalEl) {
+        this.renderFullscreenModalChart();
+      }
+    } catch {
+      // Retain existing tension markers cleanly
+    } finally {
+      this.tensionsLoading = false;
+    }
   }
 
   private loadUcdpTogglePreference(): boolean {
@@ -997,8 +1063,12 @@ export class ActivitySpikesPanel extends Panel {
       isLight ? THEATERS[theaterId].colorLight : THEATERS[theaterId].colorDark;
 
     const updateUcdpMarkers = (currentX: d3.ScaleTime<number, number>) => {
-      const relevantUcdp = this.showUcdpActions ? this.getVisibleUcdpActions() : [];
-      if (!relevantUcdp.length) {
+      const combinedActions: UcdpMajorAction[] = [
+        ...(this.showUcdpActions ? this.getVisibleUcdpActions() : []),
+        ...(this.showTensionActions ? this.getVisibleTensionActions() : []),
+      ].sort((a, b) => a.ts - b.ts);
+
+      if (!combinedActions.length) {
         ucdpStemsG.selectAll('*').remove();
         ucdpMarkersG?.selectAll('*').remove();
         return;
@@ -1008,12 +1078,12 @@ export class ActivitySpikesPanel extends Panel {
       if (!domainStart || !domainEnd) return;
       const visStart = domainStart.getTime();
       const visEnd = domainEnd.getTime();
-      const visibleUcdp = relevantUcdp.filter((a) => a.ts >= visStart && a.ts <= visEnd);
+      const visibleActions = combinedActions.filter((a) => a.ts >= visStart && a.ts <= visEnd);
 
       // 1. Vertical theater-colored timestamp stems inside plotContent
       const stemSel = ucdpStemsG
         .selectAll<SVGLineElement, UcdpMajorAction>('.ucdp-stem-line')
-        .data(visibleUcdp, (d) => d.id);
+        .data(visibleActions, (d) => d.id);
 
       const stemEnter = stemSel
         .enter()
@@ -1021,26 +1091,28 @@ export class ActivitySpikesPanel extends Panel {
         .attr('class', 'ucdp-stem-line')
         .attr('y1', margin.top + 22)
         .attr('y2', height - margin.bottom - 5)
-        .attr('stroke-width', 1.35)
-        .attr('stroke-dasharray', '2,2.5')
-        .attr('stroke-opacity', isLight ? 0.68 : 0.72)
         .attr('pointer-events', 'none');
 
       stemEnter
         .merge(stemSel)
         .attr('x1', (d) => currentX(d.ts))
         .attr('x2', (d) => currentX(d.ts))
-        .attr('stroke', (d) => getTheaterColor(d.theaterId));
+        .attr('stroke', (d) => getTheaterColor(d.theaterId))
+        .attr('stroke-width', (d) => (d.actionKind === 'tension' ? 1.15 : 1.35))
+        .attr('stroke-dasharray', (d) => (d.actionKind === 'tension' ? '4,3' : '2,2.5'))
+        .attr('stroke-opacity', (d) =>
+          d.actionKind === 'tension' ? (isLight ? 0.48 : 0.52) : isLight ? 0.68 : 0.72,
+        );
 
       stemSel.exit().remove();
 
-      // 2. Clickable bottom diamond + decluttered timestamp pills above overlay
+      // 2. Clickable bottom markers (filled diamond = UCDP combat, outlined triangle = non-fatal tension)
       if (!ucdpMarkersG) return;
       const markerY = height - margin.bottom - 12;
 
       const pinSel = ucdpMarkersG
         .selectAll<SVGGElement, UcdpMajorAction>('.ucdp-action-pin')
-        .data(visibleUcdp, (d) => d.id);
+        .data(visibleActions, (d) => d.id);
 
       const pinEnter = pinSel
         .enter()
@@ -1054,12 +1126,7 @@ export class ActivitySpikesPanel extends Panel {
 
       pinEnter.append('title').attr('class', 'ucdp-pin-title');
 
-      pinEnter
-        .append('polygon')
-        .attr('class', 'ucdp-diamond')
-        .attr('points', '0,-4.5 4.5,0 0,4.5 -4.5,0')
-        .attr('stroke', isLight ? '#ffffff' : '#090d16')
-        .attr('stroke-width', 1.1);
+      pinEnter.append('polygon').attr('class', 'ucdp-diamond');
 
       const labelWrap = pinEnter.append('g').attr('class', 'ucdp-label-wrap');
       labelWrap
@@ -1087,16 +1154,32 @@ export class ActivitySpikesPanel extends Panel {
         const g = d3.select(this);
         const cx = currentX(d.ts);
         const color = getTheaterColor(d.theaterId);
+        const isTension = d.actionKind === 'tension';
 
         g.attr('transform', `translate(${cx}, ${markerY})`);
-        g.select('.ucdp-diamond').attr('fill', color);
+        if (isTension) {
+          g.select('.ucdp-diamond')
+            .attr('points', '0,-5 4.5,3.5 -4.5,3.5')
+            .attr('fill', isLight ? '#ffffff' : '#090d16')
+            .attr('stroke', color)
+            .attr('stroke-width', 1.6);
+        } else {
+          g.select('.ucdp-diamond')
+            .attr('points', '0,-4.5 4.5,0 0,4.5 -4.5,0')
+            .attr('fill', color)
+            .attr('stroke', isLight ? '#ffffff' : '#090d16')
+            .attr('stroke-width', 1.1);
+        }
+
+        const dateDisplay = d.endDateIso ? `${d.dateIso} → ${d.endDateIso}` : d.dateIso;
         g.select('.ucdp-pin-title').text(
-          `${d.theaterShort} (${d.endDateIso ? `${d.dateIso} → ${d.endDateIso}` : d.dateIso}): ${d.title}` +
-            `${d.fatalities > 0 ? ` • ${d.fatalities} est. fatalities` : ''} — Click to focus map`,
+          isTension
+            ? `[NON-FATAL TENSION] ${d.theaterShort} (${dateDisplay}): ${d.title} — Click to focus map`
+            : `${d.theaterShort} (${dateDisplay}): ${d.title}${d.fatalities > 0 ? ` • ${d.fatalities} est. fatalities` : ''} — Click to focus map`,
         );
 
         const textEl = g.select<SVGTextElement>('.ucdp-label-text');
-        textEl.attr('fill', color).text(`⚔ ${d.dateShort}`);
+        textEl.attr('fill', color).text(`${isTension ? '⚡' : '⚔'} ${d.dateShort}`);
 
         const node = textEl.node();
         const textW = node ? node.getComputedTextLength() + 10 : 48;
@@ -1109,7 +1192,8 @@ export class ActivitySpikesPanel extends Panel {
           g.select('.ucdp-label-bg')
             .attr('x', -textW / 2)
             .attr('width', textW)
-            .attr('stroke', color);
+            .attr('stroke', color)
+            .attr('stroke-dasharray', isTension ? '2,1.5' : 'none');
         } else {
           g.select('.ucdp-label-wrap').style('display', 'none');
         }
@@ -1312,6 +1396,39 @@ export class ActivitySpikesPanel extends Panel {
                 </div>
                 <div style="margin-top: 2px; color: ${isLight ? '#0f172a' : '#f1f5f9'}; font-weight: 600;">${escapeHtml(closestAction.title)}</div>
                 <div style="opacity: 0.78; font-size: 9.5px;">${escapeHtml(closestAction.country)}${fatText}${countText}</div>
+              </div>
+            `;
+          }
+        }
+
+        if (this.showTensionActions) {
+          const visibleTensions = this.getVisibleTensionActions();
+          let closestTension: UcdpMajorAction | null = null;
+          let closestTensionPx = Infinity;
+          for (const act of visibleTensions) {
+            const distPx = Math.abs(rescaledX(act.ts) - mx);
+            if (distPx <= 16 && distPx < closestTensionPx) {
+              closestTensionPx = distPx;
+              closestTension = act;
+            }
+          }
+          if (closestTension) {
+            const theaterColor = getTheaterColor(closestTension.theaterId);
+            const dateRange = closestTension.endDateIso
+              ? `${closestTension.dateIso} → ${closestTension.endDateIso}`
+              : closestTension.dateIso;
+            const countText = closestTension.eventCount > 1
+              ? ` (${closestTension.eventCount} reports)`
+              : '';
+            const srcText = closestTension.sourceOriginal ? ` • ${escapeHtml(closestTension.sourceOriginal)}` : '';
+            tooltipHtml += `
+              <div style="margin-top: 7px; padding-top: 5px; border-top: 1px dashed ${isLight ? '#cbd5e1' : '#334155'}; font-size: 10px; line-height: 1.35;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                  <strong style="color: ${theaterColor};">⚡ ${escapeHtml(closestTension.theaterShort)} • ${escapeHtml(dateRange)}</strong>
+                  <span style="font-size: 8.5px; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px dashed ${theaterColor}; color: ${theaterColor};">NON-FATAL</span>
+                </div>
+                <div style="margin-top: 2px; color: ${isLight ? '#0f172a' : '#f1f5f9'}; font-weight: 600;">${escapeHtml(closestTension.title)}</div>
+                <div style="opacity: 0.78; font-size: 9.5px;">${escapeHtml(closestTension.country)}${countText}${srcText}</div>
               </div>
             `;
           }
@@ -1706,6 +1823,27 @@ export class ActivitySpikesPanel extends Panel {
       })
       .join('');
 
+    const visibleTensionCount = this.getVisibleTensionActions().length;
+    const tensionsActive = this.showTensionActions;
+    const tensionsCountBadge = visibleTensionCount > 0
+      ? ` (${visibleTensionCount})`
+      : this.tensionsLoading
+        ? ' (…)'
+        : '';
+    const tensionsTooltip = visibleTensionCount > 0
+      ? `Toggle non-fatal geopolitical & military tension altercations color-coded by theater — ${visibleTensionCount} events in view (NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, DPRK)`
+      : 'Toggle non-fatal geopolitical & military tension altercations color-coded by theater';
+    const tensionsSwatchHtml = ucdpTheaterOrder
+      .map((tid) => {
+        const isTheaterVisible =
+          this.selectedTheater === 'all' ? !this.hiddenSeries.has(tid) : this.selectedTheater === tid;
+        const c = isLight ? THEATERS[tid].colorLight : THEATERS[tid].colorDark;
+        const strokeColor = tensionsActive && isTheaterVisible ? c : isLight ? '#94a3b8' : '#475569';
+        const dotOpacity = tensionsActive && isTheaterVisible ? '1' : '0.35';
+        return `<svg width="7" height="7" viewBox="0 0 8 8" style="display: inline-block; opacity: ${dotOpacity};"><polygon points="4,1 7.2,6.8 0.8,6.8" fill="none" stroke="${strokeColor}" stroke-width="1.4"/></svg>`;
+      })
+      .join('');
+
     return `
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
         <span style="font-size: 10px; color: ${isLight ? '#64748b' : '#94a3b8'}; font-family: monospace; font-weight: 700;">SERIES:</span>
@@ -1761,6 +1899,31 @@ export class ActivitySpikesPanel extends Panel {
         >
           <span style="display: inline-flex; align-items: center; gap: 3px;">${ucdpSwatchHtml}</span>
           <span>UCDP Actions${escapeHtml(ucdpCountBadge)}</span>
+        </button>
+        <button
+          type="button"
+          class="spikes-tensions-toggle-btn"
+          aria-pressed="${tensionsActive ? 'true' : 'false'}"
+          style="
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 10.5px;
+            font-family: monospace;
+            font-weight: ${tensionsActive ? '600' : '400'};
+            cursor: pointer;
+            transition: all 0.15s ease;
+            background: ${tensionsActive ? (isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(148, 163, 184, 0.12)') : 'transparent'};
+            border: 1px dashed ${tensionsActive ? (isLight ? '#64748b' : '#94a3b8') : (isLight ? '#cbd5e1' : '#334155')};
+            color: ${tensionsActive ? (isLight ? '#0f172a' : '#f1f5f9') : (isLight ? '#64748b' : '#94a3b8')};
+            opacity: ${tensionsActive ? '1' : '0.68'};
+          "
+          title="${escapeHtml(tensionsTooltip)}"
+        >
+          <span style="display: inline-flex; align-items: center; gap: 2px;">${tensionsSwatchHtml}</span>
+          <span>Tensions${escapeHtml(tensionsCountBadge)}</span>
         </button>
         ${
           hasHidden
@@ -1858,6 +2021,19 @@ export class ActivitySpikesPanel extends Panel {
       this.saveUcdpTogglePreference(this.showUcdpActions);
       if (this.showUcdpActions && this.ucdpActions.length === 0) {
         void this.syncUcdpActions();
+      }
+      this.syncMainLegendAndChart();
+      if (this.fullscreenModalEl) {
+        this.renderFullscreenModalChart();
+      }
+    });
+
+    container.querySelector<HTMLButtonElement>('.spikes-tensions-toggle-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.showTensionActions = !this.showTensionActions;
+      this.saveTensionTogglePreference(this.showTensionActions);
+      if (this.showTensionActions && this.tensionActions.length === 0) {
+        void this.syncTensionActions();
       }
       this.syncMainLegendAndChart();
       if (this.fullscreenModalEl) {
@@ -2051,6 +2227,7 @@ export class ActivitySpikesPanel extends Panel {
       void this.syncTelemetryData();
       void this.syncEamActivityData();
       void this.syncUcdpActions();
+      void this.syncTensionActions();
       this.setDataBadge('live', 'synced just now');
     });
 

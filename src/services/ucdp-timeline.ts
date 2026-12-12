@@ -18,11 +18,26 @@ export interface UcdpMajorAction {
   actors: string;
   fatalities: number;
   eventCount: number;
-  violenceType: 'state-based' | 'non-state' | 'one-sided';
+  violenceType: 'state-based' | 'non-state' | 'one-sided' | 'non-fatal-tension';
+  actionKind: 'combat' | 'tension';
   lat: number;
   lon: number;
-  source: 'ucdp' | 'ucdp-fallback';
+  source: 'ucdp' | 'ucdp-fallback' | 'tension-intel';
   sourceOriginal?: string;
+}
+
+export interface RawGeopoliticalTensionEvent {
+  id: string;
+  ts: number;
+  dateIso: string;
+  theaterId: string;
+  country: string;
+  title: string;
+  category?: string;
+  severity?: number;
+  lat: number;
+  lon: number;
+  sourceName?: string;
 }
 
 export interface UcdpTimelineResult {
@@ -210,10 +225,11 @@ interface NormalizedCandidate {
   actors: string;
   fatalities: number;
   significance: number;
-  violenceType: 'state-based' | 'non-state' | 'one-sided';
+  violenceType: 'state-based' | 'non-state' | 'one-sided' | 'non-fatal-tension';
+  actionKind: 'combat' | 'tension';
   lat: number;
   lon: number;
-  source: 'ucdp' | 'ucdp-fallback';
+  source: 'ucdp' | 'ucdp-fallback' | 'tension-intel';
   sourceOriginal?: string;
 }
 
@@ -268,6 +284,7 @@ function normalizeUcdpGeoEvents(
       fatalities: deaths,
       significance: Math.min(10, Math.max(1, Math.ceil(deaths / 5))),
       violenceType: ev.type_of_violence,
+      actionKind: 'combat',
       lat: ev.latitude,
       lon: ev.longitude,
       source: 'ucdp',
@@ -314,6 +331,7 @@ function normalizeHumanConflictFallback(
       fatalities: Math.max(0, Number(ev.fatalities) || 0),
       significance: Math.max(1, Number(ev.significance) || 1),
       violenceType: ev.subcategory === 'non-state' ? 'non-state' : 'state-based',
+      actionKind: 'combat',
       lat: ev.lat,
       lon: ev.lon,
       source: ev.source === 'ucdp' ? 'ucdp' : 'ucdp-fallback',
@@ -393,7 +411,7 @@ export function selectMajorUcdpActions(
       (day.hasStateBased ? 12 : 0);
 
     const action: UcdpMajorAction & { score: number } = {
-      id: `ucdp-act-${day.theaterId}-${day.dateIso}`,
+      id: `${day.lead.actionKind === 'tension' ? 'tension' : 'ucdp'}-act-${day.theaterId}-${day.dateIso}`,
       ts: day.lead.ts,
       dateIso: day.dateIso,
       dateShort: formatShortUtcDate(day.lead.ts),
@@ -405,7 +423,12 @@ export function selectMajorUcdpActions(
       actors: day.lead.actors,
       fatalities: day.totalFatalities,
       eventCount: day.eventCount,
-      violenceType: day.hasStateBased ? 'state-based' : day.lead.violenceType,
+      violenceType: day.lead.actionKind === 'tension'
+        ? 'non-fatal-tension'
+        : day.hasStateBased
+          ? 'state-based'
+          : day.lead.violenceType,
+      actionKind: day.lead.actionKind,
       lat: day.lead.lat,
       lon: day.lead.lon,
       source: day.lead.source,
@@ -564,4 +587,150 @@ export function buildMajorUcdpActionsFromRaw(
 ): UcdpMajorAction[] {
   const candidates = normalizeUcdpGeoEvents(events, minTs, maxTs);
   return selectMajorUcdpActions(candidates);
+}
+
+const VALID_THEATER_IDS: ReadonlySet<string> = new Set([
+  'east-med',
+  'iran-centcom',
+  'black-sea',
+  'taiwan-scs',
+]);
+
+/**
+ * Normalize raw non-fatal geopolitical tension events using the exact same tracked-belligerent
+ * and 4-theater filtering guidelines as UCDP combat actions.
+ */
+export function buildMajorTensionActionsFromRaw(
+  events: readonly RawGeopoliticalTensionEvent[],
+  minTs: number,
+  maxTs: number,
+): UcdpMajorAction[] {
+  const candidates: NormalizedCandidate[] = [];
+
+  for (const ev of events) {
+    if (!ev || !ev.title) continue;
+    const ts = Number(ev.ts) || Date.parse(`${ev.dateIso}T12:00:00Z`);
+    if (!Number.isFinite(ts) || ts < minTs || ts > maxTs) continue;
+
+    // Enforce exact same tracked belligerent filter (NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, North Korea)
+    if (!matchesTrackedBelligerents({ sideA: ev.title, sideB: ev.country })) continue;
+
+    const theaterId = VALID_THEATER_IDS.has(ev.theaterId)
+      ? (ev.theaterId as ConflictTheaterId)
+      : classifyConflictTheater({
+          country: ev.country,
+          text: ev.title,
+          lat: ev.lat,
+          lon: ev.lon,
+        });
+    if (!theaterId) continue;
+
+    const dateIso = ev.dateIso || new Date(ts).toISOString().slice(0, 10);
+    candidates.push({
+      id: ev.id || `tension-${theaterId}-${dateIso}`,
+      ts,
+      dateIso,
+      theaterId,
+      country: ev.country || THEATER_LABELS[theaterId].label,
+      title: ev.title,
+      actors: ev.sourceName || 'Geopolitical Tension',
+      fatalities: 0,
+      significance: Math.max(1, Math.min(10, Number(ev.severity) || 6)),
+      violenceType: 'non-fatal-tension',
+      actionKind: 'tension',
+      lat: Number(ev.lat) || 0,
+      lon: Number(ev.lon) || 0,
+      source: 'tension-intel',
+      sourceOriginal: ev.sourceName,
+    });
+  }
+
+  return selectMajorUcdpActions(candidates, {
+    maxPerTheater: 6,
+    maxTotal: 22,
+    mergeGapDays: 4,
+  });
+}
+
+const TENSIONS_STORAGE_KEY = 'wm:geopolitical-tensions:v1';
+const TENSIONS_CLIENT_TTL_MS = 60 * 60 * 1000; // 60 min client cache (matches server 6h sync)
+let cachedTensions: { cachedAt: number; events: RawGeopoliticalTensionEvent[] } | null = null;
+let inFlightTensions: Promise<RawGeopoliticalTensionEvent[]> | null = null;
+
+function readStoredTensions(): { cachedAt: number; events: RawGeopoliticalTensionEvent[] } | null {
+  try {
+    const raw = localStorage.getItem(TENSIONS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { cachedAt?: number; events?: RawGeopoliticalTensionEvent[] };
+    if (typeof parsed.cachedAt === 'number' && Array.isArray(parsed.events)) {
+      return { cachedAt: parsed.cachedAt, events: parsed.events };
+    }
+  } catch {}
+  return null;
+}
+
+async function fetchRawTensionEvents(days = 180): Promise<RawGeopoliticalTensionEvent[]> {
+  const now = Date.now();
+  if (cachedTensions && now - cachedTensions.cachedAt < TENSIONS_CLIENT_TTL_MS) {
+    return cachedTensions.events;
+  }
+
+  const stored = readStoredTensions();
+  if (stored && now - stored.cachedAt < TENSIONS_CLIENT_TTL_MS) {
+    cachedTensions = stored;
+    return stored.events;
+  }
+
+  if (inFlightTensions) return inFlightTensions;
+
+  inFlightTensions = (async () => {
+    const urls: string[] = [`/api/geopolitical-tensions?days=${encodeURIComponent(String(days))}`];
+    const ovhGraphUrl = (import.meta.env.VITE_OVH_SPIKES_GRAPH_URL as string | undefined)?.trim();
+    if (ovhGraphUrl) {
+      urls.push(`${ovhGraphUrl.replace(/\/$/, '')}/geopolitical-tensions.json`);
+    }
+
+    for (const url of urls) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (!res.ok) continue;
+        const json = (await res.json()) as { events?: RawGeopoliticalTensionEvent[] };
+        if (Array.isArray(json?.events)) {
+          const entry = { cachedAt: Date.now(), events: json.events };
+          cachedTensions = entry;
+          try {
+            localStorage.setItem(TENSIONS_STORAGE_KEY, JSON.stringify(entry));
+          } catch {}
+          return json.events;
+        }
+      } catch {
+        // Try next candidate
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    return cachedTensions?.events ?? stored?.events ?? [];
+  })().finally(() => {
+    inFlightTensions = null;
+  });
+
+  return inFlightTensions;
+}
+
+export async function fetchGeopoliticalTensionActions(options?: {
+  minTs?: number;
+  maxTs?: number;
+}): Promise<UcdpMajorAction[]> {
+  const now = Date.now();
+  const maxTs = options?.maxTs ?? now + 24 * 60 * 60 * 1000;
+  const minTs = options?.minTs ?? now - 180 * 24 * 60 * 60 * 1000;
+  const raw = await fetchRawTensionEvents(180);
+  return buildMajorTensionActionsFromRaw(raw, minTs, maxTs);
 }

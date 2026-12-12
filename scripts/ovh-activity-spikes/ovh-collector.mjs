@@ -31,6 +31,11 @@ import {
   queryCachedUcdpEvents,
   syncUcdpEventsToSqlite,
 } from '../../server/_shared/ucdp-sqlite-store.mjs';
+import {
+  ensureTensionTables,
+  queryCachedGeopoliticalTensions,
+  syncGeopoliticalTensionsToSqlite,
+} from '../../server/_shared/geopolitical-tensions-store.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -189,6 +194,7 @@ export function initDatabase(dbPath = DB_PATH) {
   `);
 
   ensureUcdpTables(db);
+  ensureTensionTables(db);
 
   return db;
 }
@@ -576,6 +582,16 @@ export function renderStaticGraphsFromDb(db, outputDir = OUTPUT_DIR) {
   );
   fs.renameSync(ucdpTmp, ucdpDest);
 
+  // Write cached, deduplicated non-fatal geopolitical tensions snapshot from shared SQLite table
+  const tensions = queryCachedGeopoliticalTensions(db, { sinceMs: startSec * 1000 });
+  const tensTmp = path.join(outputDir, 'geopolitical-tensions.json.tmp');
+  const tensDest = path.join(outputDir, 'geopolitical-tensions.json');
+  fs.writeFileSync(
+    tensTmp,
+    JSON.stringify({ generatedAt: new Date().toISOString(), count: tensions.length, events: tensions }, null, 2),
+  );
+  fs.renameSync(tensTmp, tensDest);
+
   // Render all 5 static SVG views
   const views = ['all', ...Object.keys(THEATERS)];
   for (const view of views) {
@@ -919,7 +935,7 @@ export function startStaticHttpServer(outputDir = OUTPUT_DIR, port = PORT) {
       return;
     }
 
-    const allowedFile = /^(activity-spikes-(all|east-med|iran-centcom|black-sea|taiwan-scs)\.svg|events\.json|spikes-data\.json|ucdp-events\.json|eam-activity\.json)$/.test(
+    const allowedFile = /^(activity-spikes-(all|east-med|iran-centcom|black-sea|taiwan-scs)\.svg|events\.json|spikes-data\.json|ucdp-events\.json|geopolitical-tensions\.json|eam-activity\.json)$/.test(
       cleanName
     );
     if (!allowedFile) {
@@ -974,6 +990,10 @@ async function main() {
     if (ucdpRes && ucdpRes.status !== 'cache-hit') {
       console.log(`[OVH Activity Spikes] UCDP sync (${ucdpRes.status}): cached=${ucdpRes.cachedCount ?? 'n/a'}`);
     }
+    const tensRes = await syncGeopoliticalTensionsToSqlite(db).catch((err) => ({ status: 'error', error: err?.message }));
+    if (tensRes && tensRes.status !== 'cache-hit') {
+      console.log(`[OVH Activity Spikes] Tensions sync (${tensRes.status}): cached=${tensRes.cachedCount ?? 'n/a'}`);
+    }
     renderStaticGraphsFromDb(db, OUTPUT_DIR);
     console.log(`[OVH Activity Spikes] Snapshot stored & static SVGs updated in ${OUTPUT_DIR}`);
   }
@@ -985,6 +1005,7 @@ async function main() {
       seedSampleHistory(db);
     }
     await syncUcdpEventsToSqlite(db).catch(() => {});
+    await syncGeopoliticalTensionsToSqlite(db).catch(() => {});
     renderStaticGraphsFromDb(db, OUTPUT_DIR);
     startStaticHttpServer(OUTPUT_DIR, PORT);
 
@@ -994,6 +1015,7 @@ async function main() {
         recordTelemetrySnapshot(db, liveCounts);
         // Respects 6-hour SQLite cooldown internally — no over-fetching on 15m ticks
         await syncUcdpEventsToSqlite(db).catch(() => {});
+        await syncGeopoliticalTensionsToSqlite(db).catch(() => {});
         renderStaticGraphsFromDb(db, OUTPUT_DIR);
         console.log(`[OVH Activity Spikes] 15m poll complete at ${new Date().toISOString()}`);
       } catch (err) {
