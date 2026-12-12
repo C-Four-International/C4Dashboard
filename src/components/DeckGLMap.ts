@@ -55,6 +55,8 @@ import {
 import {
   getAqiCategory,
   getAqiColorRgba,
+  getAqiTextColorRgba,
+  formatAqiClusterCount,
   getStationParticulates,
   getMostVariedStations,
 } from '@/services/aqi';
@@ -387,10 +389,21 @@ export class DeckGLMap {
   private usStateFeatures: any[] = [];
   private canadaProvinceFeatures: any[] = [];
   private aqiData: AQIStation[] = [];
+  private aqiStationCache = new Map<number, AQIStation>();
+  private aqiUsingLiveFeed = false;
   private lastAqiBounds: string = '';
+  private lastAqiFetchedEnvelope: { south: number; west: number; north: number; east: number; fetchedAt: number } | null = null;
+  private aqiFetchTimer: ReturnType<typeof setTimeout> | null = null;
   private aqiFetchPending: boolean = false;
   private aqiSC: Supercluster | null = null;
   private aqiSCSource: AQIStation[] | null = null;
+  private aqiClusterMemo: {
+    source: AQIStation[] | null;
+    scZoom: number;
+    bboxKey: string;
+    clusters: AQIClusterData[];
+    stations: AQIStation[];
+  } = { source: null, scZoom: -1, bboxKey: '', clusters: [], stations: [] };
   private gpsJammingData: import('@/services/gps-jamming').GpsJammingPoint[] = [];
   private gpsJammingFetchPending: boolean = false;
 
@@ -509,7 +522,8 @@ export class DeckGLMap {
 
     this.maplibreMap?.on('moveend', () => {
       if (this.state.layers.aqi && this.isLayerVisible('aqi')) {
-        this.fetchAQIData();
+        this.debouncedRebuildLayers();
+        this.scheduleAqiFetch();
       }
     });
 
@@ -1869,13 +1883,52 @@ export class DeckGLMap {
     return collidableResult as LayersList;
   }
 
+  private scheduleAqiFetch(): void {
+    if (this.aqiFetchTimer) {
+      clearTimeout(this.aqiFetchTimer);
+    }
+    this.aqiFetchTimer = setTimeout(() => {
+      this.aqiFetchTimer = null;
+      void this.fetchAQIData();
+    }, 300);
+  }
+
   private async fetchAQIData(): Promise<void> {
     if (!this.maplibreMap) return;
     const bounds = this.maplibreMap.getBounds();
-    const boundsStr = `${bounds.getSouth()},${bounds.getWest()},${bounds.getNorth()},${bounds.getEast()}`;
+    const rawSouth = Math.max(-85, bounds.getSouth());
+    const rawWest = Math.max(-180, bounds.getWest());
+    const rawNorth = Math.min(85, bounds.getNorth());
+    const rawEast = Math.min(180, bounds.getEast());
 
-    // Don't fetch if bounds haven't changed much or if currently fetching
-    if (this.aqiFetchPending || this.lastAqiBounds === boundsStr) return;
+    // Skip fetch if current viewport is already covered by recent padded envelope (< 2 min old)
+    const now = Date.now();
+    const env = this.lastAqiFetchedEnvelope;
+    if (
+      env &&
+      now - env.fetchedAt < 120_000 &&
+      rawSouth >= env.south &&
+      rawNorth <= env.north &&
+      rawWest >= env.west &&
+      rawEast <= env.east &&
+      this.aqiData.length > 0
+    ) {
+      return;
+    }
+
+    // Pad requested bounds by 20% and quantize to 0.25° grid to maximize cache reuse & avoid pan-spam
+    const latPad = Math.min(12, Math.max(0.5, (rawNorth - rawSouth) * 0.2));
+    const lonPad = Math.min(20, Math.max(0.5, (rawEast - rawWest) * 0.2));
+    const q = (v: number, fn: (n: number) => number) => fn(v * 4) / 4;
+    const south = Math.max(-85, q(rawSouth - latPad, Math.floor));
+    const west = Math.max(-180, q(rawWest - lonPad, Math.floor));
+    const north = Math.min(85, q(rawNorth + latPad, Math.ceil));
+    const east = Math.min(180, q(rawEast + lonPad, Math.ceil));
+    const boundsStr = `${south},${west},${north},${east}`;
+
+    if (this.aqiFetchPending || (this.lastAqiBounds === boundsStr && this.aqiData.length > 0 && env && now - env.fetchedAt < 120_000)) {
+      return;
+    }
 
     this.aqiFetchPending = true;
     this.lastAqiBounds = boundsStr;
@@ -1884,11 +1937,42 @@ export class DeckGLMap {
       const response = await fetch(`/api/aqi?bounds=${boundsStr}`);
       if (response.ok) {
         const json = await response.json();
-        if (json.status === 'ok' && json.data && json.data.length > 0) {
-          // Filter out stations with invalid '-' AQI
-          this.aqiData = json.data.filter((s: any) => s.aqi && s.aqi !== '-');
-          this.render();
-          return;
+        if (json.status === 'ok' && Array.isArray(json.data) && json.data.length > 0) {
+          const validLive: AQIStation[] = json.data.filter((s: any) => {
+            if (!s || !s.aqi || s.aqi === '-') return false;
+            const n = parseInt(String(s.aqi), 10);
+            return !isNaN(n) && n >= 0 && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon));
+          });
+
+          if (validLive.length > 0) {
+            // Clear synthetic baseline entries once live WAQI feed succeeds
+            if (!this.aqiUsingLiveFeed) {
+              this.aqiStationCache.clear();
+              this.aqiUsingLiveFeed = true;
+            }
+            for (const station of validLive) {
+              const uid = Number(station.uid);
+              if (Number.isFinite(uid)) {
+                this.aqiStationCache.set(uid, station);
+              }
+            }
+            // Cap cached stations at 2,500 (evict oldest inserted entries first)
+            const MAX_CACHED_STATIONS = 2500;
+            if (this.aqiStationCache.size > MAX_CACHED_STATIONS) {
+              const excess = this.aqiStationCache.size - MAX_CACHED_STATIONS;
+              let removed = 0;
+              for (const key of this.aqiStationCache.keys()) {
+                this.aqiStationCache.delete(key);
+                removed++;
+                if (removed >= excess) break;
+              }
+            }
+
+            this.lastAqiFetchedEnvelope = { south, west, north, east, fetchedAt: Date.now() };
+            this.aqiData = Array.from(this.aqiStationCache.values());
+            this.render();
+            return;
+          }
         }
       }
       // Fallback to baseline stations if upstream returns empty or token not configured
@@ -1995,8 +2079,8 @@ export class DeckGLMap {
     });
 
     this.aqiSC = new Supercluster({
-      radius: 80,
-      maxZoom: 10,
+      radius: 52,
+      maxZoom: 11,
       map: (props: any) => ({
         index: props.index,
         uid: props.uid,
@@ -2018,41 +2102,88 @@ export class DeckGLMap {
     return this.aqiSC;
   }
 
+  private getViewportPaddedBbox(): { bbox: [number, number, number, number]; key: string } {
+    const bounds = this.maplibreMap?.getBounds();
+    if (!bounds) {
+      return { bbox: [-180, -85, 180, 85], key: 'global' };
+    }
+    const south = bounds.getSouth();
+    const north = bounds.getNorth();
+    const west = bounds.getWest();
+    const east = bounds.getEast();
+    // If viewport spans nearly the whole globe, query global bounds cleanly
+    if (east - west >= 300) {
+      return { bbox: [-180, -85, 180, 85], key: 'global' };
+    }
+    const latPad = Math.max(1, (north - south) * 0.25);
+    const lonPad = Math.max(1, (east - west) * 0.25);
+    const w = Math.max(-180, Math.floor((west - lonPad) * 2) / 2);
+    const s = Math.max(-85, Math.floor((south - latPad) * 2) / 2);
+    const e = Math.min(180, Math.ceil((east + lonPad) * 2) / 2);
+    const n = Math.min(85, Math.ceil((north + latPad) * 2) / 2);
+    return { bbox: [w, s, e, n], key: `${w}:${s}:${e}:${n}` };
+  }
+
+  private hydrateAqiCluster(cluster: AQIClusterData): AQIClusterData {
+    if (cluster.items.length > 0 && cluster.variedItems.length > 0) {
+      return cluster;
+    }
+    const sc = this.aqiSC;
+    const source = this.aqiSCSource;
+    const clusterId = Number(cluster.id.replace('aqi-cluster-', ''));
+    if (!sc || !source || !Number.isFinite(clusterId)) {
+      return cluster;
+    }
+    try {
+      const leaves = sc.getLeaves(clusterId, 500);
+      const items = leaves
+        .map((l) => source[l.properties.index])
+        .filter((s): s is AQIStation => !!s);
+      return {
+        ...cluster,
+        items,
+        variedItems: getMostVariedStations(items, 10),
+      };
+    } catch {
+      return cluster;
+    }
+  }
+
   private createAqiLayers(aqiData: AQIStation[]): Layer[] {
     const zoom = this.maplibreMap?.getZoom() ?? 2;
+    const isLight = getCurrentTheme() === 'light';
     const layers: Layer[] = [];
 
-    // Fading transition:
-    // zoom < 5.5: clusters fully visible (opacity 1.0), stations hidden (opacity 0.0)
-    // 5.5 <= zoom <= 7.5: cross-fade between clusters and individual stations
-    // zoom > 7.5: individual stations fully visible (opacity 1.0), clusters hidden
-    const FADE_START_ZOOM = 5.5;
-    const FADE_END_ZOOM = 7.5;
-    const t = Math.max(0, Math.min(1, (zoom - FADE_START_ZOOM) / (FADE_END_ZOOM - FADE_START_ZOOM)));
-    const clusterOpacity = 1 - t;
-    const stationOpacity = t;
+    const sc = this.getAqiSupercluster(aqiData);
+    const scZoom = Math.max(0, Math.min(12, Math.floor(zoom)));
+    const { bbox, key: bboxKey } = this.getViewportPaddedBbox();
 
-    const clusterBubbles: AQIClusterData[] = [];
-    const isolatedStations: AQIStation[] = [];
+    let clusterBubbles: AQIClusterData[];
+    let individualStations: AQIStation[];
 
-    if (clusterOpacity > 0.01) {
-      const sc = this.getAqiSupercluster(aqiData);
-      const scZoom = Math.max(0, Math.min(10, Math.floor(zoom)));
-      const rawClusters = sc.getClusters([-180, -85, 180, 85], scZoom);
+    if (
+      this.aqiClusterMemo.source === aqiData &&
+      this.aqiClusterMemo.scZoom === scZoom &&
+      this.aqiClusterMemo.bboxKey === bboxKey
+    ) {
+      clusterBubbles = this.aqiClusterMemo.clusters;
+      individualStations = this.aqiClusterMemo.stations;
+    } else {
+      clusterBubbles = [];
+      individualStations = [];
+      const rawClusters = sc.getClusters(bbox, scZoom);
 
       for (const f of rawClusters) {
         const coords = f.geometry.coordinates as [number, number];
         if (f.properties.cluster) {
           const clusterId = f.properties.cluster_id!;
-          const leaves = sc.getLeaves(clusterId, 500);
-          const items = leaves.map(l => aqiData[l.properties.index]).filter((s): s is AQIStation => !!s);
-          const count = items.length;
-          const validNums = items.map(s => parseInt(s.aqi, 10)).filter(n => !isNaN(n));
-          const avgAqi = validNums.length > 0 ? Math.round(validNums.reduce((a, b) => a + b, 0) / validNums.length) : 0;
-          const minAqi = validNums.length > 0 ? Math.min(...validNums) : avgAqi;
-          const maxAqi = validNums.length > 0 ? Math.max(...validNums) : avgAqi;
-          const variedItems = getMostVariedStations(items, 10);
+          const count = Number(f.properties.count ?? f.properties.point_count ?? 1);
+          const aqiSum = Number(f.properties.aqiSum ?? 0);
+          const avgAqi = count > 0 ? Math.round(aqiSum / count) : 0;
+          const minAqi = Number.isFinite(f.properties.minAqi) && f.properties.minAqi < 999 ? f.properties.minAqi : avgAqi;
+          const maxAqi = Number.isFinite(f.properties.maxAqi) ? f.properties.maxAqi : avgAqi;
 
+          // Lazy items hydration on click (0ms per zoom frame!)
           clusterBubbles.push({
             id: `aqi-cluster-${clusterId}`,
             lat: coords[1],
@@ -2061,57 +2192,94 @@ export class DeckGLMap {
             avgAqi,
             minAqi,
             maxAqi,
-            items,
-            variedItems,
+            items: [],
+            variedItems: [],
           });
         } else {
           const item = aqiData[f.properties.index];
-          if (item) isolatedStations.push(item);
+          if (item) individualStations.push(item);
         }
       }
+
+      this.aqiClusterMemo = {
+        source: aqiData,
+        scZoom,
+        bboxKey,
+        clusters: clusterBubbles,
+        stations: individualStations,
+      };
     }
 
-    // 1. Averaged regional cluster bubbles (larger bubbles with "Avg. AQI")
-    if (clusterOpacity > 0.01 && clusterBubbles.length > 0) {
+    const strokeRgb: [number, number, number] = isLight ? [255, 255, 255] : [15, 23, 42];
+    const clusterRadiusPx = (d: AQIClusterData) =>
+      Math.round(16 + Math.min(11, Math.log10(Math.max(1, d.count)) * 5.5));
+    const stationRadiusPx = (d: AQIStation) => {
+      const aqiNum = parseInt(d.aqi, 10);
+      const base = zoom >= 9 ? 13 : 11;
+      return !isNaN(aqiNum) && aqiNum >= 151 ? base + 2 : base;
+    };
+
+    // 0. Soft ambient glow halo behind elevated/unhealthy AQI (>= 101) clusters & stations
+    const alertHalos: Array<{ lon: number; lat: number; aqi: number; radius: number }> = [];
+    for (const c of clusterBubbles) {
+      if (c.avgAqi >= 101) {
+        alertHalos.push({ lon: c.lon, lat: c.lat, aqi: c.avgAqi, radius: clusterRadiusPx(c) + 7 });
+      }
+    }
+    for (const s of individualStations) {
+      const n = parseInt(s.aqi, 10);
+      if (!isNaN(n) && n >= 101) {
+        alertHalos.push({ lon: s.lon, lat: s.lat, aqi: n, radius: stationRadiusPx(s) + 6 });
+      }
+    }
+    if (alertHalos.length > 0) {
+      layers.push(
+        new ScatterplotLayer({
+          id: 'aqi-alert-halos-layer',
+          data: alertHalos,
+          getPosition: (d) => [d.lon, d.lat],
+          getRadius: (d) => d.radius,
+          radiusUnits: 'pixels',
+          getFillColor: (d) => getAqiColorRgba(d.aqi, 0.2),
+          stroked: false,
+          filled: true,
+          pickable: false,
+        }),
+      );
+    }
+
+    // 1. Compact regional cluster badges (pixel-sized, proportional to station count)
+    if (clusterBubbles.length > 0) {
       const clusterScatterLayer = new ScatterplotLayer<AQIClusterData>({
         id: 'aqi-clusters-layer',
         data: clusterBubbles,
-        getPosition: d => [d.lon, d.lat],
-        getFillColor: d => getAqiColorRgba(d.avgAqi, clusterOpacity),
-        getRadius: 35000,
-        radiusMinPixels: 28,
-        radiusMaxPixels: 52,
+        getPosition: (d) => [d.lon, d.lat],
+        getFillColor: (d) => getAqiColorRgba(d.avgAqi, 0.92),
+        getRadius: clusterRadiusPx,
+        radiusUnits: 'pixels',
         stroked: true,
         filled: true,
-        getLineColor: [255, 255, 255, Math.round(200 * clusterOpacity)],
-        getLineWidth: 2,
+        getLineColor: [...strokeRgb, isLight ? 235 : 210],
+        getLineWidth: 1.75,
         lineWidthUnits: 'pixels',
-        pickable: clusterOpacity > 0.35,
-      });
-
-      const clusterLabelLayer = new TextLayer<AQIClusterData>({
-        id: 'aqi-cluster-label-layer',
-        data: clusterBubbles,
-        getPosition: d => [d.lon, d.lat],
-        getText: () => 'Avg. AQI',
-        getSize: 9,
-        getColor: [255, 255, 255, Math.round(230 * clusterOpacity)],
-        getPixelOffset: [0, -8],
-        getAlignmentBaseline: 'center',
-        getTextAnchor: 'middle',
-        fontWeight: 700,
-        parameters: { depthCompare: 'always' },
-        pickable: false,
+        pickable: true,
+        updateTriggers: {
+          getLineColor: [isLight],
+        },
       });
 
       const clusterValueLayer = new TextLayer<AQIClusterData>({
         id: 'aqi-cluster-value-layer',
         data: clusterBubbles,
-        getPosition: d => [d.lon, d.lat],
-        getText: d => String(d.avgAqi),
-        getSize: 15,
-        getColor: [255, 255, 255, Math.round(255 * clusterOpacity)],
-        getPixelOffset: [0, 8],
+        getPosition: (d) => [d.lon, d.lat],
+        getText: (d) => String(d.avgAqi),
+        getSize: 12.5,
+        sizeUnits: 'pixels',
+        getColor: (d) => getAqiTextColorRgba(d.avgAqi),
+        outlineWidth: 1,
+        outlineColor: [15, 23, 42, 95],
+        fontSettings: { sdf: true },
+        getPixelOffset: [0, -4],
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
         fontWeight: 800,
@@ -2119,45 +2287,68 @@ export class DeckGLMap {
         pickable: false,
       });
 
-      layers.push(clusterScatterLayer, clusterLabelLayer, clusterValueLayer);
+      const clusterCountLayer = new TextLayer<AQIClusterData>({
+        id: 'aqi-cluster-label-layer',
+        data: clusterBubbles,
+        getPosition: (d) => [d.lon, d.lat],
+        getText: (d) => formatAqiClusterCount(d.count),
+        getSize: 8.5,
+        sizeUnits: 'pixels',
+        getColor: (d) => getAqiTextColorRgba(d.avgAqi, 0.88),
+        outlineWidth: 0.75,
+        outlineColor: [15, 23, 42, 80],
+        fontSettings: { sdf: true },
+        getPixelOffset: [0, 8],
+        getAlignmentBaseline: 'center',
+        getTextAnchor: 'middle',
+        fontWeight: 600,
+        parameters: { depthCompare: 'always' },
+        pickable: false,
+      });
+
+      layers.push(clusterScatterLayer, clusterValueLayer, clusterCountLayer);
     }
 
-    // 2. Individual station bubbles
-    // When stationOpacity > 0.01: show all stations fading in
-    // When stationOpacity <= 0.01 and clusterOpacity > 0.01: show isolated stations (count === 1)
-    const renderAllStations = stationOpacity > 0.01;
-    const activeStationData = renderAllStations ? aqiData : isolatedStations;
-    const activeStationOpacity = renderAllStations ? stationOpacity : clusterOpacity;
-
-    if (activeStationOpacity > 0.01 && activeStationData.length > 0) {
+    // 2. Individual station badges (non-overlapping, crisp pixel radius, contrast-aware SDF text)
+    if (individualStations.length > 0) {
       const stationScatterLayer = new ScatterplotLayer<AQIStation>({
         id: 'aqi-bubbles-layer',
-        data: activeStationData,
-        getPosition: d => [d.lon, d.lat],
-        getFillColor: d => getAqiColorRgba(d.aqi, activeStationOpacity),
-        getRadius: 15000,
-        radiusMinPixels: 14,
-        radiusMaxPixels: 28,
+        data: individualStations,
+        getPosition: (d) => [d.lon, d.lat],
+        getFillColor: (d) => getAqiColorRgba(d.aqi, 0.94),
+        getRadius: stationRadiusPx,
+        radiusUnits: 'pixels',
         stroked: true,
         filled: true,
-        getLineColor: [255, 255, 255, Math.round(140 * activeStationOpacity)],
-        getLineWidth: 1.5,
+        getLineColor: [...strokeRgb, isLight ? 225 : 200],
+        getLineWidth: 1.4,
         lineWidthUnits: 'pixels',
-        pickable: activeStationOpacity > 0.35,
+        pickable: true,
+        updateTriggers: {
+          getRadius: [zoom >= 9],
+          getLineColor: [isLight],
+        },
       });
 
       const stationTextLayer = new TextLayer<AQIStation>({
         id: 'aqi-text-layer',
-        data: activeStationData,
-        getPosition: d => [d.lon, d.lat],
-        getText: d => String(d.aqi),
-        getSize: 12,
-        getColor: [255, 255, 255, Math.round(255 * activeStationOpacity)],
+        data: individualStations,
+        getPosition: (d) => [d.lon, d.lat],
+        getText: (d) => String(d.aqi),
+        getSize: zoom >= 9 ? 11 : 10,
+        sizeUnits: 'pixels',
+        getColor: (d) => getAqiTextColorRgba(d.aqi),
+        outlineWidth: 1,
+        outlineColor: [15, 23, 42, 95],
+        fontSettings: { sdf: true },
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
         fontWeight: 700,
         parameters: { depthCompare: 'always' },
         pickable: false,
+        updateTriggers: {
+          getSize: [zoom >= 9],
+        },
       });
 
       layers.push(stationScatterLayer, stationTextLayer);
@@ -4813,6 +5004,8 @@ export class DeckGLMap {
       const conflictId = info.object.properties.id;
       const fullConflict = CONFLICT_ZONES.find(c => c.id === conflictId);
       if (fullConflict) data = fullConflict;
+    } else if (layerId === 'aqi-clusters-layer') {
+      data = this.hydrateAqiCluster(info.object as AQIClusterData);
     }
 
     // Get click coordinates relative to container
@@ -7263,6 +7456,10 @@ export class DeckGLMap {
     if (this.moveTimeoutId) {
       clearTimeout(this.moveTimeoutId);
       this.moveTimeoutId = null;
+    }
+    if (this.aqiFetchTimer) {
+      clearTimeout(this.aqiFetchTimer);
+      this.aqiFetchTimer = null;
     }
 
     this.stopPulseAnimation();

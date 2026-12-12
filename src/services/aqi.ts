@@ -35,6 +35,33 @@ export function getAqiColorRgba(aqi: number | string, opacityMultiplier = 1): [n
 }
 
 /**
+ * Returns high-contrast RGBA text color for AQI badges:
+ * dark slate on bright Moderate (yellow, 51–100) bubbles, crisp white on darker categories.
+ */
+export function getAqiTextColorRgba(aqi: number | string, opacityMultiplier = 1): [number, number, number, number] {
+  const num = typeof aqi === 'number' ? aqi : parseInt(String(aqi), 10);
+  const alpha = Math.max(0, Math.min(255, Math.round(255 * opacityMultiplier)));
+  if (!isNaN(num) && num >= 51 && num <= 100) {
+    return [15, 23, 42, alpha];
+  }
+  return [255, 255, 255, alpha];
+}
+
+export function getAqiTextOutlineRgba(aqi: number | string, opacityMultiplier = 1): [number, number, number, number] {
+  const num = typeof aqi === 'number' ? aqi : parseInt(String(aqi), 10);
+  const alpha = Math.max(0, Math.min(255, Math.round(180 * opacityMultiplier)));
+  if (!isNaN(num) && num >= 51 && num <= 100) {
+    return [255, 255, 255, alpha];
+  }
+  return [15, 23, 42, alpha];
+}
+
+export function formatAqiClusterCount(count: number): string {
+  if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
+  return `${count} stn`;
+}
+
+/**
  * Derives US EPA equivalent PM2.5 concentration (in µg/m³) from AQI.
  */
 export function calculateEpaPm25(aqi: number): number {
