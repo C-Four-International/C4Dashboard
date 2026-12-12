@@ -6,6 +6,11 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { Feature, Geometry } from 'geojson';
 import type { MapLayers, Hotspot, NewsItem, InternetOutage, RelatedAsset, AssetType, AisDisruptionEvent, AisDensityZone, CableAdvisory, RepairShip, SocialUnrestEvent, MilitaryFlight, MilitaryVessel, MilitaryFlightCluster, MilitaryVesselCluster, NaturalEvent, CyberThreat, CableHealthRecord } from '@/types';
 import type { AirportDelayAlert } from '@/services/aviation';
+import {
+  INTERNATIONAL_AIRPORTS,
+  AIRPORT_MARKER_MIN_ZOOM,
+  AIRPORT_LABEL_MIN_ZOOM,
+} from '@/config/airports';
 import { type FaaNotam, getNotamColor, filterActiveNotams } from '@/services/notams';
 import type { Earthquake } from '@/services/earthquakes';
 import type { TechHubActivity } from '@/services/tech-activity';
@@ -669,6 +674,7 @@ export class MapComponent {
         <div class="map-legend-item"><span class="legend-dot low"></span>${escapeHtml((t('popups.monitoring') ?? 'MONITORING').toUpperCase())}</div>
         <div class="map-legend-item"><span class="map-legend-icon conflict">⚔</span>${escapeHtml(t('modals.search.types.conflict').toUpperCase())}</div>
         <div class="map-legend-item"><span class="map-legend-icon earthquake">●</span>${escapeHtml(t('modals.search.types.earthquake').toUpperCase())}</div>
+        <div class="map-legend-item"><span class="map-legend-icon" style="color:#38bdf8">✈</span>INTL AIRPORTS</div>
       `;
     }
     return legend;
@@ -2606,8 +2612,66 @@ export class MapComponent {
       });
     }
 
-    // Flight Delays (delay severity colors + ✈️ icons)
+    // Flight Delays & International Airports (deeper zoom levels)
     if (this.state.layers.flights) {
+      if (this.state.zoom >= AIRPORT_MARKER_MIN_ZOOM) {
+        const delayedIatas = new Set(this.flightDelays.map((d) => d.iata));
+        INTERNATIONAL_AIRPORTS.forEach((airport) => {
+          if (delayedIatas.has(airport.iata)) return;
+          const pos = projection([airport.lon, airport.lat]);
+          if (!pos) return;
+
+          const div = document.createElement('div');
+          div.className = 'airport-location-marker';
+          div.style.position = 'absolute';
+          div.style.left = `${pos[0]}px`;
+          div.style.top = `${pos[1]}px`;
+          div.style.transform = 'translate(-50%, -50%)';
+          div.style.cursor = 'pointer';
+          div.style.display = 'flex';
+          div.style.flexDirection = 'column';
+          div.style.alignItems = 'center';
+          div.style.pointerEvents = 'auto';
+          div.title = `${airport.name} (${airport.iata} / ${airport.icao}) — ${airport.city}, ${airport.country}`;
+
+          const icon = document.createElement('span');
+          icon.textContent = '✈';
+          icon.style.fontSize = '12px';
+          icon.style.lineHeight = '1';
+          icon.style.color = getCurrentTheme() === 'light' ? '#0284c7' : '#38bdf8';
+          icon.style.textShadow = getCurrentTheme() === 'light'
+            ? '0 0 3px rgba(255,255,255,0.9)'
+            : '0 0 3px rgba(9,13,22,0.9)';
+          div.appendChild(icon);
+
+          if (this.state.zoom >= AIRPORT_LABEL_MIN_ZOOM) {
+            const label = document.createElement('span');
+            label.textContent = airport.iata;
+            label.style.fontSize = '9px';
+            label.style.fontFamily = 'monospace';
+            label.style.fontWeight = '700';
+            label.style.color = getCurrentTheme() === 'light' ? '#0f172a' : '#e2e8f0';
+            label.style.textShadow = getCurrentTheme() === 'light'
+              ? '0 0 3px rgba(255,255,255,0.95)'
+              : '0 0 3px rgba(9,13,22,0.95)';
+            div.appendChild(label);
+          }
+
+          div.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const rect = this.container.getBoundingClientRect();
+            this.popup.show({
+              type: 'airport',
+              data: airport,
+              x: e.clientX - rect.left,
+              y: e.clientY - rect.top,
+            });
+          });
+
+          this.overlays.appendChild(div);
+        });
+      }
+
       this.flightDelays.forEach((delay) => {
         const pos = projection([delay.lon, delay.lat]);
         if (!pos) return;

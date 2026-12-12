@@ -41,7 +41,13 @@ import type {
   AQIStation,
   AQIClusterData,
   HumanConflictEvent,
+  MonitoredAirport,
 } from '@/types';
+import {
+  INTERNATIONAL_AIRPORTS,
+  AIRPORT_MARKER_MIN_ZOOM,
+  AIRPORT_LABEL_MIN_ZOOM,
+} from '@/config/airports';
 import {
   getAqiCategory,
   getAqiColorRgba,
@@ -301,6 +307,8 @@ const MARKER_ICONS = {
   warship: 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M16 2 L26 11 L25 28 L7 28 L6 11 Z" fill="white"/></svg>`),
   // Biohazard - for disease outbreaks (WHO DON & CDC Socrata)
   biohazard: 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="none" stroke="white" stroke-width="3"/><circle cx="16" cy="16" r="5" fill="white"/><line x1="16" y1="2" x2="16" y2="9" stroke="white" stroke-width="3"/><line x1="4" y1="25" x2="10" y2="20" stroke="white" stroke-width="3"/><line x1="28" y1="25" x2="22" y2="20" stroke="white" stroke-width="3"/></svg>`),
+  // Commercial Airliner - for international airport location markers on aviation layer
+  airport: 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M16 3 L18.5 11.5 L28 16 L28 18.8 L18.5 16.5 L18.5 24 L22 26.5 L22 29 L16 27.2 L10 29 L10 26.5 L13.5 24 L13.5 16.5 L4 18.8 L4 16 L13.5 11.5 Z" fill="white"/></svg>`),
 };
 
 export interface MapMilitaryClusterItem {
@@ -1637,6 +1645,11 @@ export class DeckGLMap {
       layers.push(this.createRepairShipsLayer());
     }
 
+    // International airport location markers at deeper zoom levels (aviation layer)
+    if (mapLayers.flights && currentZoom >= AIRPORT_MARKER_MIN_ZOOM) {
+      layers.push(...this.createInternationalAirportsLayers(currentZoom));
+    }
+
     // Flight delays layer
     if (mapLayers.flights && filteredFlightDelays.length > 0) {
       layers.push(this.createFlightDelaysLayer(filteredFlightDelays));
@@ -2758,6 +2771,76 @@ export class DeckGLMap {
       radiusMaxPixels: 10,
       pickable: true,
     });
+  }
+
+  private createInternationalAirportsLayers(zoom: number): Layer[] {
+    const isLight = getCurrentTheme() === 'light';
+    const iconOpacity = Math.max(0, Math.min(1, (zoom - AIRPORT_MARKER_MIN_ZOOM) / 1.0));
+    if (iconOpacity <= 0.01) return [];
+
+    const iconAlpha = Math.round((isLight ? 235 : 225) * iconOpacity);
+    const iconColor: [number, number, number, number] = isLight
+      ? [2, 132, 199, iconAlpha]
+      : [56, 189, 248, iconAlpha];
+
+    const layers: Layer[] = [
+      new IconLayer<MonitoredAirport>({
+        id: 'international-airports-layer',
+        data: INTERNATIONAL_AIRPORTS,
+        getPosition: (d) => [d.lon, d.lat],
+        getIcon: () => 'airport',
+        iconAtlas: MARKER_ICONS.airport,
+        iconMapping: {
+          airport: { x: 0, y: 0, width: 32, height: 32, mask: true },
+        },
+        getSize: zoom >= 7 ? 16 : 13,
+        sizeScale: 1,
+        sizeMinPixels: 10,
+        sizeMaxPixels: 18,
+        getColor: iconColor,
+        pickable: true,
+        updateTriggers: {
+          getColor: [isLight, iconAlpha],
+          getSize: [zoom >= 7],
+        },
+      }),
+    ];
+
+    const labelOpacity = Math.max(0, Math.min(1, (zoom - AIRPORT_LABEL_MIN_ZOOM) / 0.8));
+    if (labelOpacity > 0.01) {
+      const textAlpha = Math.round((isLight ? 240 : 235) * labelOpacity);
+      const outlineAlpha = Math.round(210 * labelOpacity);
+      layers.push(
+        new TextLayer<MonitoredAirport>({
+          id: 'international-airports-labels-layer',
+          data: INTERNATIONAL_AIRPORTS,
+          getPosition: (d) => [d.lon, d.lat],
+          getText: (d) => d.iata,
+          getSize: 10,
+          sizeUnits: 'pixels',
+          getColor: isLight
+            ? [15, 23, 42, textAlpha]
+            : [226, 232, 240, textAlpha],
+          outlineWidth: 2,
+          outlineColor: isLight
+            ? [255, 255, 255, outlineAlpha]
+            : [9, 13, 22, outlineAlpha],
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          fontWeight: 700,
+          fontSettings: { sdf: true },
+          getPixelOffset: [0, 14],
+          getTextAnchor: 'middle',
+          getAlignmentBaseline: 'top',
+          pickable: false,
+          updateTriggers: {
+            getColor: [isLight, textAlpha],
+            outlineColor: [isLight, outlineAlpha],
+          },
+        }),
+      );
+    }
+
+    return layers;
   }
 
   private createFlightDelaysLayer(delays: AirportDelayAlert[]): ScatterplotLayer {
@@ -4291,6 +4374,16 @@ export class DeckGLMap {
       }
       case 'flight-delays-layer':
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)} (${text(obj.iata)})</strong><br/>${text(obj.severity)}: ${text(obj.reason || obj.delayType)}</div>` };
+      case 'international-airports-layer': {
+        const airport = obj as MonitoredAirport;
+        const activeDelay = this.flightDelays.find((d) => d.iata === airport.iata);
+        const delayNote = activeDelay
+          ? `<br/><small style="color:#f59e0b;">Delay: ${text(activeDelay.severity)} (${text(activeDelay.reason || activeDelay.delayType)})</small>`
+          : '';
+        return {
+          html: `<div class="deckgl-tooltip"><strong>✈️ ${text(airport.name)} (${text(airport.iata)} / ${text(airport.icao)})</strong><br/>${text(airport.city)}, ${text(airport.country)}${delayNote}</div>`,
+        };
+      }
       case 'notams-layer': {
         const notam = obj as FaaNotam;
         return {
@@ -4667,6 +4760,7 @@ export class DeckGLMap {
       'commodity-hubs-layer': 'commodityHub',
       'spaceports-layer': 'spaceport',
       'ports-layer': 'port',
+      'international-airports-layer': 'airport',
       'flight-delays-layer': 'flight',
       'notams-layer': 'notam',
       'startup-hubs-layer': 'startupHub',
@@ -5344,6 +5438,7 @@ export class DeckGLMap {
       heatmap: () => `<svg width="18" height="14" viewBox="0 0 18 14" class="legend-shape-svg"><defs><linearGradient id="legendGpsHeatGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#ffffb2"/><stop offset="35%" stop-color="#fecc5c"/><stop offset="70%" stop-color="#fd8d3c"/><stop offset="100%" stop-color="#bd0026"/></linearGradient></defs><rect x="1" y="2" width="16" height="10" rx="2" fill="url(#legendGpsHeatGrad)"/></svg>`,
       sstHeatmap: () => `<svg width="18" height="14" viewBox="0 0 18 14" class="legend-shape-svg"><defs><linearGradient id="legendSstHeatGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#40004b"/><stop offset="15%" stop-color="#2166ac"/><stop offset="32%" stop-color="#4393c3"/><stop offset="50%" stop-color="#92c5de"/><stop offset="68%" stop-color="#fee090"/><stop offset="85%" stop-color="#d6604d"/><stop offset="100%" stop-color="#67001f"/></linearGradient></defs><rect x="1" y="2" width="16" height="10" rx="2" fill="url(#legendSstHeatGrad)"/></svg>`,
       biohazard: (color: string) => `<svg width="14" height="14" viewBox="0 0 14 14" class="legend-shape-svg"><circle cx="7" cy="7" r="5.5" fill="${color}" fill-opacity="0.2" stroke="${color}" stroke-width="1.5"/><circle cx="7" cy="7" r="2" fill="${color}"/><line x1="7" y1="1" x2="7" y2="4" stroke="${color}" stroke-width="1.5"/><line x1="2" y1="11" x2="5" y2="9" stroke="${color}" stroke-width="1.5"/><line x1="12" y1="11" x2="9" y2="9" stroke="${color}" stroke-width="1.5"/></svg>`,
+      airport: (color: string) => `<svg width="14" height="14" viewBox="0 0 32 32" class="legend-shape-svg"><path d="M16 3 L18.5 11.5 L28 16 L28 18.8 L18.5 16.5 L18.5 24 L22 26.5 L22 29 L16 27.2 L10 29 L10 26.5 L13.5 24 L13.5 16.5 L4 18.8 L4 16 L13.5 11.5 Z" fill="${color}"/></svg>`,
     };
 
     interface LegendCategoryDef {
@@ -5403,6 +5498,12 @@ export class DeckGLMap {
         {
           title: 'Aviation & Natural',
           items: [
+            {
+              shape: shapes.airport(isLight ? '#0284c7' : '#38bdf8'),
+              badge: 'Aircraft Icon',
+              name: 'International Airports',
+              desc: 'Major global international airport locations (fades in at zoom ≥ 4.5 with IATA labels at zoom ≥ 6.0 under the Aviation layer).',
+            },
             { shape: shapes.circle('#f59e0b'), badge: 'Dot', name: t('components.deckgl.layers.flightDelays'), desc: 'Commercial airport ground stops and FAA delay advisories.' },
             {
               shape: shapes.tacticalCircle('#ef4444'),
@@ -5532,6 +5633,12 @@ export class DeckGLMap {
               badge: 'Path Line',
               name: t('components.deckgl.layers.pipelines'),
               desc: 'Strategic transnational crude oil, refined petroleum, and natural gas transmission pipelines.',
+            },
+            {
+              shape: shapes.airport(isLight ? '#0284c7' : '#38bdf8'),
+              badge: 'Aircraft Icon',
+              name: 'International Airports',
+              desc: 'Major global international airport locations (fades in at zoom ≥ 4.5 with IATA labels at zoom ≥ 6.0 under the Aviation layer).',
             },
             {
               shape: shapes.circle('#f59e0b'),

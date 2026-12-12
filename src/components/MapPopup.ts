@@ -1,4 +1,4 @@
-import type { ConflictZone, HumanConflictEvent, Hotspot, NewsItem, MilitaryBase, StrategicWaterway, NuclearFacility, EconomicCenter, GammaIrradiator, Pipeline, UnderseaCable, CableAdvisory, RepairShip, InternetOutage, AIDataCenter, AisDisruptionEvent, SocialUnrestEvent, MilitaryFlight, MilitaryVessel, MilitaryFlightCluster, MilitaryVesselCluster, NaturalEvent, Port, Spaceport, CriticalMineralProject, CyberThreat, BgpAnomaly, AQIStation, AQIClusterData } from '@/types';
+import type { ConflictZone, HumanConflictEvent, Hotspot, NewsItem, MilitaryBase, StrategicWaterway, NuclearFacility, EconomicCenter, GammaIrradiator, Pipeline, UnderseaCable, CableAdvisory, RepairShip, InternetOutage, AIDataCenter, AisDisruptionEvent, SocialUnrestEvent, MilitaryFlight, MilitaryVessel, MilitaryFlightCluster, MilitaryVesselCluster, NaturalEvent, Port, Spaceport, CriticalMineralProject, CyberThreat, BgpAnomaly, AQIStation, AQIClusterData, MonitoredAirport } from '@/types';
 import type { RadiationStation } from '@/services/radiation';
 import type { DiseaseOutbreak } from '@/services/outbreaks';
 import type { AirportDelayAlert } from '@/services/aviation';
@@ -18,7 +18,7 @@ import { getHotspotEscalation, getEscalationChange24h } from '@/services/hotspot
 import { getCableHealthRecord } from '@/services/cable-health';
 import { getAqiCategory, getStationParticulates } from '@/services/aqi';
 
-export type PopupType = 'conflict' | 'humanConflict' | 'hotspot' | 'earthquake' | 'weather' | 'base' | 'waterway' | 'cyberThreat' | 'bgpAnomaly' | 'nuclear' | 'economic' | 'irradiator' | 'radiation' | 'outbreak' | 'pipeline' | 'cable' | 'cable-advisory' | 'repair-ship' | 'outage' | 'datacenter' | 'datacenterCluster' | 'ais' | 'protest' | 'protestCluster' | 'flight' | 'notam' | 'militaryFlight' | 'militaryVessel' | 'militaryFlightCluster' | 'militaryVesselCluster' | 'natEvent' | 'port' | 'spaceport' | 'mineral' | 'startupHub' | 'cloudRegion' | 'techHQ' | 'accelerator' | 'techEvent' | 'techHQCluster' | 'techEventCluster' | 'techActivity' | 'geoActivity' | 'stockExchange' | 'financialCenter' | 'centralBank' | 'commodityHub' | 'climate' | 'aqiCluster' | 'aqiStation';
+export type PopupType = 'conflict' | 'humanConflict' | 'hotspot' | 'earthquake' | 'weather' | 'base' | 'waterway' | 'cyberThreat' | 'bgpAnomaly' | 'nuclear' | 'economic' | 'irradiator' | 'radiation' | 'outbreak' | 'pipeline' | 'cable' | 'cable-advisory' | 'repair-ship' | 'outage' | 'datacenter' | 'datacenterCluster' | 'ais' | 'protest' | 'protestCluster' | 'flight' | 'airport' | 'notam' | 'militaryFlight' | 'militaryVessel' | 'militaryFlightCluster' | 'militaryVesselCluster' | 'natEvent' | 'port' | 'spaceport' | 'mineral' | 'startupHub' | 'cloudRegion' | 'techHQ' | 'accelerator' | 'techEvent' | 'techHQCluster' | 'techEventCluster' | 'techActivity' | 'geoActivity' | 'stockExchange' | 'financialCenter' | 'centralBank' | 'commodityHub' | 'climate' | 'aqiCluster' | 'aqiStation';
 
 interface TechEventPopupData {
   id: string;
@@ -124,7 +124,7 @@ interface DatacenterClusterData {
 
 interface PopupData {
   type: PopupType;
-  data: ConflictZone | HumanConflictEvent | Hotspot | Earthquake | WeatherAlert | MilitaryBase | StrategicWaterway | CyberThreat | BgpAnomaly | NuclearFacility | EconomicCenter | GammaIrradiator | RadiationStation | DiseaseOutbreak | Pipeline | UnderseaCable | CableAdvisory | RepairShip | InternetOutage | AIDataCenter | AisDisruptionEvent | SocialUnrestEvent | AirportDelayAlert | MilitaryFlight | MilitaryVessel | MilitaryFlightCluster | MilitaryVesselCluster | NaturalEvent | Port | Spaceport | CriticalMineralProject | StartupHub | CloudRegion | TechHQ | Accelerator | TechEventPopupData | TechHQClusterData | TechEventClusterData | ProtestClusterData | DatacenterClusterData | TechHubActivity | GeoHubActivity | StockExchangePopupData | FinancialCenterPopupData | CentralBankPopupData | CommodityHubPopupData | ClimateAnomaly | AQIClusterData | AQIStation;
+  data: ConflictZone | HumanConflictEvent | Hotspot | Earthquake | WeatherAlert | MilitaryBase | StrategicWaterway | CyberThreat | BgpAnomaly | NuclearFacility | EconomicCenter | GammaIrradiator | RadiationStation | DiseaseOutbreak | Pipeline | UnderseaCable | CableAdvisory | RepairShip | InternetOutage | AIDataCenter | AisDisruptionEvent | SocialUnrestEvent | AirportDelayAlert | MonitoredAirport | MilitaryFlight | MilitaryVessel | MilitaryFlightCluster | MilitaryVesselCluster | NaturalEvent | Port | Spaceport | CriticalMineralProject | StartupHub | CloudRegion | TechHQ | Accelerator | TechEventPopupData | TechHQClusterData | TechEventClusterData | ProtestClusterData | DatacenterClusterData | TechHubActivity | GeoHubActivity | StockExchangePopupData | FinancialCenterPopupData | CentralBankPopupData | CommodityHubPopupData | ClimateAnomaly | AQIClusterData | AQIStation;
   relatedNews?: NewsItem[];
   x: number;
   y: number;
@@ -401,6 +401,8 @@ export class MapPopup {
         return this.renderProtestClusterPopup(data.data as ProtestClusterData);
       case 'flight':
         return this.renderFlightPopup(data.data as AirportDelayAlert);
+      case 'airport':
+        return this.renderAirportPopup(data.data as MonitoredAirport);
       case 'notam':
         return this.renderNotamPopup(data.data as FaaNotam);
       case 'militaryFlight':
@@ -1120,6 +1122,45 @@ export class MapPopup {
           <div class="popup-stat">
             <span class="stat-label">${t('popups.updated')}</span>
             <span class="stat-value">${delay.updatedAt.toLocaleTimeString()}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderAirportPopup(airport: MonitoredAirport): string {
+    const regionLabels: Record<MonitoredAirport['region'], string> = {
+      americas: t('popups.flight.regions.americas') || 'Americas',
+      europe: t('popups.flight.regions.europe') || 'Europe',
+      apac: t('popups.flight.regions.apac') || 'Asia-Pacific',
+      mena: t('popups.flight.regions.mena') || 'Middle East & North Africa',
+      africa: t('popups.flight.regions.africa') || 'Africa',
+    };
+    const regionLabel = regionLabels[airport.region] || airport.region.toUpperCase();
+    const coordsLabel = `${airport.lat.toFixed(4)}°, ${airport.lon.toFixed(4)}°`;
+
+    return `
+      <div class="popup-header flight normal">
+        <span class="popup-icon">✈️</span>
+        <span class="popup-title">${escapeHtml(airport.iata)} / ${escapeHtml(airport.icao)}</span>
+        <span class="popup-badge low">INTL AIRPORT</span>
+        <button class="popup-close">×</button>
+      </div>
+      <div class="popup-body">
+        <div class="popup-subtitle">${escapeHtml(airport.name)}</div>
+        <div class="popup-location">${escapeHtml(airport.city)}, ${escapeHtml(airport.country)}</div>
+        <div class="popup-stats">
+          <div class="popup-stat">
+            <span class="stat-label">IATA / ICAO</span>
+            <span class="stat-value">${escapeHtml(airport.iata)} / ${escapeHtml(airport.icao)}</span>
+          </div>
+          <div class="popup-stat">
+            <span class="stat-label">${t('popups.region')}</span>
+            <span class="stat-value">${escapeHtml(regionLabel)}</span>
+          </div>
+          <div class="popup-stat">
+            <span class="stat-label">Coordinates</span>
+            <span class="stat-value">${escapeHtml(coordsLabel)}</span>
           </div>
         </div>
       </div>
