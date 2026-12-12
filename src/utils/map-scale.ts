@@ -18,7 +18,16 @@ const EARTH_RADIUS_M = 6378137;
 const EARTH_CIRCUMFERENCE_M = 2 * Math.PI * EARTH_RADIUS_M; // 40,075,016.6856 m
 const MAPLIBRE_TILE_SIZE = 512;
 const METERS_PER_MILE = 1609.344;
+const METERS_PER_NAUTICAL_MILE = 1852;
 const FEET_PER_METER = 3.280839895;
+
+export interface FormattedMeasurement {
+  primary: string;
+  secondary: string;
+  nautical: string;
+  bearingDeg: number;
+  bearingLabel: string;
+}
 
 /**
  * Great-circle Haversine distance in meters between two WGS84 points.
@@ -121,4 +130,176 @@ export function computeDynamicMapScale(
     meters: roundedMeters,
     unit,
   };
+}
+
+/**
+ * Initial forward azimuth bearing in degrees [0, 360) from point 1 to point 2.
+ */
+export function computeInitialBearingDeg(
+  lon1: number,
+  lat1: number,
+  lon2: number,
+  lat2: number,
+): number {
+  const toRad = Math.PI / 180;
+  const rLat1 = lat1 * toRad;
+  const rLat2 = lat2 * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  const y = Math.sin(dLon) * Math.cos(rLat2);
+  const x =
+    Math.cos(rLat1) * Math.sin(rLat2) -
+    Math.sin(rLat1) * Math.cos(rLat2) * Math.cos(dLon);
+  const deg = (Math.atan2(y, x) * 180) / Math.PI;
+  return (deg + 360) % 360;
+}
+
+const COMPASS_16 = [
+  'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+  'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW',
+];
+
+export function bearingToCompass(bearingDeg: number): string {
+  const normalized = ((bearingDeg % 360) + 360) % 360;
+  const idx = Math.round(normalized / 22.5) % 16;
+  return COMPASS_16[idx] ?? 'N';
+}
+
+function formatDistanceValue(value: number): string {
+  if (value >= 1000) {
+    return Math.round(value).toLocaleString('en-US');
+  }
+  if (value >= 100) {
+    return value.toFixed(1);
+  }
+  if (value >= 10) {
+    return value.toFixed(1);
+  }
+  return value.toFixed(2);
+}
+
+/**
+ * Formats a geodesic measurement into crisp primary, secondary, nautical, and bearing strings.
+ */
+export function formatMeasuredDistance(
+  meters: number,
+  unit: MapScaleUnit = 'metric',
+  bearingDeg: number = 0,
+): FormattedMeasurement {
+  const safeM = Number.isFinite(meters) && meters >= 0 ? meters : 0;
+  const km = safeM / 1000;
+  const miles = safeM / METERS_PER_MILE;
+  const nm = safeM / METERS_PER_NAUTICAL_MILE;
+  const feet = safeM * FEET_PER_METER;
+
+  const metricStr = safeM >= 1000
+    ? `${formatDistanceValue(km)} km`
+    : `${Math.round(safeM).toLocaleString('en-US')} m`;
+  const imperialStr = feet >= 5280
+    ? `${formatDistanceValue(miles)} mi`
+    : `${Math.round(feet).toLocaleString('en-US')} ft`;
+  const nauticalStr = `${formatDistanceValue(nm)} nm`;
+
+  const roundedBearing = Math.round(((bearingDeg % 360) + 360) % 360) % 360;
+  const bearingLabel = `${String(roundedBearing).padStart(3, '0')}° ${bearingToCompass(roundedBearing)}`;
+
+  return {
+    primary: unit === 'imperial' ? imperialStr : metricStr,
+    secondary: unit === 'imperial' ? metricStr : imperialStr,
+    nautical: nauticalStr,
+    bearingDeg: roundedBearing,
+    bearingLabel,
+  };
+}
+
+/**
+ * Formats geographic coordinates compactly (e.g. "38.90°N, 77.04°W").
+ */
+export function formatMeasureCoord(lon: number, lat: number): string {
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lonDir = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(2)}°${latDir}, ${Math.abs(lon).toFixed(2)}°${lonDir}`;
+}
+
+/**
+ * Computes great-circle arc segments between two WGS84 coordinates using spherical linear
+ * interpolation (slerp). Splits into separate polylines if crossing the antimeridian (±180°)
+ * so non-wrapping Web Mercator maps render cleanly without horizontal slash artifacts.
+ */
+export function interpolateGreatCirclePaths(
+  lon1: number,
+  lat1: number,
+  lon2: number,
+  lat2: number,
+  segments: number = 64,
+): [number, number][][] {
+  const steps = Math.max(2, Math.min(128, Math.round(segments)));
+  const toRad = Math.PI / 180;
+  const toDeg = 180 / Math.PI;
+
+  const phi1 = lat1 * toRad;
+  const lam1 = lon1 * toRad;
+  const phi2 = lat2 * toRad;
+  const lam2 = lon2 * toRad;
+
+  const x1 = Math.cos(phi1) * Math.cos(lam1);
+  const y1 = Math.cos(phi1) * Math.sin(lam1);
+  const z1 = Math.sin(phi1);
+
+  const x2 = Math.cos(phi2) * Math.cos(lam2);
+  const y2 = Math.cos(phi2) * Math.sin(lam2);
+  const z2 = Math.sin(phi2);
+
+  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+  const omega = Math.acos(dot);
+
+  const rawPoints: [number, number][] = [];
+  if (omega < 1e-6) {
+    rawPoints.push([lon1, lat1], [lon2, lat2]);
+  } else {
+    const sinOmega = Math.sin(omega);
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      const a = Math.sin((1 - f) * omega) / sinOmega;
+      const b = Math.sin(f * omega) / sinOmega;
+      const x = a * x1 + b * x2;
+      const y = a * y1 + b * y2;
+      const z = a * z1 + b * z2;
+      const lat = Math.atan2(z, Math.sqrt(x * x + y * y)) * toDeg;
+      const lon = Math.atan2(y, x) * toDeg;
+      rawPoints.push([lon, lat]);
+    }
+  }
+
+  // Split at antimeridian jumps (|Δlon| > 180°)
+  const paths: [number, number][][] = [];
+  let current: [number, number][] = [rawPoints[0]!];
+  for (let i = 1; i < rawPoints.length; i++) {
+    const prev = rawPoints[i - 1]!;
+    const curr = rawPoints[i]!;
+    if (Math.abs(curr[0] - prev[0]) > 180) {
+      if (current.length >= 2) paths.push(current);
+      current = [curr];
+    } else {
+      current.push(curr);
+    }
+  }
+  if (current.length >= 2) paths.push(current);
+  return paths.length > 0 ? paths : [[[lon1, lat1], [lon2, lat2]]];
+}
+
+/**
+ * Returns the geographic midpoint along the great-circle arc between two coordinates.
+ */
+export function computeGreatCircleMidpoint(
+  lon1: number,
+  lat1: number,
+  lon2: number,
+  lat2: number,
+): [number, number] {
+  const paths = interpolateGreatCirclePaths(lon1, lat1, lon2, lat2, 2);
+  const first = paths[0];
+  if (first && first.length >= 3) {
+    return first[1]!;
+  }
+  return [(lon1 + lon2) / 2, (lat1 + lat2) / 2];
 }

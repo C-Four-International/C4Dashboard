@@ -5,8 +5,13 @@ import { resolve } from 'node:path';
 
 import {
   computeDynamicMapScale,
+  computeGreatCircleMidpoint,
+  computeInitialBearingDeg,
+  formatMeasureCoord,
+  formatMeasuredDistance,
   getRoundScaleDistance,
   haversineMeters,
+  interpolateGreatCirclePaths,
   metersPerPixelAtLatZoom,
 } from '../src/utils/map-scale.ts';
 
@@ -72,5 +77,78 @@ describe('UI wiring for scale control and header clock font', () => {
     const handlersSrc = readFileSync(resolve(process.cwd(), 'src/app/event-handlers.ts'), 'utf8');
     assert.ok(handlersSrc.includes("hourCycle: 'h23'"), 'Header clock should format local time in 24-hour h23 format');
     assert.ok(handlersSrc.includes('${utcText} | ${localText}'), 'Header clock should render UTC | local time');
+  });
+});
+
+describe('Geodesic distance measurement tool & country-bounds isolation', () => {
+  it('computes accurate bearings, formatted distances, and antimeridian-safe great-circle arcs', () => {
+    // Cardinal bearings from equator
+    assert.ok(Math.abs(computeInitialBearingDeg(0, 0, 0, 10) - 0) < 0.01);
+    assert.ok(Math.abs(computeInitialBearingDeg(0, 0, 10, 0) - 90) < 0.01);
+    assert.ok(Math.abs(computeInitialBearingDeg(0, 0, 0, -10) - 180) < 0.01);
+    assert.ok(Math.abs(computeInitialBearingDeg(0, 0, -10, 0) - 270) < 0.01);
+
+    // Distance formatting across metric, imperial, and nautical
+    const metricFmt = formatMeasuredDistance(1_000_000, 'metric', 90);
+    assert.equal(metricFmt.primary, '1,000 km');
+    assert.match(metricFmt.secondary, /mi$/);
+    assert.match(metricFmt.nautical, /nm$/);
+    assert.equal(metricFmt.bearingLabel, '090° E');
+
+    const imperialFmt = formatMeasuredDistance(1_609.344 * 100, 'imperial', 0);
+    assert.equal(imperialFmt.primary, '100.0 mi');
+    assert.match(imperialFmt.secondary, /km$/);
+
+    // Coordinate formatting
+    assert.equal(formatMeasureCoord(-77.04, 38.9), '38.90°N, 77.04°W');
+
+    // Trans-Pacific great-circle arc (Tokyo -> Los Angeles) must split cleanly across ±180°
+    const transPacific = interpolateGreatCirclePaths(139.69, 35.68, -118.24, 34.05, 64);
+    assert.equal(transPacific.length, 2, 'Antimeridian crossing should split into 2 clean polylines');
+    for (const seg of transPacific) {
+      for (let i = 1; i < seg.length; i++) {
+        assert.ok(
+          Math.abs(seg[i][0] - seg[i - 1][0]) <= 180,
+          'No single polyline segment should jump across the antimeridian',
+        );
+      }
+    }
+
+    // Midpoint stays valid
+    const mid = computeGreatCircleMidpoint(-74.0, 40.7, -0.1, 51.5);
+    assert.ok(mid[1] > 46 && mid[1] < 55, `Expected northern great-circle midpoint lat, got ${mid[1]}`);
+  });
+
+  it('wires scale right-click context menu and isolates measurement from country bounding boxes', () => {
+    const deckSrc = readFileSync(resolve(process.cwd(), 'src/components/DeckGLMap.ts'), 'utf8');
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/main.css'), 'utf8');
+
+    // Right-click menu wired on scale control
+    assert.ok(deckSrc.includes("addEventListener('contextmenu'"), 'Scale button should handle contextmenu');
+    assert.ok(deckSrc.includes('data-scale-action="measure-toggle"'), 'Menu should include Measure Distance action');
+
+    // Country bounding box non-interference invariants
+    assert.ok(
+      deckSrc.includes('if (this.measureActive) {\n      this.handleMeasureClick(info);\n      return;\n    }') ||
+      deckSrc.includes('if (this.measureActive) {\r\n      this.handleMeasureClick(info);\r\n      return;\r\n    }'),
+      'handleClick should intercept clicks only while measureActive is true before onCountryClick',
+    );
+    assert.ok(
+      deckSrc.includes('if (!this.onCountryClick || this.measureActive) return;'),
+      'setupCountryHover should pause country hover fill while actively picking points',
+    );
+
+    // Every measurement DeckGL layer must be non-pickable so clicks pass through to country polygons
+    const measureSectionStart = deckSrc.indexOf('private createMeasureLayers()');
+    const measureSectionEnd = deckSrc.indexOf('private createThreatScoreLayer()', measureSectionStart);
+    assert.ok(measureSectionStart > 0 && measureSectionEnd > measureSectionStart);
+    const measureSection = deckSrc.slice(measureSectionStart, measureSectionEnd);
+    const pickableFalseCount = (measureSection.match(/pickable:\s*false/g) || []).length;
+    assert.equal(pickableFalseCount, 4, 'All 4 measurement layers must set pickable: false');
+    assert.ok(!measureSection.includes('sdf: true'), 'Measurement TextLayer must not use SDF text');
+
+    // Styles exist for menu and HUD
+    assert.ok(css.includes('.deckgl-controls .map-scale-menu'));
+    assert.ok(css.includes('.deckgl-controls .map-measure-hud'));
   });
 });

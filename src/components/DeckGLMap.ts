@@ -125,7 +125,12 @@ import type { SpeciesRecovery } from '@/services/conservation-data';
 import { getCountriesGeoJson, getCountryAtCoordinates } from '@/services/country-geometry';
 import {
   computeDynamicMapScale,
+  computeGreatCircleMidpoint,
+  computeInitialBearingDeg,
+  formatMeasureCoord,
+  formatMeasuredDistance,
   haversineMeters,
+  interpolateGreatCirclePaths,
   metersPerPixelAtLatZoom,
   type MapScaleUnit,
 } from '@/utils/map-scale';
@@ -418,10 +423,18 @@ export class DeckGLMap {
   private gpsJammingData: import('@/services/gps-jamming').GpsJammingPoint[] = [];
   private gpsJammingLayerDataRef: import('@/services/gps-jamming').GpsJammingPoint[] | null = null;
   private gpsJammingFetchPending: boolean = false;
+  private scaleControlEl: HTMLButtonElement | null = null;
   private scaleLabelEl: HTMLElement | null = null;
   private scaleBarEl: HTMLElement | null = null;
+  private scaleMenuEl: HTMLElement | null = null;
+  private measureHudEl: HTMLElement | null = null;
   private scaleUnit: MapScaleUnit = 'metric';
   private lastScaleSignature: string = '';
+  private measureActive: boolean = false;
+  private measurePoints: [number, number][] = [];
+  private measureHoverPoint: [number, number] | null = null;
+  private scaleOutsideClickHandler: ((e: MouseEvent) => void) | null = null;
+  private scaleKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
 
   // Country highlight state
   private countryGeoJsonLoaded = false;
@@ -542,6 +555,17 @@ export class DeckGLMap {
 
     this.maplibreMap?.on('move', () => {
       this.updateScaleBar();
+    });
+
+    this.maplibreMap?.on('movestart', () => {
+      this.closeScaleContextMenu();
+    });
+
+    this.maplibreMap?.on('mousemove', (e) => {
+      if (!this.measureActive || this.measurePoints.length !== 1) return;
+      this.measureHoverPoint = [e.lngLat.lng, e.lngLat.lat];
+      this.updateMeasureHud();
+      this.rafUpdateLayers();
     });
 
     this.maplibreMap?.on('resize', () => {
@@ -1891,13 +1915,17 @@ export class DeckGLMap {
       this.gpsJammingLayerDataRef = null;
     }
 
+    if (this.measurePoints.length > 0) {
+      layers.push(...this.createMeasureLayers());
+    }
+
     const result = layers.filter(Boolean) as LayersList;
 
     const collisionExt = new CollisionFilterExtension();
     const collidableResult = result.map((layer: any) => {
       const type = layer?.constructor?.layerName;
       if (type === 'IconLayer' || type === 'TextLayer') {
-        const isExempt = layer.id === 'military-flights-layer' || layer.id === 'military-vessels-layer' || layer.id === 'threat-score-layer' || layer.id === 'military-clusters-badge' || layer.id.startsWith('aqi-');
+        const isExempt = layer.id === 'military-flights-layer' || layer.id === 'military-vessels-layer' || layer.id === 'threat-score-layer' || layer.id === 'military-clusters-badge' || layer.id.startsWith('aqi-') || layer.id.startsWith('measure-');
         if (isExempt) return layer;
         return layer.clone({
           extensions: [...(layer.props.extensions || []), collisionExt],
@@ -2603,6 +2631,138 @@ export class DeckGLMap {
     this.layerCache.set(cacheKey, layer);
     this.gpsJammingLayerDataRef = this.gpsJammingData;
     return layer;
+  }
+
+  private createMeasureLayers(): Layer[] {
+    if (this.measurePoints.length === 0) return [];
+
+    const isLight = getCurrentTheme() === 'light';
+    const pointA = this.measurePoints[0]!;
+    const pointB = this.measurePoints.length >= 2
+      ? this.measurePoints[1]!
+      : this.measureHoverPoint;
+    const isLocked = this.measurePoints.length >= 2;
+
+    const layers: Layer[] = [];
+    const accentColor: [number, number, number, number] = isLight
+      ? [5, 150, 105, isLocked ? 245 : 195]
+      : [34, 197, 94, isLocked ? 245 : 195];
+    const casingColor: [number, number, number, number] = isLight
+      ? [255, 255, 255, 220]
+      : [10, 10, 10, 200];
+
+    if (pointB) {
+      const arcPaths = interpolateGreatCirclePaths(pointA[0], pointA[1], pointB[0], pointB[1], 64);
+      const pathData = arcPaths.map((path, index) => ({ id: index, path }));
+
+      layers.push(
+        new PathLayer({
+          id: 'measure-line-casing',
+          data: pathData,
+          getPath: (d: { path: [number, number][] }) => d.path,
+          getColor: casingColor,
+          getWidth: 4.5,
+          widthUnits: 'pixels',
+          widthMinPixels: 4,
+          capRounded: true,
+          jointRounded: true,
+          pickable: false,
+        }),
+        new PathLayer({
+          id: 'measure-line-core',
+          data: pathData,
+          getPath: (d: { path: [number, number][] }) => d.path,
+          getColor: accentColor,
+          getWidth: 2.2,
+          widthUnits: 'pixels',
+          widthMinPixels: 2,
+          capRounded: true,
+          jointRounded: true,
+          pickable: false,
+        }),
+      );
+    }
+
+    const endpointData: Array<{ position: [number, number]; label: string; isPreview: boolean }> = [
+      { position: pointA, label: 'A', isPreview: false },
+    ];
+    if (pointB) {
+      endpointData.push({ position: pointB, label: 'B', isPreview: !isLocked });
+    }
+
+    layers.push(
+      new ScatterplotLayer({
+        id: 'measure-points-layer',
+        data: endpointData,
+        getPosition: (d: { position: [number, number] }) => d.position,
+        getFillColor: (d: { isPreview: boolean }) => (
+          d.isPreview
+            ? (isLight ? [5, 150, 105, 160] : [34, 197, 94, 160])
+            : accentColor
+        ),
+        getLineColor: isLight ? [255, 255, 255, 245] : [10, 10, 10, 245],
+        getRadius: 5.5,
+        radiusUnits: 'pixels',
+        radiusMinPixels: 4.5,
+        stroked: true,
+        filled: true,
+        lineWidthUnits: 'pixels',
+        getLineWidth: 2,
+        pickable: false,
+      }),
+    );
+
+    const labelData: Array<{ position: [number, number]; text: string; pixelOffset: [number, number]; isDistance: boolean }> = endpointData
+      .filter((p) => !p.isPreview)
+      .map((p) => ({
+        position: p.position,
+        text: p.label,
+        pixelOffset: [0, -14],
+        isDistance: false,
+      }));
+
+    if (pointB) {
+      const meters = haversineMeters(pointA[0], pointA[1], pointB[0], pointB[1]);
+      if (meters > 0.5) {
+        const bearing = computeInitialBearingDeg(pointA[0], pointA[1], pointB[0], pointB[1]);
+        const formatted = formatMeasuredDistance(meters, this.scaleUnit, bearing);
+        const midpoint = computeGreatCircleMidpoint(pointA[0], pointA[1], pointB[0], pointB[1]);
+        labelData.push({
+          position: midpoint,
+          text: formatted.primary,
+          pixelOffset: [0, -14],
+          isDistance: true,
+        });
+      }
+    }
+
+    if (labelData.length > 0) {
+      layers.push(
+        new TextLayer({
+          id: 'measure-labels-layer',
+          data: labelData,
+          getPosition: (d: { position: [number, number] }) => d.position,
+          getText: (d: { text: string }) => d.text,
+          getPixelOffset: (d: { pixelOffset: [number, number] }) => d.pixelOffset,
+          getSize: (d: { isDistance: boolean }) => (d.isDistance ? 11 : 10),
+          sizeUnits: 'pixels',
+          fontFamily: 'Montserrat, system-ui, -apple-system, sans-serif',
+          fontWeight: 600,
+          characterSet: 'auto',
+          getColor: isLight ? [15, 23, 42, 245] : [232, 232, 232, 248],
+          background: true,
+          getBackgroundColor: isLight ? [255, 255, 255, 235] : [14, 14, 14, 235],
+          getBorderColor: isLight ? [5, 150, 105, 190] : [34, 197, 94, 190],
+          getBorderWidth: 1,
+          backgroundPadding: [6, 3, 6, 3],
+          getTextAnchor: 'middle',
+          getAlignmentBaseline: 'center',
+          pickable: false,
+        }),
+      );
+    }
+
+    return layers;
   }
 
   // Layer creation methods
@@ -4414,6 +4574,7 @@ export class DeckGLMap {
   }
 
   private getTooltip(info: PickingInfo): { html: string } | null {
+    if (this.measureActive) return null;
     if (!info.object) return null;
 
     const rawLayerId = info.layer?.id || '';
@@ -4838,6 +4999,11 @@ export class DeckGLMap {
   }
 
   private handleClick(info: PickingInfo): void {
+    if (this.measureActive) {
+      this.handleMeasureClick(info);
+      return;
+    }
+
     if (!info.object) {
       // Empty map click → country detection
       if (info.coordinate && this.onCountryClick) {
@@ -5104,10 +5270,12 @@ export class DeckGLMap {
         <button class="map-btn zoom-out" title="${t('components.deckgl.zoomOut')}">-</button>
         <button class="map-btn zoom-reset" title="${t('components.deckgl.resetView')}">&#8962;</button>
       </div>
-      <button type="button" class="map-scale-control" title="Dynamic map scale — click to toggle km / mi" aria-label="Map scale">
+      <button type="button" class="map-scale-control" title="Click to toggle km / mi · Right-click for tools" aria-label="Map scale">
         <span class="map-scale-label"></span>
         <span class="map-scale-bar"></span>
       </button>
+      <div class="map-scale-menu hidden" role="menu" aria-label="Scale tools"></div>
+      <div class="map-measure-hud hidden" aria-live="polite"></div>
       <div class="view-selector">
         <select class="view-select">
           <option value="global">${t('components.deckgl.views.global')}</option>
@@ -5124,21 +5292,78 @@ export class DeckGLMap {
 
     this.container.appendChild(controls);
 
+    this.scaleControlEl = controls.querySelector('.map-scale-control');
     this.scaleLabelEl = controls.querySelector('.map-scale-label');
     this.scaleBarEl = controls.querySelector('.map-scale-bar');
+    this.scaleMenuEl = controls.querySelector('.map-scale-menu');
+    this.measureHudEl = controls.querySelector('.map-measure-hud');
 
     // Bind events - use event delegation for reliability
     controls.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
+      const menuActionEl = target.closest('[data-scale-action]') as HTMLElement | null;
+      if (menuActionEl) {
+        e.stopPropagation();
+        const action = menuActionEl.getAttribute('data-scale-action');
+        this.closeScaleContextMenu();
+        if (action === 'measure-toggle') {
+          if (this.measureActive) this.stopMeasureMode(false);
+          else this.startMeasureMode();
+        } else if (action === 'measure-clear') {
+          this.stopMeasureMode(true);
+        } else if (action === 'unit-metric') {
+          this.setScaleUnit('metric');
+        } else if (action === 'unit-imperial') {
+          this.setScaleUnit('imperial');
+        }
+        return;
+      }
+
+      const hudActionEl = target.closest('[data-measure-action]') as HTMLElement | null;
+      if (hudActionEl) {
+        e.stopPropagation();
+        const action = hudActionEl.getAttribute('data-measure-action');
+        if (action === 'new') this.startMeasureMode();
+        else if (action === 'clear') this.stopMeasureMode(true);
+        return;
+      }
+
       if (target.classList.contains('zoom-in')) this.zoomIn();
       else if (target.classList.contains('zoom-out')) this.zoomOut();
       else if (target.classList.contains('zoom-reset')) this.resetView();
       else if (target.closest('.map-scale-control')) {
-        this.scaleUnit = this.scaleUnit === 'metric' ? 'imperial' : 'metric';
-        this.lastScaleSignature = '';
-        this.updateScaleBar();
+        this.closeScaleContextMenu();
+        this.setScaleUnit(this.scaleUnit === 'metric' ? 'imperial' : 'metric');
       }
     });
+
+    this.scaleControlEl?.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.toggleScaleContextMenu();
+    });
+
+    this.scaleOutsideClickHandler = (e: MouseEvent) => {
+      if (!this.scaleMenuEl || this.scaleMenuEl.classList.contains('hidden')) return;
+      const target = e.target as Node | null;
+      if (target && (this.scaleMenuEl.contains(target) || this.scaleControlEl?.contains(target))) {
+        return;
+      }
+      this.closeScaleContextMenu();
+    };
+    document.addEventListener('mousedown', this.scaleOutsideClickHandler);
+
+    this.scaleKeydownHandler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (this.scaleMenuEl && !this.scaleMenuEl.classList.contains('hidden')) {
+        this.closeScaleContextMenu();
+        return;
+      }
+      if (this.measureActive) {
+        this.stopMeasureMode(this.measurePoints.length < 2);
+      }
+    };
+    document.addEventListener('keydown', this.scaleKeydownHandler);
 
     const viewSelect = controls.querySelector('.view-select') as HTMLSelectElement;
     viewSelect.value = this.state.view;
@@ -5147,6 +5372,193 @@ export class DeckGLMap {
     });
 
     this.updateScaleBar();
+  }
+
+  private setScaleUnit(unit: MapScaleUnit): void {
+    if (this.scaleUnit === unit) return;
+    this.scaleUnit = unit;
+    this.lastScaleSignature = '';
+    this.updateScaleBar();
+    if (this.measurePoints.length > 0) {
+      this.updateMeasureHud();
+      this.render();
+    }
+  }
+
+  private toggleScaleContextMenu(): void {
+    if (!this.scaleMenuEl) return;
+    if (!this.scaleMenuEl.classList.contains('hidden')) {
+      this.closeScaleContextMenu();
+      return;
+    }
+    this.renderScaleContextMenu();
+    this.scaleMenuEl.classList.remove('hidden');
+  }
+
+  private closeScaleContextMenu(): void {
+    this.scaleMenuEl?.classList.add('hidden');
+  }
+
+  private renderScaleContextMenu(): void {
+    if (!this.scaleMenuEl) return;
+    const hasPoints = this.measurePoints.length > 0;
+    const isMetric = this.scaleUnit === 'metric';
+    const rulerIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/><path d="m4.5 13.5 2 2"/></svg>';
+    const clearIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+
+    this.scaleMenuEl.innerHTML = `
+      <div class="map-scale-menu-header">SCALE TOOLS</div>
+      <button type="button" class="map-scale-menu-item ${this.measureActive ? 'active' : ''}" role="menuitem" data-scale-action="measure-toggle">
+        <span class="map-scale-menu-icon">${rulerIcon}</span>
+        <span>${this.measureActive ? 'Cancel Measuring' : 'Measure Distance'}</span>
+      </button>
+      ${hasPoints ? `
+        <button type="button" class="map-scale-menu-item" role="menuitem" data-scale-action="measure-clear">
+          <span class="map-scale-menu-icon">${clearIcon}</span>
+          <span>Clear Measurement</span>
+        </button>
+      ` : ''}
+      <div class="map-scale-menu-divider"></div>
+      <button type="button" class="map-scale-menu-item ${isMetric ? 'selected' : ''}" role="menuitemradio" aria-checked="${isMetric}" data-scale-action="unit-metric">
+        <span class="map-scale-menu-check">${isMetric ? '✓' : ''}</span>
+        <span>Metric (km / m)</span>
+      </button>
+      <button type="button" class="map-scale-menu-item ${!isMetric ? 'selected' : ''}" role="menuitemradio" aria-checked="${!isMetric}" data-scale-action="unit-imperial">
+        <span class="map-scale-menu-check">${!isMetric ? '✓' : ''}</span>
+        <span>Imperial (mi / ft)</span>
+      </button>
+    `;
+  }
+
+  private startMeasureMode(): void {
+    this.measureActive = true;
+    this.measurePoints = [];
+    this.measureHoverPoint = null;
+    this.popup.hide();
+    this.scaleControlEl?.classList.add('measuring');
+
+    // Clear any active country hover fill so bounding boxes never flash while aiming
+    if (this.maplibreMap) {
+      try {
+        if (this.maplibreMap.getLayer('country-hover-fill')) {
+          this.maplibreMap.setFilter('country-hover-fill', ['==', ['get', 'name'], '']);
+        }
+      } catch { /* ignore if style is switching */ }
+      this.maplibreMap.getCanvas().style.cursor = 'crosshair';
+    }
+
+    this.updateMeasureHud();
+    this.render();
+  }
+
+  private stopMeasureMode(clearPoints: boolean): void {
+    this.measureActive = false;
+    this.measureHoverPoint = null;
+    if (clearPoints) {
+      this.measurePoints = [];
+    }
+    this.scaleControlEl?.classList.remove('measuring');
+    if (this.maplibreMap) {
+      this.maplibreMap.getCanvas().style.cursor = '';
+    }
+    this.updateMeasureHud();
+    this.render();
+  }
+
+  private handleMeasureClick(info: PickingInfo): void {
+    let coord: [number, number] | null = null;
+    if (info.coordinate && info.coordinate.length >= 2) {
+      const [lon, lat] = info.coordinate as [number, number];
+      if (Number.isFinite(lon) && Number.isFinite(lat)) {
+        coord = [lon, lat];
+      }
+    }
+    if (!coord && this.maplibreMap && Number.isFinite(info.x) && Number.isFinite(info.y)) {
+      const lngLat = this.maplibreMap.unproject([info.x, info.y]);
+      if (Number.isFinite(lngLat.lng) && Number.isFinite(lngLat.lat)) {
+        coord = [lngLat.lng, lngLat.lat];
+      }
+    }
+    if (!coord) return;
+
+    if (this.measurePoints.length === 0) {
+      this.measurePoints = [coord];
+      this.measureHoverPoint = coord;
+      this.updateMeasureHud();
+      this.render();
+    } else {
+      this.measurePoints = [this.measurePoints[0]!, coord];
+      this.measureHoverPoint = null;
+      // Exit active picking immediately once Point B is set so country bounding boxes & clicks work normally
+      this.measureActive = false;
+      this.scaleControlEl?.classList.remove('measuring');
+      if (this.maplibreMap) {
+        this.maplibreMap.getCanvas().style.cursor = '';
+      }
+      this.updateMeasureHud();
+      this.render();
+    }
+  }
+
+  private updateMeasureHud(): void {
+    if (!this.measureHudEl) return;
+
+    if (!this.measureActive && this.measurePoints.length === 0) {
+      this.measureHudEl.classList.add('hidden');
+      this.measureHudEl.innerHTML = '';
+      return;
+    }
+
+    this.measureHudEl.classList.remove('hidden');
+
+    const pointA = this.measurePoints[0];
+    const pointB = this.measurePoints.length >= 2 ? this.measurePoints[1] : this.measureHoverPoint;
+    const isLocked = this.measurePoints.length >= 2;
+
+    let bodyHtml = '';
+    if (!pointA) {
+      bodyHtml = `
+        <div class="map-measure-hint">Click map to set Point A</div>
+        <div class="map-measure-sub">Press ESC to cancel</div>
+      `;
+    } else if (pointB) {
+      const meters = haversineMeters(pointA[0], pointA[1], pointB[0], pointB[1]);
+      const bearing = computeInitialBearingDeg(pointA[0], pointA[1], pointB[0], pointB[1]);
+      const fmt = formatMeasuredDistance(meters, this.scaleUnit, bearing);
+      bodyHtml = `
+        <div class="map-measure-primary">${escapeHtml(fmt.primary)}</div>
+        <div class="map-measure-sub">${escapeHtml(fmt.secondary)} · ${escapeHtml(fmt.nautical)} · ${escapeHtml(fmt.bearingLabel)}</div>
+        <div class="map-measure-coords">
+          <span><strong>A</strong> ${escapeHtml(formatMeasureCoord(pointA[0], pointA[1]))}</span>
+          <span><strong>B</strong> ${escapeHtml(formatMeasureCoord(pointB[0], pointB[1]))}</span>
+        </div>
+        ${!isLocked ? '<div class="map-measure-hint-inline">Click map to lock Point B</div>' : ''}
+      `;
+    } else {
+      bodyHtml = `
+        <div class="map-measure-hint">Move cursor &amp; click Point B</div>
+        <div class="map-measure-coords">
+          <span><strong>A</strong> ${escapeHtml(formatMeasureCoord(pointA[0], pointA[1]))}</span>
+        </div>
+      `;
+    }
+
+    this.measureHudEl.innerHTML = `
+      <div class="map-measure-hud-header">
+        <span class="map-measure-hud-title">
+          <span class="map-measure-dot ${this.measureActive ? 'pulsing' : ''}"></span>
+          DISTANCE
+        </span>
+        <button type="button" class="map-measure-close" data-measure-action="clear" title="Clear measurement" aria-label="Clear measurement">×</button>
+      </div>
+      <div class="map-measure-hud-body">${bodyHtml}</div>
+      ${isLocked ? `
+        <div class="map-measure-hud-actions">
+          <button type="button" class="map-measure-action-btn" data-measure-action="new">New</button>
+          <button type="button" class="map-measure-action-btn" data-measure-action="clear">Clear</button>
+        </div>
+      ` : ''}
+    `;
   }
 
   private updateScaleBar(): void {
@@ -7498,12 +7910,12 @@ export class DeckGLMap {
     let lastPoint: maplibregl.Point | null = null;
 
     map.on('mousemove', (e) => {
-      if (!this.onCountryClick) return;
+      if (!this.onCountryClick || this.measureActive) return;
       lastPoint = e.point;
       if (hoverRafId) return;
       hoverRafId = requestAnimationFrame(() => {
         hoverRafId = 0;
-        if (!lastPoint) return;
+        if (!lastPoint || this.measureActive) return;
         const features = map.queryRenderedFeatures(lastPoint, { layers: ['country-interactive'] });
         const name = features?.[0]?.properties?.name as string | undefined;
 
@@ -7533,7 +7945,9 @@ export class DeckGLMap {
             map.setFilter('country-hover-fill', ['==', ['get', 'name'], '']);
           }
         } catch { /* style not done loading */ }
-        map.getCanvas().style.cursor = '';
+        if (!this.measureActive) {
+          map.getCanvas().style.cursor = '';
+        }
       }
     });
   }
@@ -7602,6 +8016,15 @@ export class DeckGLMap {
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
+    }
+
+    if (this.scaleOutsideClickHandler) {
+      document.removeEventListener('mousedown', this.scaleOutsideClickHandler);
+      this.scaleOutsideClickHandler = null;
+    }
+    if (this.scaleKeydownHandler) {
+      document.removeEventListener('keydown', this.scaleKeydownHandler);
+      this.scaleKeydownHandler = null;
     }
 
     this.layerCache.clear();

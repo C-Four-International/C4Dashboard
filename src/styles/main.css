@@ -12783,9 +12783,14 @@ a.prediction-link:hover {
   transition: border-color 0.2s ease, color 0.2s ease;
 }
 
-.deckgl-controls .map-scale-control:hover {
+.deckgl-controls .map-scale-control:hover,
+.deckgl-controls .map-scale-control.measuring {
   border-color: var(--green);
   color: var(--text);
+}
+
+.deckgl-controls .map-scale-control.measuring {
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.25);
 }
 
 .deckgl-controls .map-scale-label {
@@ -12799,6 +12804,234 @@ a.prediction-link:hover {
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transition: width 0.12s ease-out;
+}
+
+/* Scale Right-Click Context Menu */
+.deckgl-controls .map-scale-menu {
+  min-width: 172px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px;
+  box-shadow: 0 6px 20px var(--shadow-color);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-body);
+  z-index: 520;
+  pointer-events: auto;
+}
+
+.deckgl-controls .map-scale-menu.hidden {
+  display: none;
+}
+
+.deckgl-controls .map-scale-menu-header {
+  padding: 4px 8px 3px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 2px;
+}
+
+.deckgl-controls .map-scale-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.deckgl-controls .map-scale-menu-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.deckgl-controls .map-scale-menu-item.active {
+  color: var(--green);
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.deckgl-controls .map-scale-menu-item.selected {
+  color: var(--text);
+}
+
+.deckgl-controls .map-scale-menu-icon,
+.deckgl-controls .map-scale-menu-check {
+  width: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--green);
+}
+
+.deckgl-controls .map-scale-menu-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 3px 4px;
+}
+
+/* Distance Measurement HUD Card */
+.deckgl-controls .map-measure-hud {
+  width: 214px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 6px 20px var(--shadow-color);
+  font-family: var(--font-body);
+  color: var(--text);
+  overflow: hidden;
+  pointer-events: auto;
+  z-index: 510;
+}
+
+.deckgl-controls .map-measure-hud.hidden {
+  display: none;
+}
+
+.deckgl-controls .map-measure-hud-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  background: var(--overlay-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.deckgl-controls .map-measure-hud-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.deckgl-controls .map-measure-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+}
+
+.deckgl-controls .map-measure-dot.pulsing {
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.28);
+}
+
+.deckgl-controls .map-measure-close {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.deckgl-controls .map-measure-close:hover {
+  color: var(--text);
+}
+
+.deckgl-controls .map-measure-hud-body {
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deckgl-controls .map-measure-primary {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.deckgl-controls .map-measure-sub {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  line-height: 1.3;
+}
+
+.deckgl-controls .map-measure-hint {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.deckgl-controls .map-measure-hint-inline {
+  font-size: 9.5px;
+  color: var(--green);
+  margin-top: 2px;
+}
+
+.deckgl-controls .map-measure-coords {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.deckgl-controls .map-measure-coords strong {
+  display: inline-block;
+  width: 12px;
+  color: var(--green);
+  font-weight: 700;
+}
+
+.deckgl-controls .map-measure-hud-actions {
+  display: flex;
+  gap: 4px;
+  padding: 0 8px 7px;
+}
+
+.deckgl-controls .map-measure-action-btn {
+  flex: 1;
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.deckgl-controls .map-measure-action-btn:hover {
+  border-color: var(--green);
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 .deckgl-controls .map-btn {
