@@ -436,7 +436,9 @@ export class ActivitySpikesPanel extends Panel {
   }
 
   private getVisibleUcdpActions(): UcdpMajorAction[] {
-    if (this.selectedTheater === 'all') return this.ucdpActions;
+    if (this.selectedTheater === 'all') {
+      return this.ucdpActions.filter((a) => !this.hiddenSeries.has(a.theaterId));
+    }
     return this.ucdpActions.filter((a) => a.theaterId === this.selectedTheater);
   }
 
@@ -1577,7 +1579,16 @@ export class ActivitySpikesPanel extends Panel {
 
     if (legendBar) {
       legendBar.innerHTML = this.generateLegendHtml();
-      this.attachLegendListeners(legendBar, () => this.renderFullscreenModalChart());
+      this.attachLegendListeners(
+        legendBar,
+        () => {
+          if (modalContainer) this.renderD3Chart(modalContainer, true);
+        },
+        () => {
+          this.renderFullscreenModalChart();
+          this.syncMainLegendAndChart();
+        },
+      );
     }
 
     if (modalContainer) {
@@ -1678,17 +1689,21 @@ export class ActivitySpikesPanel extends Panel {
     const ucdpTooltip = visibleUcdpCount > 0
       ? `Toggle UCDP major military action timestamps color-coded by theater — ${visibleUcdpCount} actions in view via ${ucdpSourceNote} (click markers to center map)`
       : 'Toggle UCDP major military action timestamps color-coded by theater';
-    const ucdpDotColors = [
-      isLight ? THEATERS['east-med'].colorLight : THEATERS['east-med'].colorDark,
-      isLight ? THEATERS['iran-centcom'].colorLight : THEATERS['iran-centcom'].colorDark,
-      isLight ? THEATERS['black-sea'].colorLight : THEATERS['black-sea'].colorDark,
-      isLight ? THEATERS['taiwan-scs'].colorLight : THEATERS['taiwan-scs'].colorDark,
+    const ucdpTheaterOrder: Array<Exclude<SpikeTheaterId, 'all'>> = [
+      'east-med',
+      'iran-centcom',
+      'black-sea',
+      'taiwan-scs',
     ];
-    const ucdpSwatchHtml = ucdpDotColors
-      .map(
-        (c) =>
-          `<span style="display: inline-block; width: 5px; height: 5px; transform: rotate(45deg); background: ${ucdpActive ? c : (isLight ? '#94a3b8' : '#475569')};"></span>`,
-      )
+    const ucdpSwatchHtml = ucdpTheaterOrder
+      .map((tid) => {
+        const isTheaterVisible =
+          this.selectedTheater === 'all' ? !this.hiddenSeries.has(tid) : this.selectedTheater === tid;
+        const c = isLight ? THEATERS[tid].colorLight : THEATERS[tid].colorDark;
+        const dotColor = ucdpActive && isTheaterVisible ? c : isLight ? '#94a3b8' : '#475569';
+        const dotOpacity = ucdpActive && isTheaterVisible ? '1' : '0.35';
+        return `<span style="display: inline-block; width: 5px; height: 5px; transform: rotate(45deg); background: ${dotColor}; opacity: ${dotOpacity};"></span>`;
+      })
       .join('');
 
     return `
@@ -1756,8 +1771,33 @@ export class ActivitySpikesPanel extends Panel {
     `;
   }
 
-  private attachLegendListeners(container: HTMLElement, onUpdate: () => void): void {
+  private syncMainLegendAndChart(): void {
+    const mainLegend = this.content.querySelector<HTMLElement>('#activity-spikes-main-legend-bar');
+    const mainCanvas = this.content.querySelector<HTMLElement>('#activity-spikes-d3-canvas');
+    if (mainLegend) {
+      mainLegend.innerHTML = this.generateLegendHtml();
+      this.attachLegendListeners(
+        mainLegend,
+        () => {
+          if (mainCanvas) this.renderD3Chart(mainCanvas);
+        },
+        () => {
+          this.syncMainLegendAndChart();
+        },
+      );
+    }
+    if (mainCanvas) {
+      this.renderD3Chart(mainCanvas);
+    }
+  }
+
+  private attachLegendListeners(
+    container: HTMLElement,
+    onChartUpdate: () => void,
+    onLegendChange?: () => void,
+  ): void {
     const seriesList = this.getSeriesForCurrentTheater();
+    const notifyLegendChange = onLegendChange ?? onChartUpdate;
 
     container.querySelectorAll<HTMLElement>('.spikes-legend-pill').forEach((pill) => {
       const sid = pill.dataset.seriesId;
@@ -1772,7 +1812,7 @@ export class ActivitySpikesPanel extends Panel {
           seriesList.forEach((s) => {
             if (s.id !== sid) this.hiddenSeries.add(s.id);
           });
-          onUpdate();
+          notifyLegendChange();
           return;
         }
 
@@ -1785,17 +1825,17 @@ export class ActivitySpikesPanel extends Panel {
             this.hiddenSeries.add(sid);
           }
         }
-        onUpdate();
+        notifyLegendChange();
       });
 
       pill.addEventListener('mouseenter', () => {
         this.hoveredSeries = sid;
-        onUpdate();
+        onChartUpdate();
       });
 
       pill.addEventListener('mouseleave', () => {
         this.hoveredSeries = null;
-        onUpdate();
+        onChartUpdate();
       });
     });
 
@@ -1806,18 +1846,7 @@ export class ActivitySpikesPanel extends Panel {
       if (this.showEamBands && this.eamBands.length === 0) {
         void this.syncEamActivityData();
       }
-      // Refresh both main legend/chart and modal if open
-      const mainLegend = this.content.querySelector<HTMLElement>('#activity-spikes-main-legend-bar');
-      const mainCanvas = this.content.querySelector<HTMLElement>('#activity-spikes-d3-canvas');
-      if (mainLegend) {
-        mainLegend.innerHTML = this.generateLegendHtml();
-        this.attachLegendListeners(mainLegend, () => {
-          if (mainCanvas) this.renderD3Chart(mainCanvas);
-        });
-      }
-      if (mainCanvas) {
-        this.renderD3Chart(mainCanvas);
-      }
+      this.syncMainLegendAndChart();
       if (this.fullscreenModalEl) {
         this.renderFullscreenModalChart();
       }
@@ -1830,17 +1859,7 @@ export class ActivitySpikesPanel extends Panel {
       if (this.showUcdpActions && this.ucdpActions.length === 0) {
         void this.syncUcdpActions();
       }
-      const mainLegend = this.content.querySelector<HTMLElement>('#activity-spikes-main-legend-bar');
-      const mainCanvas = this.content.querySelector<HTMLElement>('#activity-spikes-d3-canvas');
-      if (mainLegend) {
-        mainLegend.innerHTML = this.generateLegendHtml();
-        this.attachLegendListeners(mainLegend, () => {
-          if (mainCanvas) this.renderD3Chart(mainCanvas);
-        });
-      }
-      if (mainCanvas) {
-        this.renderD3Chart(mainCanvas);
-      }
+      this.syncMainLegendAndChart();
       if (this.fullscreenModalEl) {
         this.renderFullscreenModalChart();
       }
@@ -1849,7 +1868,7 @@ export class ActivitySpikesPanel extends Panel {
     container.querySelector<HTMLButtonElement>('.spikes-show-all-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.hiddenSeries.clear();
-      onUpdate();
+      notifyLegendChange();
     });
   }
 
@@ -1977,9 +1996,15 @@ export class ActivitySpikesPanel extends Panel {
     const legendBar = this.content.querySelector<HTMLElement>('#activity-spikes-main-legend-bar');
 
     if (legendBar) {
-      this.attachLegendListeners(legendBar, () => {
-        if (chartCanvas) this.renderD3Chart(chartCanvas);
-      });
+      this.attachLegendListeners(
+        legendBar,
+        () => {
+          if (chartCanvas) this.renderD3Chart(chartCanvas);
+        },
+        () => {
+          this.syncMainLegendAndChart();
+        },
+      );
     }
 
     if (chartCanvas) {

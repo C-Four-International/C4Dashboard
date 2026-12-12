@@ -182,4 +182,5 @@ test('ActivitySpikesPanel integrates toggleable theater-colored UCDP action time
   assert.match(panelSrc, /getTheaterColor\(closestAction\.theaterId\)/);
   assert.match(panelSrc, /https:\/\/ucdp\.uu\.se\//);
   assert.match(panelSrc, /UCDP_TOGGLE_STORAGE_KEY/);
+  assert.match(panelSrc, /!this\.hiddenSeries\.has\(a\.theaterId\)/);
 });
