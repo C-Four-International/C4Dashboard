@@ -409,8 +409,26 @@ export class EventHandlerManager implements AppModule {
   startHeaderClock(): void {
     const el = document.getElementById('headerClock');
     if (!el) return;
+    const localTimeFmt = new Intl.DateTimeFormat('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+      timeZoneName: 'short',
+    });
     const tick = () => {
-      el.textContent = new Date().toUTCString().replace('GMT', 'UTC');
+      const now = new Date();
+      const utcText = now.toUTCString().replace('GMT', 'UTC');
+      let localText: string;
+      try {
+        localText = localTimeFmt.format(now);
+      } catch {
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        localText = `${hh}:${mm}:${ss} LOCAL`;
+      }
+      el.textContent = `${utcText} | ${localText}`;
     };
     tick();
     this.clockIntervalId = setInterval(tick, 1000);

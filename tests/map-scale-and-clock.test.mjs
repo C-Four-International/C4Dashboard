@@ -68,5 +68,9 @@ describe('UI wiring for scale control and header clock font', () => {
     assert.ok(!clockBlock[0].includes('var(--font-mono)'), '.header-clock should no longer use var(--font-mono)');
     assert.ok(clockBlock[0].includes('font-variant-numeric: tabular-nums;'), '.header-clock should use tabular-nums');
     assert.ok(css.includes('.deckgl-controls .map-scale-control'), 'CSS should style .deckgl-controls .map-scale-control');
+
+    const handlersSrc = readFileSync(resolve(process.cwd(), 'src/app/event-handlers.ts'), 'utf8');
+    assert.ok(handlersSrc.includes("hourCycle: 'h23'"), 'Header clock should format local time in 24-hour h23 format');
+    assert.ok(handlersSrc.includes('${utcText} | ${localText}'), 'Header clock should render UTC | local time');
   });
 });
