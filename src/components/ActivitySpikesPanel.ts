@@ -10,6 +10,10 @@ import {
   type EamHeatmapCluster,
   type EamShadedBand,
 } from '@/services/eam-activity';
+import {
+  fetchUcdpTimelineActions,
+  type UcdpMajorAction,
+} from '@/services/ucdp-timeline';
 
 export type SpikeTheaterId = 'all' | 'east-med' | 'iran-centcom' | 'black-sea' | 'taiwan-scs';
 
@@ -69,7 +73,9 @@ interface SeriesItem {
 
 const REFRESH_INTERVAL_MS = 15 * 60 * 1000; // 15-minute bucket
 const EAM_SYNC_MIN_INTERVAL_MS = 60 * 60 * 1000; // 60-minute EAM poll guard
+const UCDP_SYNC_MIN_INTERVAL_MS = 15 * 60 * 1000; // 15-minute UCDP poll guard (backed by 10m client / 6h server cache)
 const EAM_TOGGLE_STORAGE_KEY = 'wm:activity-spikes:show-eam';
+const UCDP_TOGGLE_STORAGE_KEY = 'wm:activity-spikes:show-ucdp';
 const TOTAL_BUCKETS = 720; // 180 days (6 months) @ 6-hour buckets
 
 const THEATERS: Record<Exclude<SpikeTheaterId, 'all'>, TheaterSampleConfig> = {
@@ -238,6 +244,13 @@ export class ActivitySpikesPanel extends Panel {
   private eamLoading = false;
   private eamLastSyncAt = 0;
 
+  // UCDP Major Military Action Timestamps Overlay State
+  private ucdpActions: UcdpMajorAction[] = [];
+  private ucdpSource: 'ucdp' | 'ucdp-fallback' | 'empty' = 'empty';
+  private showUcdpActions = true;
+  private ucdpLoading = false;
+  private ucdpLastSyncAt = 0;
+
   // DOM & Modal References
   private resizeObserver: ResizeObserver | null = null;
   private fullscreenModalEl: HTMLElement | null = null;
@@ -251,11 +264,12 @@ export class ActivitySpikesPanel extends Panel {
       showCount: false,
       trackActivity: true,
       infoTooltip:
-        '<strong>Signal Activity Spikes (6mo)</strong><br>Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).<br><br><strong>EAM Density Heatmap:</strong> Toggleable HFGCS Emergency Action Message density heatmap clustered dynamically by zoom level (excluding SKYMASTER &amp; Exercise broadcasts). EAM data attribution: <a href="https://github.com/NEETINTEL" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">NEET INTEL</a>.',
+        '<strong>Signal Activity Spikes (6mo)</strong><br>Interactive 6-month anomaly correlation engine. Mousewheel / pinch to zoom, drag to pan timeline, and click legend items to isolate or compare specific signal streams (Tankers/AWACS, ISR, GNSS Jamming, FIRMS Thermal).<br><br><strong>EAM Density Heatmap:</strong> Toggleable HFGCS Emergency Action Message density heatmap clustered dynamically by zoom level (excluding SKYMASTER &amp; Exercise broadcasts). EAM data attribution: <a href="https://github.com/NEETINTEL" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">NEET INTEL</a>.<br><br><strong>UCDP Military Actions:</strong> Toggleable timestamps of major military actions color-coded by conflict theater to correlate signal spikes &amp; EAM bursts with real-world engagements. Conflict data: <a href="https://ucdp.uu.se/" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">UCDP</a>.',
     });
 
     this.element.classList.add('panel-wide');
     this.showEamBands = this.loadEamTogglePreference();
+    this.showUcdpActions = this.loadUcdpTogglePreference();
 
     this.themeHandler = () => {
       this.render();
@@ -270,6 +284,7 @@ export class ActivitySpikesPanel extends Panel {
     this.render();
     void this.syncTelemetryData();
     void this.syncEamActivityData();
+    void this.syncUcdpActions();
     this.startAutoRefresh();
   }
 
@@ -395,7 +410,61 @@ export class ActivitySpikesPanel extends Panel {
       if (Date.now() - this.eamLastSyncAt >= EAM_SYNC_MIN_INTERVAL_MS) {
         void this.syncEamActivityData();
       }
+      if (Date.now() - this.ucdpLastSyncAt >= UCDP_SYNC_MIN_INTERVAL_MS) {
+        void this.syncUcdpActions();
+      }
     }, REFRESH_INTERVAL_MS);
+  }
+
+  private loadUcdpTogglePreference(): boolean {
+    try {
+      const saved = localStorage.getItem(UCDP_TOGGLE_STORAGE_KEY);
+      if (saved === '0' || saved === 'false') return false;
+      if (saved === '1' || saved === 'true') return true;
+    } catch {
+      // Ignore storage failures
+    }
+    return true;
+  }
+
+  private saveUcdpTogglePreference(enabled: boolean): void {
+    try {
+      localStorage.setItem(UCDP_TOGGLE_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  private getVisibleUcdpActions(): UcdpMajorAction[] {
+    if (this.selectedTheater === 'all') return this.ucdpActions;
+    return this.ucdpActions.filter((a) => a.theaterId === this.selectedTheater);
+  }
+
+  private async syncUcdpActions(): Promise<void> {
+    const now = Date.now();
+    if (this.ucdpLoading) return;
+    if (this.ucdpLastSyncAt > 0 && now - this.ucdpLastSyncAt < UCDP_SYNC_MIN_INTERVAL_MS) {
+      return;
+    }
+
+    const minTs = this.buckets.length > 0 ? this.buckets[0]!.ts : now - 180 * 24 * 60 * 60 * 1000;
+    const maxTs = this.buckets.length > 0 ? this.buckets[this.buckets.length - 1]!.ts + 24 * 3600 * 1000 : now;
+
+    this.ucdpLoading = true;
+    try {
+      const res = await fetchUcdpTimelineActions({ minTs, maxTs });
+      this.ucdpLastSyncAt = Date.now();
+      this.ucdpActions = res.actions;
+      this.ucdpSource = res.source;
+      this.render();
+      if (this.fullscreenModalEl) {
+        this.renderFullscreenModalChart();
+      }
+    } catch {
+      // Retain existing actions cleanly
+    } finally {
+      this.ucdpLoading = false;
+    }
   }
 
   private loadEamTogglePreference(): boolean {
@@ -686,13 +755,14 @@ export class ActivitySpikesPanel extends Panel {
     // 1. Toggleable HFGCS EAM Vertical Shaded Bands (rendered BEHIND military activity graph)
     const eamBandsG = plotContent.append('g').attr('class', 'eam-shaded-bands');
 
-    // 2. Vertical Anomaly Spike Bands
+    // 2. Vertical Anomaly Spike Bands & UCDP Major Action Stems
     const relevantEvents =
       this.selectedTheater === 'all'
         ? this.events
         : this.events.filter((e) => e.theaterId === this.selectedTheater);
 
     const bandsG = plotContent.append('g').attr('class', 'anomaly-bands');
+    const ucdpStemsG = plotContent.append('g').attr('class', 'ucdp-action-stems');
     const markersG = plotContent.append('g').attr('class', 'anomaly-markers');
 
     // 3. Curves & Areas Container
@@ -919,6 +989,133 @@ export class ActivitySpikesPanel extends Panel {
     renderCurves(initialX);
     updateSpikeAnnotations(initialX);
 
+    // Interactive UCDP Action Markers Layer (created after overlay below, wired via updateUcdpMarkers)
+    let ucdpMarkersG: d3.Selection<SVGGElement, unknown, null, undefined> | null = null;
+    const getTheaterColor = (theaterId: Exclude<SpikeTheaterId, 'all'>): string =>
+      isLight ? THEATERS[theaterId].colorLight : THEATERS[theaterId].colorDark;
+
+    const updateUcdpMarkers = (currentX: d3.ScaleTime<number, number>) => {
+      const relevantUcdp = this.showUcdpActions ? this.getVisibleUcdpActions() : [];
+      if (!relevantUcdp.length) {
+        ucdpStemsG.selectAll('*').remove();
+        ucdpMarkersG?.selectAll('*').remove();
+        return;
+      }
+
+      const [domainStart, domainEnd] = currentX.domain();
+      if (!domainStart || !domainEnd) return;
+      const visStart = domainStart.getTime();
+      const visEnd = domainEnd.getTime();
+      const visibleUcdp = relevantUcdp.filter((a) => a.ts >= visStart && a.ts <= visEnd);
+
+      // 1. Vertical theater-colored timestamp stems inside plotContent
+      const stemSel = ucdpStemsG
+        .selectAll<SVGLineElement, UcdpMajorAction>('.ucdp-stem-line')
+        .data(visibleUcdp, (d) => d.id);
+
+      const stemEnter = stemSel
+        .enter()
+        .append('line')
+        .attr('class', 'ucdp-stem-line')
+        .attr('y1', margin.top + 22)
+        .attr('y2', height - margin.bottom - 5)
+        .attr('stroke-width', 1.35)
+        .attr('stroke-dasharray', '2,2.5')
+        .attr('stroke-opacity', isLight ? 0.68 : 0.72)
+        .attr('pointer-events', 'none');
+
+      stemEnter
+        .merge(stemSel)
+        .attr('x1', (d) => currentX(d.ts))
+        .attr('x2', (d) => currentX(d.ts))
+        .attr('stroke', (d) => getTheaterColor(d.theaterId));
+
+      stemSel.exit().remove();
+
+      // 2. Clickable bottom diamond + decluttered timestamp pills above overlay
+      if (!ucdpMarkersG) return;
+      const markerY = height - margin.bottom - 12;
+
+      const pinSel = ucdpMarkersG
+        .selectAll<SVGGElement, UcdpMajorAction>('.ucdp-action-pin')
+        .data(visibleUcdp, (d) => d.id);
+
+      const pinEnter = pinSel
+        .enter()
+        .append('g')
+        .attr('class', 'ucdp-action-pin')
+        .style('cursor', 'pointer')
+        .on('click', (event, d) => {
+          event.stopPropagation();
+          this.onLocationClick?.(d.lat, d.lon);
+        });
+
+      pinEnter.append('title').attr('class', 'ucdp-pin-title');
+
+      pinEnter
+        .append('polygon')
+        .attr('class', 'ucdp-diamond')
+        .attr('points', '0,-4.5 4.5,0 0,4.5 -4.5,0')
+        .attr('stroke', isLight ? '#ffffff' : '#090d16')
+        .attr('stroke-width', 1.1);
+
+      const labelWrap = pinEnter.append('g').attr('class', 'ucdp-label-wrap');
+      labelWrap
+        .append('rect')
+        .attr('class', 'ucdp-label-bg')
+        .attr('y', -22)
+        .attr('height', 14)
+        .attr('rx', 3)
+        .attr('fill', isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(9, 13, 22, 0.92)')
+        .attr('stroke-width', 1);
+
+      labelWrap
+        .append('text')
+        .attr('class', 'ucdp-label-text')
+        .attr('y', -12)
+        .attr('text-anchor', 'middle')
+        .attr('font-size', '8.5px')
+        .attr('font-weight', '700')
+        .attr('font-family', 'monospace');
+
+      const mergedPins = pinEnter.merge(pinSel);
+
+      let lastLabelRightX = -Infinity;
+      mergedPins.each(function (d) {
+        const g = d3.select(this);
+        const cx = currentX(d.ts);
+        const color = getTheaterColor(d.theaterId);
+
+        g.attr('transform', `translate(${cx}, ${markerY})`);
+        g.select('.ucdp-diamond').attr('fill', color);
+        g.select('.ucdp-pin-title').text(
+          `${d.theaterShort} (${d.endDateIso ? `${d.dateIso} → ${d.endDateIso}` : d.dateIso}): ${d.title}` +
+            `${d.fatalities > 0 ? ` • ${d.fatalities} est. fatalities` : ''} — Click to focus map`,
+        );
+
+        const textEl = g.select<SVGTextElement>('.ucdp-label-text');
+        textEl.attr('fill', color).text(`⚔ ${d.dateShort}`);
+
+        const node = textEl.node();
+        const textW = node ? node.getComputedTextLength() + 10 : 48;
+        const leftEdge = cx - textW / 2;
+        const showLabel = leftEdge >= lastLabelRightX + 6 && cx >= margin.left + 18 && cx <= width - margin.right - 18;
+
+        if (showLabel) {
+          lastLabelRightX = cx + textW / 2;
+          g.select('.ucdp-label-wrap').style('display', null);
+          g.select('.ucdp-label-bg')
+            .attr('x', -textW / 2)
+            .attr('width', textW)
+            .attr('stroke', color);
+        } else {
+          g.select('.ucdp-label-wrap').style('display', 'none');
+        }
+      });
+
+      pinSel.exit().remove();
+    };
+
     // X Axis
     const xAxis = d3
       .axisBottom(xScale)
@@ -984,6 +1181,7 @@ export class ActivitySpikesPanel extends Panel {
         updateEamBands(rescaledX);
         renderCurves(rescaledX);
         updateSpikeAnnotations(rescaledX);
+        updateUcdpMarkers(rescaledX);
         const isZoomed = Math.abs(transform.k - 1) > 0.01 || Math.abs(transform.x) > 2;
         this.updateZoomControlsState(container, isZoomed);
       });
@@ -1081,6 +1279,42 @@ export class ActivitySpikesPanel extends Panel {
           }
         }
 
+        if (this.showUcdpActions) {
+          const visibleUcdp = this.getVisibleUcdpActions();
+          let closestAction: UcdpMajorAction | null = null;
+          let closestDistPx = Infinity;
+          for (const act of visibleUcdp) {
+            const distPx = Math.abs(rescaledX(act.ts) - mx);
+            if (distPx <= 16 && distPx < closestDistPx) {
+              closestDistPx = distPx;
+              closestAction = act;
+            }
+          }
+          if (closestAction) {
+            const theaterColor = getTheaterColor(closestAction.theaterId);
+            const dateRange = closestAction.endDateIso
+              ? `${closestAction.dateIso} → ${closestAction.endDateIso}`
+              : closestAction.dateIso;
+            const fatText = closestAction.fatalities > 0
+              ? ` • ${closestAction.fatalities.toLocaleString()} est. fatalities`
+              : '';
+            const countText = closestAction.eventCount > 1
+              ? ` (${closestAction.eventCount} events)`
+              : '';
+            const srcLabel = closestAction.source === 'ucdp' ? 'UCDP' : 'UCDP Conflict Feed';
+            tooltipHtml += `
+              <div style="margin-top: 7px; padding-top: 5px; border-top: 1px dashed ${isLight ? '#cbd5e1' : '#334155'}; font-size: 10px; line-height: 1.35;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                  <strong style="color: ${theaterColor};">⚔ ${escapeHtml(closestAction.theaterShort)} • ${escapeHtml(dateRange)}</strong>
+                  <span style="font-size: 8.5px; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px solid ${theaterColor}; color: ${theaterColor};">${escapeHtml(srcLabel)}</span>
+                </div>
+                <div style="margin-top: 2px; color: ${isLight ? '#0f172a' : '#f1f5f9'}; font-weight: 600;">${escapeHtml(closestAction.title)}</div>
+                <div style="opacity: 0.78; font-size: 9.5px;">${escapeHtml(closestAction.country)}${fatText}${countText}</div>
+              </div>
+            `;
+          }
+        }
+
         if (matchingEvent) {
           tooltipHtml += `
             <div style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed ${isLight ? '#e2e8f0' : '#334155'}; font-size: 10px; color: ${matchingEvent.severity === 'critical' ? textCrit : textElev}; line-height: 1.35;">
@@ -1108,6 +1342,13 @@ export class ActivitySpikesPanel extends Panel {
         crosshair.attr('opacity', 0);
         tooltip.style.display = 'none';
       });
+
+    // Mount clickable UCDP timestamp pills above interaction overlay (clipped to plot)
+    ucdpMarkersG = svg
+      .append('g')
+      .attr('class', 'ucdp-action-markers')
+      .attr('clip-path', `url(#${clipId})`);
+    updateUcdpMarkers(initialX);
 
     // Wire up Reset Zoom handler
     const resetBtn = this.getResetButton(container);
@@ -1426,6 +1667,30 @@ export class ActivitySpikesPanel extends Panel {
       ? 'linear-gradient(90deg, #0d9488 0%, #0284c7 35%, #d97706 70%, #e11d48 100%)'
       : 'linear-gradient(90deg, #0f766e 0%, #22d3ee 35%, #f59e0b 70%, #f43f5e 100%)';
 
+    const visibleUcdpCount = this.getVisibleUcdpActions().length;
+    const ucdpActive = this.showUcdpActions;
+    const ucdpCountBadge = visibleUcdpCount > 0
+      ? ` (${visibleUcdpCount})`
+      : this.ucdpLoading
+        ? ' (…)'
+        : '';
+    const ucdpSourceNote = this.ucdpSource === 'ucdp' ? 'UCDP API' : 'UCDP Conflict Feed';
+    const ucdpTooltip = visibleUcdpCount > 0
+      ? `Toggle UCDP major military action timestamps color-coded by theater — ${visibleUcdpCount} actions in view via ${ucdpSourceNote} (click markers to center map)`
+      : 'Toggle UCDP major military action timestamps color-coded by theater';
+    const ucdpDotColors = [
+      isLight ? THEATERS['east-med'].colorLight : THEATERS['east-med'].colorDark,
+      isLight ? THEATERS['iran-centcom'].colorLight : THEATERS['iran-centcom'].colorDark,
+      isLight ? THEATERS['black-sea'].colorLight : THEATERS['black-sea'].colorDark,
+      isLight ? THEATERS['taiwan-scs'].colorLight : THEATERS['taiwan-scs'].colorDark,
+    ];
+    const ucdpSwatchHtml = ucdpDotColors
+      .map(
+        (c) =>
+          `<span style="display: inline-block; width: 5px; height: 5px; transform: rotate(45deg); background: ${ucdpActive ? c : (isLight ? '#94a3b8' : '#475569')};"></span>`,
+      )
+      .join('');
+
     return `
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
         <span style="font-size: 10px; color: ${isLight ? '#64748b' : '#94a3b8'}; font-family: monospace; font-weight: 700;">SERIES:</span>
@@ -1456,6 +1721,31 @@ export class ActivitySpikesPanel extends Panel {
         >
           <span style="display: inline-block; width: 22px; height: 8px; border-radius: 2px; background: ${eamActive ? heatmapGradient : (isLight ? '#cbd5e1' : '#475569')}; opacity: ${eamActive ? '0.92' : '0.5'};"></span>
           <span>EAM Heatmap${escapeHtml(eamCountBadge)}</span>
+        </button>
+        <button
+          type="button"
+          class="spikes-ucdp-toggle-btn"
+          aria-pressed="${ucdpActive ? 'true' : 'false'}"
+          style="
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 10.5px;
+            font-family: monospace;
+            font-weight: ${ucdpActive ? '600' : '400'};
+            cursor: pointer;
+            transition: all 0.15s ease;
+            background: ${ucdpActive ? (isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(148, 163, 184, 0.12)') : 'transparent'};
+            border: 1px solid ${ucdpActive ? (isLight ? '#64748b' : '#94a3b8') : (isLight ? '#cbd5e1' : '#334155')};
+            color: ${ucdpActive ? (isLight ? '#0f172a' : '#f1f5f9') : (isLight ? '#64748b' : '#94a3b8')};
+            opacity: ${ucdpActive ? '1' : '0.68'};
+          "
+          title="${escapeHtml(ucdpTooltip)}"
+        >
+          <span style="display: inline-flex; align-items: center; gap: 3px;">${ucdpSwatchHtml}</span>
+          <span>UCDP Actions${escapeHtml(ucdpCountBadge)}</span>
         </button>
         ${
           hasHidden
@@ -1517,6 +1807,29 @@ export class ActivitySpikesPanel extends Panel {
         void this.syncEamActivityData();
       }
       // Refresh both main legend/chart and modal if open
+      const mainLegend = this.content.querySelector<HTMLElement>('#activity-spikes-main-legend-bar');
+      const mainCanvas = this.content.querySelector<HTMLElement>('#activity-spikes-d3-canvas');
+      if (mainLegend) {
+        mainLegend.innerHTML = this.generateLegendHtml();
+        this.attachLegendListeners(mainLegend, () => {
+          if (mainCanvas) this.renderD3Chart(mainCanvas);
+        });
+      }
+      if (mainCanvas) {
+        this.renderD3Chart(mainCanvas);
+      }
+      if (this.fullscreenModalEl) {
+        this.renderFullscreenModalChart();
+      }
+    });
+
+    container.querySelector<HTMLButtonElement>('.spikes-ucdp-toggle-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.showUcdpActions = !this.showUcdpActions;
+      this.saveUcdpTogglePreference(this.showUcdpActions);
+      if (this.showUcdpActions && this.ucdpActions.length === 0) {
+        void this.syncUcdpActions();
+      }
       const mainLegend = this.content.querySelector<HTMLElement>('#activity-spikes-main-legend-bar');
       const mainCanvas = this.content.querySelector<HTMLElement>('#activity-spikes-d3-canvas');
       if (mainLegend) {
@@ -1712,6 +2025,7 @@ export class ActivitySpikesPanel extends Panel {
       this.lastBucket = Math.floor(Date.now() / 1000);
       void this.syncTelemetryData();
       void this.syncEamActivityData();
+      void this.syncUcdpActions();
       this.setDataBadge('live', 'synced just now');
     });
 

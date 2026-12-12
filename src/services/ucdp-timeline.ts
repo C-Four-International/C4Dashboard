@@ -1,0 +1,517 @@
+import { fetchUcdpEvents } from '@/services/conflict';
+import { fetchHumanConflictEvents } from '@/services/human-conflict';
+import type { HumanConflictEvent, UcdpGeoEvent } from '@/types';
+
+export type ConflictTheaterId = 'east-med' | 'iran-centcom' | 'black-sea' | 'taiwan-scs';
+
+export interface UcdpMajorAction {
+  id: string;
+  ts: number; // Epoch ms (UTC noon for daily events, or exact timestamp)
+  dateIso: string; // YYYY-MM-DD
+  endDateIso?: string; // Set when multi-day escalation burst is merged
+  dateShort: string; // e.g. "Oct 06"
+  theaterId: ConflictTheaterId;
+  theaterLabel: string;
+  theaterShort: string;
+  country: string;
+  title: string;
+  actors: string;
+  fatalities: number;
+  eventCount: number;
+  violenceType: 'state-based' | 'non-state' | 'one-sided';
+  lat: number;
+  lon: number;
+  source: 'ucdp' | 'ucdp-fallback';
+  sourceOriginal?: string;
+}
+
+export interface UcdpTimelineResult {
+  actions: UcdpMajorAction[];
+  rawCount: number;
+  source: 'ucdp' | 'ucdp-fallback' | 'empty';
+  fetchedAt: number;
+}
+
+const THEATER_LABELS: Record<ConflictTheaterId, { label: string; short: string }> = {
+  'east-med': { label: 'East Med & Levant', short: 'E.MED' },
+  'iran-centcom': { label: 'Iran / CENTCOM', short: 'CENTCOM' },
+  'black-sea': { label: 'Black Sea / E. Flank', short: 'BLK SEA' },
+  'taiwan-scs': { label: 'Taiwan / SCS', short: 'SCS' },
+};
+
+const EAST_MED_COUNTRIES = new Set([
+  'israel',
+  'palestine',
+  'state of palestine',
+  'gaza',
+  'west bank',
+  'lebanon',
+  'syria',
+  'syrian arab republic',
+  'jordan',
+  'cyprus',
+  'egypt',
+  'turkey',
+  'turkiye',
+]);
+
+const IRAN_CENTCOM_COUNTRIES = new Set([
+  'iran',
+  'islamic republic of iran',
+  'iraq',
+  'yemen',
+  'yemen (north yemen)',
+  'saudi arabia',
+  'oman',
+  'oman / iran',
+  'bahrain',
+  'qatar',
+  'kuwait',
+  'united arab emirates',
+  'uae',
+  'afghanistan',
+  'pakistan',
+]);
+
+const BLACK_SEA_COUNTRIES = new Set([
+  'ukraine',
+  'russia',
+  'russia (soviet union)',
+  'russian federation',
+  'belarus',
+  'moldova',
+  'romania',
+  'poland',
+  'bulgaria',
+  'georgia',
+  'armenia',
+  'azerbaijan',
+  'estonia',
+  'latvia',
+  'lithuania',
+]);
+
+const TAIWAN_SCS_COUNTRIES = new Set([
+  'taiwan',
+  'china',
+  'philippines',
+  'vietnam',
+  'viet nam',
+  'north korea',
+  'south korea',
+  'japan',
+  'myanmar',
+  'myanmar (burma)',
+  'thailand',
+  'malaysia',
+  'indonesia',
+  'cambodia',
+  'laos',
+]);
+
+/**
+ * Map a conflict event's country, text context, and coordinates to one of the
+ * 4 tracked Signal Activity Spikes theaters.
+ */
+export function classifyConflictTheater(input: {
+  country?: string;
+  text?: string;
+  lat?: number;
+  lon?: number;
+}): ConflictTheaterId | null {
+  const countryNorm = (input.country || '').trim().toLowerCase();
+  const textNorm = (input.text || '').toLowerCase();
+
+  if (countryNorm) {
+    if (EAST_MED_COUNTRIES.has(countryNorm)) return 'east-med';
+    if (IRAN_CENTCOM_COUNTRIES.has(countryNorm)) return 'iran-centcom';
+    if (BLACK_SEA_COUNTRIES.has(countryNorm)) return 'black-sea';
+    if (TAIWAN_SCS_COUNTRIES.has(countryNorm)) return 'taiwan-scs';
+  }
+
+  // Secondary keyword check for cross-border/maritime descriptions
+  if (/\b(?:gaza|hezbollah|idf|levant|southern lebanon|golan|west bank|beirut|damascus|idlib)\b/.test(textNorm)) {
+    return 'east-med';
+  }
+  if (/\b(?:irgc|houthi|hormuz|persian gulf|centcom|red sea|hodeidah|sanaa|tehran|isfahan|baghdad)\b/.test(textNorm)) {
+    return 'iran-centcom';
+  }
+  if (/\b(?:ukraine|donetsk|kharkiv|crimea|kursk|black sea|pokrovsk|chasiv yar|russian armed forces)\b/.test(textNorm)) {
+    return 'black-sea';
+  }
+  if (/\b(?:taiwan|south china sea|bashi channel|spratly|scarborough|pla |myanmar|tatmadaw)\b/.test(textNorm)) {
+    return 'taiwan-scs';
+  }
+
+  // Bounding-box fallback using lat/lon
+  const lat = Number(input.lat);
+  const lon = Number(input.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0)) {
+    if (lat >= 29 && lat <= 37.5 && lon >= 25 && lon <= 38.5) return 'east-med';
+    if (lat >= 12 && lat <= 42 && lon >= 38.5 && lon <= 66) return 'iran-centcom';
+    if (lat >= 40 && lat <= 65 && lon >= 10 && lon <= 45) return 'black-sea';
+    if (lat >= 5 && lat <= 32 && lon >= 94 && lon <= 132) return 'taiwan-scs';
+  }
+
+  return null;
+}
+
+interface NormalizedCandidate {
+  id: string;
+  ts: number;
+  dateIso: string;
+  theaterId: ConflictTheaterId;
+  country: string;
+  title: string;
+  actors: string;
+  fatalities: number;
+  significance: number;
+  violenceType: 'state-based' | 'non-state' | 'one-sided';
+  lat: number;
+  lon: number;
+  source: 'ucdp' | 'ucdp-fallback';
+  sourceOriginal?: string;
+}
+
+function formatShortUtcDate(ts: number): string {
+  return new Date(ts).toLocaleDateString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    timeZone: 'UTC',
+  });
+}
+
+function normalizeUcdpGeoEvents(
+  events: readonly UcdpGeoEvent[],
+  minTs: number,
+  maxTs: number,
+): NormalizedCandidate[] {
+  const out: NormalizedCandidate[] = [];
+  for (const ev of events) {
+    if (!ev.date_start) continue;
+    const dateIso = ev.date_start.slice(0, 10);
+    // Anchor date-only UCDP entries to 12:00Z so they sit centered in the day's buckets
+    const ts = ev.date_start.includes('T')
+      ? Date.parse(ev.date_start)
+      : Date.parse(`${dateIso}T12:00:00Z`);
+    if (!Number.isFinite(ts) || ts < minTs || ts > maxTs) continue;
+
+    // Prioritize state-based military actions; include major non-state clashes (>= 15 fatalities)
+    const deaths = Math.max(0, Number(ev.deaths_best) || 0);
+    if (ev.type_of_violence === 'one-sided' && deaths < 25) continue;
+    if (ev.type_of_violence === 'non-state' && deaths < 15) continue;
+
+    const actors = [ev.side_a, ev.side_b].filter(Boolean).join(' vs ');
+    const theaterId = classifyConflictTheater({
+      country: ev.country,
+      text: `${actors} ${ev.source_original || ''}`,
+      lat: ev.latitude,
+      lon: ev.longitude,
+    });
+    if (!theaterId) continue;
+
+    out.push({
+      id: ev.id || `ucdp-${theaterId}-${dateIso}`,
+      ts,
+      dateIso,
+      theaterId,
+      country: ev.country || THEATER_LABELS[theaterId].label,
+      title: actors || `Armed engagement in ${ev.country}`,
+      actors: actors || ev.country,
+      fatalities: deaths,
+      significance: Math.min(10, Math.max(1, Math.ceil(deaths / 5))),
+      violenceType: ev.type_of_violence,
+      lat: ev.latitude,
+      lon: ev.longitude,
+      source: 'ucdp',
+      sourceOriginal: ev.source_original || undefined,
+    });
+  }
+  return out;
+}
+
+function normalizeHumanConflictFallback(
+  events: readonly HumanConflictEvent[],
+  minTs: number,
+  maxTs: number,
+): NormalizedCandidate[] {
+  const out: NormalizedCandidate[] = [];
+  for (const ev of events) {
+    if (ev.category === 'protests' || ev.category === 'riots') continue;
+    const ts = Date.parse(ev.date);
+    if (!Number.isFinite(ts) || ts < minTs || ts > maxTs) continue;
+
+    const dateIso = new Date(ts).toISOString().slice(0, 10);
+    const actors = Array.isArray(ev.actors) && ev.actors.length > 0
+      ? ev.actors.join(' vs ')
+      : ev.location || ev.country;
+    const theaterId = classifyConflictTheater({
+      country: ev.country,
+      text: `${ev.title} ${ev.location} ${actors}`,
+      lat: ev.lat,
+      lon: ev.lon,
+    });
+    if (!theaterId) continue;
+
+    out.push({
+      id: ev.id,
+      ts,
+      dateIso,
+      theaterId,
+      country: ev.country || THEATER_LABELS[theaterId].label,
+      title: ev.title,
+      actors,
+      fatalities: Math.max(0, Number(ev.fatalities) || 0),
+      significance: Math.max(1, Number(ev.significance) || 1),
+      violenceType: ev.subcategory === 'non-state' ? 'non-state' : 'state-based',
+      lat: ev.lat,
+      lon: ev.lon,
+      source: ev.source === 'ucdp' ? 'ucdp' : 'ucdp-fallback',
+      sourceOriginal: ev.notes,
+    });
+  }
+  return out;
+}
+
+/**
+ * Aggregate normalized conflict events into decluttered, major military action timestamps
+ * color-coded by theater for overlay on the Signal Activity Spikes timeline.
+ */
+export function selectMajorUcdpActions(
+  candidates: readonly NormalizedCandidate[],
+  options?: {
+    maxPerTheater?: number;
+    maxTotal?: number;
+    mergeGapDays?: number;
+  },
+): UcdpMajorAction[] {
+  if (!candidates.length) return [];
+
+  const maxPerTheater = options?.maxPerTheater ?? 7;
+  const maxTotal = options?.maxTotal ?? 24;
+  const mergeGapMs = (options?.mergeGapDays ?? 3) * 24 * 60 * 60 * 1000;
+
+  // 1. Group by (theaterId, dateIso) so multiple reports from the same day/theater merge cleanly
+  const dailyGroups = new Map<
+    string,
+    {
+      theaterId: ConflictTheaterId;
+      dateIso: string;
+      totalFatalities: number;
+      eventCount: number;
+      lead: NormalizedCandidate;
+      hasStateBased: boolean;
+    }
+  >();
+
+  for (const c of candidates) {
+    const key = `${c.theaterId}:${c.dateIso}`;
+    const existing = dailyGroups.get(key);
+    if (!existing) {
+      dailyGroups.set(key, {
+        theaterId: c.theaterId,
+        dateIso: c.dateIso,
+        totalFatalities: c.fatalities,
+        eventCount: 1,
+        lead: c,
+        hasStateBased: c.violenceType === 'state-based',
+      });
+    } else {
+      existing.totalFatalities += c.fatalities;
+      existing.eventCount += 1;
+      if (c.violenceType === 'state-based') existing.hasStateBased = true;
+      if (
+        c.fatalities > existing.lead.fatalities ||
+        (c.fatalities === existing.lead.fatalities && c.significance > existing.lead.significance)
+      ) {
+        existing.lead = c;
+      }
+    }
+  }
+
+  // 2. Per theater: merge consecutive escalation bursts within mergeGapMs and select top major actions
+  const byTheater = new Map<ConflictTheaterId, Array<UcdpMajorAction & { score: number }>>();
+
+  const dailyList = Array.from(dailyGroups.values()).sort((a, b) => a.lead.ts - b.lead.ts);
+
+  for (const day of dailyList) {
+    const meta = THEATER_LABELS[day.theaterId];
+    const score =
+      day.totalFatalities * 1.5 +
+      day.eventCount * 4 +
+      day.lead.significance * 3 +
+      (day.hasStateBased ? 12 : 0);
+
+    const action: UcdpMajorAction & { score: number } = {
+      id: `ucdp-act-${day.theaterId}-${day.dateIso}`,
+      ts: day.lead.ts,
+      dateIso: day.dateIso,
+      dateShort: formatShortUtcDate(day.lead.ts),
+      theaterId: day.theaterId,
+      theaterLabel: meta.label,
+      theaterShort: meta.short,
+      country: day.lead.country,
+      title: day.lead.title,
+      actors: day.lead.actors,
+      fatalities: day.totalFatalities,
+      eventCount: day.eventCount,
+      violenceType: day.hasStateBased ? 'state-based' : day.lead.violenceType,
+      lat: day.lead.lat,
+      lon: day.lead.lon,
+      source: day.lead.source,
+      sourceOriginal: day.lead.sourceOriginal,
+      score,
+    };
+
+    const list = byTheater.get(day.theaterId) ?? [];
+    const prev = list[list.length - 1];
+
+    // Collapse adjacent multi-day bursts in the same theater into the peak timestamp
+    if (prev && action.ts - prev.ts <= mergeGapMs) {
+      const mergedFatalities = prev.fatalities + action.fatalities;
+      const mergedEvents = prev.eventCount + action.eventCount;
+      const endDateIso = action.dateIso > (prev.endDateIso || prev.dateIso) ? action.dateIso : prev.endDateIso;
+      if (action.score > prev.score) {
+        list[list.length - 1] = {
+          ...action,
+          fatalities: mergedFatalities,
+          eventCount: mergedEvents,
+          endDateIso: endDateIso !== action.dateIso ? endDateIso : undefined,
+          score: Math.max(prev.score, action.score) + mergedFatalities * 0.2,
+        };
+      } else {
+        prev.fatalities = mergedFatalities;
+        prev.eventCount = mergedEvents;
+        if (endDateIso && endDateIso !== prev.dateIso) {
+          prev.endDateIso = endDateIso;
+        }
+        prev.score += action.fatalities * 0.2;
+      }
+    } else {
+      list.push(action);
+    }
+
+    byTheater.set(day.theaterId, list);
+  }
+
+  // 3. Pick the top major actions per theater, then enforce overall cap
+  const selected: Array<UcdpMajorAction & { score: number }> = [];
+  for (const [, theaterActions] of byTheater) {
+    // Prefer significant military actions (>= 10 fatalities, >= 2 events, or high significance)
+    const majorOnly = theaterActions.filter(
+      (a) => a.fatalities >= 10 || a.eventCount >= 2 || a.score >= 30,
+    );
+    const pool = majorOnly.length > 0 ? majorOnly : theaterActions;
+    const topForTheater = pool
+      .slice()
+      .sort((a, b) => b.score - a.score)
+      .slice(0, maxPerTheater);
+    selected.push(...topForTheater);
+  }
+
+  return selected
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxTotal)
+    .sort((a, b) => a.ts - b.ts)
+    .map(({ score: _score, ...action }) => action);
+}
+
+const TIMELINE_CACHE_TTL_MS = 10 * 60 * 1000; // Matches ucdpBreaker 10m TTL
+let cachedResult: { windowKey: string; result: UcdpTimelineResult } | null = null;
+let inFlightPromise: Promise<UcdpTimelineResult> | null = null;
+
+/**
+ * Fetch major military action timestamps for the Signal Activity Spikes timeline
+ * from the pre-existing UCDP API hook (`fetchUcdpEvents`), with graceful fallback
+ * to `fetchHumanConflictEvents` (UCDP-backed proxy) if UCDP GED has no events in
+ * the active 6-month chart window.
+ */
+export async function fetchUcdpTimelineActions(options?: {
+  minTs?: number;
+  maxTs?: number;
+}): Promise<UcdpTimelineResult> {
+  const now = Date.now();
+  const maxTs = options?.maxTs ?? now + 24 * 60 * 60 * 1000;
+  const minTs = options?.minTs ?? now - 180 * 24 * 60 * 60 * 1000;
+  const windowKey = `${Math.floor(minTs / 3600000)}:${Math.floor(maxTs / 3600000)}`;
+
+  if (
+    cachedResult &&
+    cachedResult.windowKey === windowKey &&
+    now - cachedResult.result.fetchedAt < TIMELINE_CACHE_TTL_MS
+  ) {
+    return cachedResult.result;
+  }
+
+  if (inFlightPromise) {
+    return inFlightPromise;
+  }
+
+  inFlightPromise = (async (): Promise<UcdpTimelineResult> => {
+    // 1. Primary: Pre-existing UCDP API hook (ucdpBreaker cached)
+    try {
+      const ucdpResp = await fetchUcdpEvents();
+      if (ucdpResp.data && ucdpResp.data.length > 0) {
+        const candidates = normalizeUcdpGeoEvents(ucdpResp.data, minTs, maxTs);
+        if (candidates.length > 0) {
+          const actions = selectMajorUcdpActions(candidates);
+          const result: UcdpTimelineResult = {
+            actions,
+            rawCount: candidates.length,
+            source: 'ucdp',
+            fetchedAt: Date.now(),
+          };
+          cachedResult = { windowKey, result };
+          return result;
+        }
+      }
+    } catch {
+      // Fall through to UCDP-backed human conflict hook
+    }
+
+    // 2. Fallback: Pre-existing UCDP-backed human-conflict hook (when GED lags current 6mo window)
+    try {
+      const conflictEvents = await fetchHumanConflictEvents({ days: 180, limit: 300 });
+      if (conflictEvents.length > 0) {
+        const candidates = normalizeHumanConflictFallback(conflictEvents, minTs, maxTs);
+        if (candidates.length > 0) {
+          const actions = selectMajorUcdpActions(candidates);
+          const hasPureUcdp = actions.some((a) => a.source === 'ucdp');
+          const result: UcdpTimelineResult = {
+            actions,
+            rawCount: candidates.length,
+            source: hasPureUcdp ? 'ucdp' : 'ucdp-fallback',
+            fetchedAt: Date.now(),
+          };
+          cachedResult = { windowKey, result };
+          return result;
+        }
+      }
+    } catch {
+      // Graceful empty degradation
+    }
+
+    return {
+      actions: [],
+      rawCount: 0,
+      source: 'empty',
+      fetchedAt: Date.now(),
+    };
+  })().finally(() => {
+    inFlightPromise = null;
+  });
+
+  return inFlightPromise;
+}
+
+/**
+ * Pure helper exposed for unit testing directly against raw UcdpGeoEvent arrays.
+ */
+export function buildMajorUcdpActionsFromRaw(
+  events: readonly UcdpGeoEvent[],
+  minTs: number,
+  maxTs: number,
+): UcdpMajorAction[] {
+  const candidates = normalizeUcdpGeoEvents(events, minTs, maxTs);
+  return selectMajorUcdpActions(candidates);
+}
