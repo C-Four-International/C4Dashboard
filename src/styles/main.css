@@ -1125,7 +1125,9 @@ canvas,
   left: 50%;
   transform: translateX(-50%);
   font-size: 11px;
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   letter-spacing: 0.5px;
   pointer-events: none;
@@ -12748,6 +12750,7 @@ a.prediction-link:hover {
   right: 10px;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
   z-index: 500;
   pointer-events: auto;
@@ -12757,6 +12760,45 @@ a.prediction-link:hover {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.deckgl-controls .map-scale-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 4px 6px 5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.4px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.deckgl-controls .map-scale-control:hover {
+  border-color: var(--green);
+  color: var(--text);
+}
+
+.deckgl-controls .map-scale-label {
+  white-space: nowrap;
+}
+
+.deckgl-controls .map-scale-bar {
+  height: 5px;
+  min-width: 24px;
+  border-left: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transition: width 0.12s ease-out;
 }
 
 .deckgl-controls .map-btn {

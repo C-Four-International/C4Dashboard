@@ -124,6 +124,12 @@ import type { RenewableInstallation } from '@/services/renewable-installations';
 import type { SpeciesRecovery } from '@/services/conservation-data';
 import { getCountriesGeoJson, getCountryAtCoordinates } from '@/services/country-geometry';
 import {
+  computeDynamicMapScale,
+  haversineMeters,
+  metersPerPixelAtLatZoom,
+  type MapScaleUnit,
+} from '@/utils/map-scale';
+import {
   fetchAsisTile,
   prewarmAsisOverviewTiles,
   ASIS_COVERAGE_MIN_LAT,
@@ -412,6 +418,10 @@ export class DeckGLMap {
   private gpsJammingData: import('@/services/gps-jamming').GpsJammingPoint[] = [];
   private gpsJammingLayerDataRef: import('@/services/gps-jamming').GpsJammingPoint[] | null = null;
   private gpsJammingFetchPending: boolean = false;
+  private scaleLabelEl: HTMLElement | null = null;
+  private scaleBarEl: HTMLElement | null = null;
+  private scaleUnit: MapScaleUnit = 'metric';
+  private lastScaleSignature: string = '';
 
   // Country highlight state
   private countryGeoJsonLoaded = false;
@@ -527,9 +537,19 @@ export class DeckGLMap {
         this.fetchBgpAnomaliesData();
       }
       this.render();
+      this.updateScaleBar();
+    });
+
+    this.maplibreMap?.on('move', () => {
+      this.updateScaleBar();
+    });
+
+    this.maplibreMap?.on('resize', () => {
+      this.updateScaleBar();
     });
 
     this.maplibreMap?.on('moveend', () => {
+      this.updateScaleBar();
       if (this.state.layers.aqi && this.isLayerVisible('aqi')) {
         this.debouncedRebuildLayers();
         this.scheduleAqiFetch();
@@ -5084,6 +5104,10 @@ export class DeckGLMap {
         <button class="map-btn zoom-out" title="${t('components.deckgl.zoomOut')}">-</button>
         <button class="map-btn zoom-reset" title="${t('components.deckgl.resetView')}">&#8962;</button>
       </div>
+      <button type="button" class="map-scale-control" title="Dynamic map scale — click to toggle km / mi" aria-label="Map scale">
+        <span class="map-scale-label"></span>
+        <span class="map-scale-bar"></span>
+      </button>
       <div class="view-selector">
         <select class="view-select">
           <option value="global">${t('components.deckgl.views.global')}</option>
@@ -5100,12 +5124,20 @@ export class DeckGLMap {
 
     this.container.appendChild(controls);
 
+    this.scaleLabelEl = controls.querySelector('.map-scale-label');
+    this.scaleBarEl = controls.querySelector('.map-scale-bar');
+
     // Bind events - use event delegation for reliability
     controls.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
       if (target.classList.contains('zoom-in')) this.zoomIn();
       else if (target.classList.contains('zoom-out')) this.zoomOut();
       else if (target.classList.contains('zoom-reset')) this.resetView();
+      else if (target.closest('.map-scale-control')) {
+        this.scaleUnit = this.scaleUnit === 'metric' ? 'imperial' : 'metric';
+        this.lastScaleSignature = '';
+        this.updateScaleBar();
+      }
     });
 
     const viewSelect = controls.querySelector('.view-select') as HTMLSelectElement;
@@ -5113,6 +5145,52 @@ export class DeckGLMap {
     viewSelect.addEventListener('change', () => {
       this.setView(viewSelect.value as DeckMapView);
     });
+
+    this.updateScaleBar();
+  }
+
+  private updateScaleBar(): void {
+    if (!this.scaleLabelEl || !this.scaleBarEl) return;
+
+    const MAX_SCALE_WIDTH_PX = 96;
+    let mpp: number;
+
+    if (this.maplibreMap) {
+      const canvas = this.maplibreMap.getCanvas();
+      const width = canvas?.clientWidth || this.container.clientWidth || 0;
+      const height = canvas?.clientHeight || this.container.clientHeight || 0;
+      const samplePx = Math.min(MAX_SCALE_WIDTH_PX, Math.max(40, width * 0.2));
+
+      if (width > 80 && height > 40) {
+        const y = height / 2;
+        const left = this.maplibreMap.unproject([(width - samplePx) / 2, y]);
+        const right = this.maplibreMap.unproject([(width + samplePx) / 2, y]);
+        const deltaLng = Math.abs(right.lng - left.lng);
+        const distMeters = deltaLng > 0 && deltaLng < 120
+          ? haversineMeters(left.lng, left.lat, right.lng, right.lat)
+          : 0;
+        if (Number.isFinite(distMeters) && distMeters > 0) {
+          mpp = distMeters / samplePx;
+        } else {
+          const center = this.maplibreMap.getCenter();
+          mpp = metersPerPixelAtLatZoom(center.lat, this.maplibreMap.getZoom());
+        }
+      } else {
+        const center = this.maplibreMap.getCenter();
+        mpp = metersPerPixelAtLatZoom(center.lat, this.maplibreMap.getZoom());
+      }
+    } else {
+      const preset = VIEW_PRESETS[this.state.view];
+      mpp = metersPerPixelAtLatZoom(preset.latitude, preset.zoom);
+    }
+
+    const scale = computeDynamicMapScale(mpp, MAX_SCALE_WIDTH_PX, this.scaleUnit);
+    const sig = `${scale.label}:${scale.widthPx}`;
+    if (sig === this.lastScaleSignature) return;
+    this.lastScaleSignature = sig;
+
+    this.scaleLabelEl.textContent = scale.label;
+    this.scaleBarEl.style.width = `${scale.widthPx}px`;
   }
 
   private createTimeSlider(): void {
