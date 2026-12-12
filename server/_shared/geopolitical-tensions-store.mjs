@@ -51,7 +51,7 @@ const FATAL_EVENT_PATTERN =
   /\b(?:kill(?:s|ed|ing)?|dead|deaths?|fatalit(?:y|ies)|slain|assassinated|dies|died|casualties|massacre|beheaded|executed)\b/i;
 
 const DOMESTIC_NOISE_PATTERN =
-  /\b(?:awami\s+league|east\s+london|football|soccer|olympic|box\s+office|film\s+festival|concert|protest(?:ers)?\s+in\s+(?:london|paris|berlin|new\s+york|washington)|local\s+election|mayor|municipal)\b/i;
+  /\b(?:awami\s+league|east\s+london|football|soccer|olympic|box\s+office|film\s+festival|concert|protest(?:ers)?\s+in\s+(?:london|paris|berlin|new\s+york|washington)|local\s+election|mayor|municipal|sudan(?:ese)?|darfur|rapid\s+support\s+forces|rsf\b)\b/i;
 
 const LANDMARK_COORDS = [
   { re: /\bstrait\s+of\s+hormuz|qeshm\b/i, theaterId: 'iran-centcom', country: 'Iran / Hormuz', lat: 26.56, lon: 56.25 },
@@ -166,12 +166,15 @@ function hashStableId(dateIso, theaterId, text) {
 
 export function matchesTrackedTensionBelligerents(text) {
   if (!text || typeof text !== 'string') return false;
-  return TRACKED_BELLIGERENT_PATTERNS.some((re) => re.test(text));
+  // Strip weapon-origin adjectives ("Chinese-made", "Russian-made") so third-party arms don't falsely match
+  const cleaned = text.replace(/\b(?:chinese|russian|iranian|israeli|american|u\.s\.|ukrainian|turkish|french|british|german|north\s+korean)-made\b/gi, '');
+  return TRACKED_BELLIGERENT_PATTERNS.some((re) => re.test(cleaned));
 }
 
 export function classifyTensionLocation(text) {
+  const cleaned = text.replace(/\b(?:chinese|russian|iranian|israeli|american|u\.s\.|ukrainian|turkish|french|british|german|north\s+korean)-made\b/gi, '');
   for (const landmark of LANDMARK_COORDS) {
-    if (landmark.re.test(text)) {
+    if (landmark.re.test(cleaned)) {
       return landmark;
     }
   }

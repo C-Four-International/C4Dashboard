@@ -652,7 +652,7 @@ export function buildMajorTensionActionsFromRaw(
   });
 }
 
-const TENSIONS_STORAGE_KEY = 'wm:geopolitical-tensions:v1';
+const TENSIONS_STORAGE_KEY = 'wm:geopolitical-tensions:v2';
 const TENSIONS_CLIENT_TTL_MS = 60 * 60 * 1000; // 60 min client cache (matches server 6h sync)
 let cachedTensions: { cachedAt: number; events: RawGeopoliticalTensionEvent[] } | null = null;
 let inFlightTensions: Promise<RawGeopoliticalTensionEvent[]> | null = null;
@@ -662,7 +662,7 @@ function readStoredTensions(): { cachedAt: number; events: RawGeopoliticalTensio
     const raw = localStorage.getItem(TENSIONS_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { cachedAt?: number; events?: RawGeopoliticalTensionEvent[] };
-    if (typeof parsed.cachedAt === 'number' && Array.isArray(parsed.events)) {
+    if (typeof parsed.cachedAt === 'number' && Array.isArray(parsed.events) && parsed.events.length > 0) {
       return { cachedAt: parsed.cachedAt, events: parsed.events };
     }
   } catch {}
@@ -671,12 +671,12 @@ function readStoredTensions(): { cachedAt: number; events: RawGeopoliticalTensio
 
 async function fetchRawTensionEvents(days = 180): Promise<RawGeopoliticalTensionEvent[]> {
   const now = Date.now();
-  if (cachedTensions && now - cachedTensions.cachedAt < TENSIONS_CLIENT_TTL_MS) {
+  if (cachedTensions && cachedTensions.events.length > 0 && now - cachedTensions.cachedAt < TENSIONS_CLIENT_TTL_MS) {
     return cachedTensions.events;
   }
 
   const stored = readStoredTensions();
-  if (stored && now - stored.cachedAt < TENSIONS_CLIENT_TTL_MS) {
+  if (stored && stored.events.length > 0 && now - stored.cachedAt < TENSIONS_CLIENT_TTL_MS) {
     cachedTensions = stored;
     return stored.events;
   }
@@ -689,10 +689,11 @@ async function fetchRawTensionEvents(days = 180): Promise<RawGeopoliticalTension
     if (ovhGraphUrl) {
       urls.push(`${ovhGraphUrl.replace(/\/$/, '')}/geopolitical-tensions.json`);
     }
+    urls.push('/data/geopolitical-tensions.json');
 
     for (const url of urls) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
+      const timer = setTimeout(() => controller.abort(), 20_000);
       try {
         const res = await fetch(url, {
           method: 'GET',
@@ -701,7 +702,7 @@ async function fetchRawTensionEvents(days = 180): Promise<RawGeopoliticalTension
         });
         if (!res.ok) continue;
         const json = (await res.json()) as { events?: RawGeopoliticalTensionEvent[] };
-        if (Array.isArray(json?.events)) {
+        if (Array.isArray(json?.events) && json.events.length > 0) {
           const entry = { cachedAt: Date.now(), events: json.events };
           cachedTensions = entry;
           try {

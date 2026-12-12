@@ -720,6 +720,9 @@ const STANDALONE_API_ENDPOINTS: Record<string, string> = {
   '/api/download': './api/download.js',
   '/api/fwdstart': './api/fwdstart.js',
   '/api/version': './api/version.js',
+  '/api/platform-status': './api/platform-status.js',
+  '/api/eam-activity': './api/eam-activity.js',
+  '/api/geopolitical-tensions': './api/geopolitical-tensions.js',
 };
 
 function standaloneApiPlugin(): Plugin {
