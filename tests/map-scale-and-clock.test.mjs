@@ -4,11 +4,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
+  MAX_MEASURE_POINTS,
   computeDynamicMapScale,
   computeGreatCircleMidpoint,
   computeInitialBearingDeg,
+  computeMultiPointMeasurement,
   formatMeasureCoord,
   formatMeasuredDistance,
+  getMeasurePointLabel,
   getRoundScaleDistance,
   haversineMeters,
   interpolateGreatCirclePaths,
@@ -150,5 +153,33 @@ describe('Geodesic distance measurement tool & country-bounds isolation', () => 
     // Styles exist for menu and HUD
     assert.ok(css.includes('.deckgl-controls .map-scale-menu'));
     assert.ok(css.includes('.deckgl-controls .map-measure-hud'));
+    assert.ok(css.includes('.deckgl-controls .map-measure-legs'));
+    assert.ok(deckSrc.includes('data-measure-action="add"'), 'HUD should allow adding up to 5 more points');
+    assert.ok(deckSrc.includes('data-scale-action="measure-add-point"'), 'Scale context menu should expose Add Point option');
+  });
+
+  it('supports 2 initial points plus up to 5 additional points (7 max) with accurate multi-leg totals', () => {
+    assert.equal(MAX_MEASURE_POINTS, 7);
+    assert.equal(getMeasurePointLabel(0), 'A');
+    assert.equal(getMeasurePointLabel(1), 'B');
+    assert.equal(getMeasurePointLabel(6), 'G');
+
+    // 7 points along equator spaced 1° apart -> 6 legs, ~667.9 km total, 0 remaining
+    const pts = [
+      [0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [6, 0],
+    ];
+    const m = computeMultiPointMeasurement(pts, 'metric');
+    assert.equal(m.legs.length, 6);
+    assert.equal(m.remainingPoints, 0);
+    assert.equal(m.legs[0].fromLabel, 'A');
+    assert.equal(m.legs[0].toLabel, 'B');
+    assert.equal(m.legs[5].fromLabel, 'F');
+    assert.equal(m.legs[5].toLabel, 'G');
+    assert.ok(Math.abs(m.totalMeters - 6 * 111319.5) < 300, `Expected ~667.9km, got ${m.totalMeters}`);
+
+    // 2 points leaves 5 remaining additional points
+    const twoPts = computeMultiPointMeasurement([[0, 0], [1, 0]], 'metric');
+    assert.equal(twoPts.legs.length, 1);
+    assert.equal(twoPts.remainingPoints, 5);
   });
 });

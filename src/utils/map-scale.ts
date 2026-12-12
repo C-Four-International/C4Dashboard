@@ -21,12 +21,33 @@ const METERS_PER_MILE = 1609.344;
 const METERS_PER_NAUTICAL_MILE = 1852;
 const FEET_PER_METER = 3.280839895;
 
+export const MAX_MEASURE_POINTS = 7; // 2 initial points (A-B) + up to 5 additional points (C-G)
+
 export interface FormattedMeasurement {
   primary: string;
   secondary: string;
   nautical: string;
   bearingDeg: number;
   bearingLabel: string;
+}
+
+export interface MeasurementLeg {
+  index: number;
+  fromLabel: string;
+  toLabel: string;
+  from: [number, number];
+  to: [number, number];
+  meters: number;
+  bearingDeg: number;
+  formatted: FormattedMeasurement;
+  midpoint: [number, number];
+}
+
+export interface MultiPointMeasurement {
+  totalMeters: number;
+  totalFormatted: FormattedMeasurement;
+  legs: MeasurementLeg[];
+  remainingPoints: number;
 }
 
 /**
@@ -302,4 +323,52 @@ export function computeGreatCircleMidpoint(
     return first[1]!;
   }
   return [(lon1 + lon2) / 2, (lat1 + lat2) / 2];
+}
+
+/**
+ * Returns waypoint letter label ('A'..'G') for a 0-based index.
+ */
+export function getMeasurePointLabel(index: number): string {
+  return String.fromCharCode(65 + Math.max(0, Math.min(25, index)));
+}
+
+/**
+ * Computes per-leg geodesic distances, bearings, midpoints, and cumulative total
+ * for a 2..7 point measurement path.
+ */
+export function computeMultiPointMeasurement(
+  points: readonly [number, number][],
+  unit: MapScaleUnit = 'metric',
+): MultiPointMeasurement {
+  const legs: MeasurementLeg[] = [];
+  let totalMeters = 0;
+
+  for (let i = 0; i + 1 < points.length; i++) {
+    const from = points[i]!;
+    const to = points[i + 1]!;
+    const meters = haversineMeters(from[0], from[1], to[0], to[1]);
+    const bearingDeg = computeInitialBearingDeg(from[0], from[1], to[0], to[1]);
+    const formatted = formatMeasuredDistance(meters, unit, bearingDeg);
+    const midpoint = computeGreatCircleMidpoint(from[0], from[1], to[0], to[1]);
+    totalMeters += meters;
+    legs.push({
+      index: i,
+      fromLabel: getMeasurePointLabel(i),
+      toLabel: getMeasurePointLabel(i + 1),
+      from,
+      to,
+      meters,
+      bearingDeg,
+      formatted,
+      midpoint,
+    });
+  }
+
+  const lastBearing = legs.length > 0 ? legs[legs.length - 1]!.bearingDeg : 0;
+  return {
+    totalMeters,
+    totalFormatted: formatMeasuredDistance(totalMeters, unit, lastBearing),
+    legs,
+    remainingPoints: Math.max(0, MAX_MEASURE_POINTS - points.length),
+  };
 }

@@ -124,11 +124,11 @@ import type { RenewableInstallation } from '@/services/renewable-installations';
 import type { SpeciesRecovery } from '@/services/conservation-data';
 import { getCountriesGeoJson, getCountryAtCoordinates } from '@/services/country-geometry';
 import {
+  MAX_MEASURE_POINTS,
   computeDynamicMapScale,
-  computeGreatCircleMidpoint,
-  computeInitialBearingDeg,
+  computeMultiPointMeasurement,
   formatMeasureCoord,
-  formatMeasuredDistance,
+  getMeasurePointLabel,
   haversineMeters,
   interpolateGreatCirclePaths,
   metersPerPixelAtLatZoom,
@@ -562,7 +562,7 @@ export class DeckGLMap {
     });
 
     this.maplibreMap?.on('mousemove', (e) => {
-      if (!this.measureActive || this.measurePoints.length !== 1) return;
+      if (!this.measureActive || this.measurePoints.length === 0 || this.measurePoints.length >= MAX_MEASURE_POINTS) return;
       this.measureHoverPoint = [e.lngLat.lng, e.lngLat.lat];
       this.updateMeasureHud();
       this.rafUpdateLayers();
@@ -2637,23 +2637,47 @@ export class DeckGLMap {
     if (this.measurePoints.length === 0) return [];
 
     const isLight = getCurrentTheme() === 'light';
-    const pointA = this.measurePoints[0]!;
-    const pointB = this.measurePoints.length >= 2
-      ? this.measurePoints[1]!
-      : this.measureHoverPoint;
-    const isLocked = this.measurePoints.length >= 2;
+    const hasPreview = this.measureActive
+      && this.measureHoverPoint !== null
+      && this.measurePoints.length < MAX_MEASURE_POINTS;
+    const allPoints: [number, number][] = hasPreview
+      ? [...this.measurePoints, this.measureHoverPoint!]
+      : [...this.measurePoints];
 
     const layers: Layer[] = [];
-    const accentColor: [number, number, number, number] = isLight
-      ? [5, 150, 105, isLocked ? 245 : 195]
-      : [34, 197, 94, isLocked ? 245 : 195];
+    const lockedColor: [number, number, number, number] = isLight
+      ? [5, 150, 105, 245]
+      : [34, 197, 94, 245];
+    const previewColor: [number, number, number, number] = isLight
+      ? [5, 150, 105, 185]
+      : [34, 197, 94, 185];
     const casingColor: [number, number, number, number] = isLight
       ? [255, 255, 255, 220]
       : [10, 10, 10, 200];
 
-    if (pointB) {
-      const arcPaths = interpolateGreatCirclePaths(pointA[0], pointA[1], pointB[0], pointB[1], 64);
-      const pathData = arcPaths.map((path, index) => ({ id: index, path }));
+    const pathData: Array<{ id: string; path: [number, number][]; isPreview: boolean }> = [];
+    const measurement = allPoints.length >= 2
+      ? computeMultiPointMeasurement(allPoints, this.scaleUnit)
+      : null;
+
+    if (measurement) {
+      for (const leg of measurement.legs) {
+        const isPreviewLeg = hasPreview && leg.index === measurement.legs.length - 1;
+        const arcPaths = interpolateGreatCirclePaths(
+          leg.from[0],
+          leg.from[1],
+          leg.to[0],
+          leg.to[1],
+          48,
+        );
+        arcPaths.forEach((path, subIdx) => {
+          pathData.push({
+            id: `${leg.index}-${subIdx}`,
+            path,
+            isPreview: isPreviewLeg,
+          });
+        });
+      }
 
       layers.push(
         new PathLayer({
@@ -2672,7 +2696,7 @@ export class DeckGLMap {
           id: 'measure-line-core',
           data: pathData,
           getPath: (d: { path: [number, number][] }) => d.path,
-          getColor: accentColor,
+          getColor: (d: { isPreview: boolean }) => (d.isPreview ? previewColor : lockedColor),
           getWidth: 2.2,
           widthUnits: 'pixels',
           widthMinPixels: 2,
@@ -2683,12 +2707,11 @@ export class DeckGLMap {
       );
     }
 
-    const endpointData: Array<{ position: [number, number]; label: string; isPreview: boolean }> = [
-      { position: pointA, label: 'A', isPreview: false },
-    ];
-    if (pointB) {
-      endpointData.push({ position: pointB, label: 'B', isPreview: !isLocked });
-    }
+    const endpointData = allPoints.map((position, idx) => ({
+      position,
+      label: getMeasurePointLabel(idx),
+      isPreview: hasPreview && idx === allPoints.length - 1,
+    }));
 
     layers.push(
       new ScatterplotLayer({
@@ -2698,7 +2721,7 @@ export class DeckGLMap {
         getFillColor: (d: { isPreview: boolean }) => (
           d.isPreview
             ? (isLight ? [5, 150, 105, 160] : [34, 197, 94, 160])
-            : accentColor
+            : lockedColor
         ),
         getLineColor: isLight ? [255, 255, 255, 245] : [10, 10, 10, 245],
         getRadius: 5.5,
@@ -2721,18 +2744,16 @@ export class DeckGLMap {
         isDistance: false,
       }));
 
-    if (pointB) {
-      const meters = haversineMeters(pointA[0], pointA[1], pointB[0], pointB[1]);
-      if (meters > 0.5) {
-        const bearing = computeInitialBearingDeg(pointA[0], pointA[1], pointB[0], pointB[1]);
-        const formatted = formatMeasuredDistance(meters, this.scaleUnit, bearing);
-        const midpoint = computeGreatCircleMidpoint(pointA[0], pointA[1], pointB[0], pointB[1]);
-        labelData.push({
-          position: midpoint,
-          text: formatted.primary,
-          pixelOffset: [0, -14],
-          isDistance: true,
-        });
+    if (measurement) {
+      for (const leg of measurement.legs) {
+        if (leg.meters > 0.5) {
+          labelData.push({
+            position: leg.midpoint,
+            text: leg.formatted.primary,
+            pixelOffset: [0, -14],
+            isDistance: true,
+          });
+        }
       }
     }
 
@@ -5307,8 +5328,10 @@ export class DeckGLMap {
         const action = menuActionEl.getAttribute('data-scale-action');
         this.closeScaleContextMenu();
         if (action === 'measure-toggle') {
-          if (this.measureActive) this.stopMeasureMode(false);
+          if (this.measureActive) this.stopMeasureMode(this.measurePoints.length < 2);
           else this.startMeasureMode();
+        } else if (action === 'measure-add-point') {
+          this.resumeMeasureAddPoints();
         } else if (action === 'measure-clear') {
           this.stopMeasureMode(true);
         } else if (action === 'unit-metric') {
@@ -5323,7 +5346,10 @@ export class DeckGLMap {
       if (hudActionEl) {
         e.stopPropagation();
         const action = hudActionEl.getAttribute('data-measure-action');
-        if (action === 'new') this.startMeasureMode();
+        if (action === 'add') this.resumeMeasureAddPoints();
+        else if (action === 'done') this.stopMeasureMode(false);
+        else if (action === 'undo') this.undoLastMeasurePoint();
+        else if (action === 'new') this.startMeasureMode();
         else if (action === 'clear') this.stopMeasureMode(true);
         return;
       }
@@ -5402,16 +5428,26 @@ export class DeckGLMap {
   private renderScaleContextMenu(): void {
     if (!this.scaleMenuEl) return;
     const hasPoints = this.measurePoints.length > 0;
+    const canAddMore = !this.measureActive && this.measurePoints.length >= 2 && this.measurePoints.length < MAX_MEASURE_POINTS;
+    const nextLabel = getMeasurePointLabel(this.measurePoints.length);
+    const remaining = MAX_MEASURE_POINTS - this.measurePoints.length;
     const isMetric = this.scaleUnit === 'metric';
     const rulerIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/><path d="m4.5 13.5 2 2"/></svg>';
+    const plusIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
     const clearIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
     this.scaleMenuEl.innerHTML = `
       <div class="map-scale-menu-header">SCALE TOOLS</div>
       <button type="button" class="map-scale-menu-item ${this.measureActive ? 'active' : ''}" role="menuitem" data-scale-action="measure-toggle">
         <span class="map-scale-menu-icon">${rulerIcon}</span>
-        <span>${this.measureActive ? 'Cancel Measuring' : 'Measure Distance'}</span>
+        <span>${this.measureActive ? (this.measurePoints.length >= 2 ? 'Finish Measuring' : 'Cancel Measuring') : 'Measure Distance'}</span>
       </button>
+      ${canAddMore ? `
+        <button type="button" class="map-scale-menu-item" role="menuitem" data-scale-action="measure-add-point">
+          <span class="map-scale-menu-icon">${plusIcon}</span>
+          <span>Add Point ${nextLabel} (${remaining} left)</span>
+        </button>
+      ` : ''}
       ${hasPoints ? `
         <button type="button" class="map-scale-menu-item" role="menuitem" data-scale-action="measure-clear">
           <span class="map-scale-menu-icon">${clearIcon}</span>
@@ -5430,10 +5466,7 @@ export class DeckGLMap {
     `;
   }
 
-  private startMeasureMode(): void {
-    this.measureActive = true;
-    this.measurePoints = [];
-    this.measureHoverPoint = null;
+  private enableMeasureCursor(): void {
     this.popup.hide();
     this.scaleControlEl?.classList.add('measuring');
 
@@ -5446,7 +5479,30 @@ export class DeckGLMap {
       } catch { /* ignore if style is switching */ }
       this.maplibreMap.getCanvas().style.cursor = 'crosshair';
     }
+  }
 
+  private startMeasureMode(): void {
+    this.measureActive = true;
+    this.measurePoints = [];
+    this.measureHoverPoint = null;
+    this.enableMeasureCursor();
+    this.updateMeasureHud();
+    this.render();
+  }
+
+  private resumeMeasureAddPoints(): void {
+    if (this.measurePoints.length < 2 || this.measurePoints.length >= MAX_MEASURE_POINTS) return;
+    this.measureActive = true;
+    this.measureHoverPoint = null;
+    this.enableMeasureCursor();
+    this.updateMeasureHud();
+    this.render();
+  }
+
+  private undoLastMeasurePoint(): void {
+    if (this.measurePoints.length <= 2) return;
+    this.measurePoints = this.measurePoints.slice(0, -1);
+    this.measureHoverPoint = null;
     this.updateMeasureHud();
     this.render();
   }
@@ -5486,14 +5542,27 @@ export class DeckGLMap {
       this.measureHoverPoint = coord;
       this.updateMeasureHud();
       this.render();
-    } else {
+    } else if (this.measurePoints.length === 1) {
       this.measurePoints = [this.measurePoints[0]!, coord];
       this.measureHoverPoint = null;
-      // Exit active picking immediately once Point B is set so country bounding boxes & clicks work normally
+      // Auto-lock after Point B so country bounding boxes & clicks resume immediately
       this.measureActive = false;
       this.scaleControlEl?.classList.remove('measuring');
       if (this.maplibreMap) {
         this.maplibreMap.getCanvas().style.cursor = '';
+      }
+      this.updateMeasureHud();
+      this.render();
+    } else if (this.measurePoints.length < MAX_MEASURE_POINTS) {
+      // Multi-point extension mode (points C..G, up to 5 additional points)
+      this.measurePoints = [...this.measurePoints, coord];
+      this.measureHoverPoint = null;
+      if (this.measurePoints.length >= MAX_MEASURE_POINTS) {
+        this.measureActive = false;
+        this.scaleControlEl?.classList.remove('measuring');
+        if (this.maplibreMap) {
+          this.maplibreMap.getCanvas().style.cursor = '';
+        }
       }
       this.updateMeasureHud();
       this.render();
@@ -5511,53 +5580,111 @@ export class DeckGLMap {
 
     this.measureHudEl.classList.remove('hidden');
 
-    const pointA = this.measurePoints[0];
-    const pointB = this.measurePoints.length >= 2 ? this.measurePoints[1] : this.measureHoverPoint;
-    const isLocked = this.measurePoints.length >= 2;
+    const hasPreview = this.measureActive
+      && this.measureHoverPoint !== null
+      && this.measurePoints.length > 0
+      && this.measurePoints.length < MAX_MEASURE_POINTS;
+    const displayPoints: [number, number][] = hasPreview
+      ? [...this.measurePoints, this.measureHoverPoint!]
+      : [...this.measurePoints];
+
+    const pointCount = this.measurePoints.length;
+    const remaining = Math.max(0, MAX_MEASURE_POINTS - pointCount);
+    const nextLabel = getMeasurePointLabel(pointCount);
+    const isLocked = !this.measureActive && pointCount >= 2;
+    const isAddingExtra = this.measureActive && pointCount >= 2;
 
     let bodyHtml = '';
-    if (!pointA) {
+    if (pointCount === 0) {
       bodyHtml = `
         <div class="map-measure-hint">Click map to set Point A</div>
         <div class="map-measure-sub">Press ESC to cancel</div>
       `;
-    } else if (pointB) {
-      const meters = haversineMeters(pointA[0], pointA[1], pointB[0], pointB[1]);
-      const bearing = computeInitialBearingDeg(pointA[0], pointA[1], pointB[0], pointB[1]);
-      const fmt = formatMeasuredDistance(meters, this.scaleUnit, bearing);
+    } else if (displayPoints.length >= 2) {
+      const m = computeMultiPointMeasurement(displayPoints, this.scaleUnit);
+      const isMultiLeg = m.legs.length > 1;
+      const summaryLine = isMultiLeg
+        ? `${escapeHtml(m.totalFormatted.secondary)} · ${escapeHtml(m.totalFormatted.nautical)} · ${m.legs.length} legs`
+        : `${escapeHtml(m.totalFormatted.secondary)} · ${escapeHtml(m.totalFormatted.nautical)} · ${escapeHtml(m.totalFormatted.bearingLabel)}`;
+
+      let detailsHtml = '';
+      if (isMultiLeg) {
+        const legRows = m.legs.map((leg, idx) => {
+          const isPreviewRow = hasPreview && idx === m.legs.length - 1;
+          return `<div class="map-measure-leg-row ${isPreviewRow ? 'preview' : ''}">
+            <span class="map-measure-leg-id">${escapeHtml(leg.fromLabel)}→${escapeHtml(leg.toLabel)}</span>
+            <span class="map-measure-leg-val">${escapeHtml(leg.formatted.primary)}</span>
+            <span class="map-measure-leg-brg">${escapeHtml(leg.formatted.bearingLabel)}</span>
+          </div>`;
+        }).join('');
+        detailsHtml = `<div class="map-measure-legs">${legRows}</div>`;
+      } else {
+        const ptA = displayPoints[0]!;
+        const ptB = displayPoints[1]!;
+        detailsHtml = `
+          <div class="map-measure-coords">
+            <span><strong>A</strong> ${escapeHtml(formatMeasureCoord(ptA[0], ptA[1]))}</span>
+            <span><strong>B</strong> ${escapeHtml(formatMeasureCoord(ptB[0], ptB[1]))}</span>
+          </div>
+        `;
+      }
+
+      const inlineHint = this.measureActive
+        ? (pointCount === 1
+          ? '<div class="map-measure-hint-inline">Click map to lock Point B</div>'
+          : `<div class="map-measure-hint-inline">Click to add Point ${escapeHtml(nextLabel)} (${remaining} left) · ESC done</div>`)
+        : '';
+
       bodyHtml = `
-        <div class="map-measure-primary">${escapeHtml(fmt.primary)}</div>
-        <div class="map-measure-sub">${escapeHtml(fmt.secondary)} · ${escapeHtml(fmt.nautical)} · ${escapeHtml(fmt.bearingLabel)}</div>
-        <div class="map-measure-coords">
-          <span><strong>A</strong> ${escapeHtml(formatMeasureCoord(pointA[0], pointA[1]))}</span>
-          <span><strong>B</strong> ${escapeHtml(formatMeasureCoord(pointB[0], pointB[1]))}</span>
-        </div>
-        ${!isLocked ? '<div class="map-measure-hint-inline">Click map to lock Point B</div>' : ''}
+        <div class="map-measure-primary">${escapeHtml(m.totalFormatted.primary)}</div>
+        <div class="map-measure-sub">${summaryLine}</div>
+        ${detailsHtml}
+        ${inlineHint}
       `;
     } else {
+      const ptA = this.measurePoints[0]!;
       bodyHtml = `
         <div class="map-measure-hint">Move cursor &amp; click Point B</div>
         <div class="map-measure-coords">
-          <span><strong>A</strong> ${escapeHtml(formatMeasureCoord(pointA[0], pointA[1]))}</span>
+          <span><strong>A</strong> ${escapeHtml(formatMeasureCoord(ptA[0], ptA[1]))}</span>
         </div>
       `;
     }
+
+    let actionsHtml = '';
+    if (isAddingExtra) {
+      actionsHtml = `
+        <div class="map-measure-hud-actions">
+          <button type="button" class="map-measure-action-btn primary" data-measure-action="done">Done</button>
+          ${pointCount > 2 ? '<button type="button" class="map-measure-action-btn" data-measure-action="undo">Undo</button>' : ''}
+          <button type="button" class="map-measure-action-btn" data-measure-action="clear">Clear</button>
+        </div>
+      `;
+    } else if (isLocked) {
+      actionsHtml = `
+        <div class="map-measure-hud-actions">
+          ${remaining > 0 ? `<button type="button" class="map-measure-action-btn primary" data-measure-action="add" title="Add up to ${remaining} more waypoint${remaining === 1 ? '' : 's'}">+ Point (${remaining})</button>` : ''}
+          ${pointCount > 2 ? '<button type="button" class="map-measure-action-btn" data-measure-action="undo" title="Remove last waypoint">Undo</button>' : ''}
+          <button type="button" class="map-measure-action-btn" data-measure-action="new">New</button>
+          <button type="button" class="map-measure-action-btn" data-measure-action="clear">Clear</button>
+        </div>
+      `;
+    }
+
+    const badgeHtml = pointCount >= 2
+      ? `<span class="map-measure-count">${pointCount}/${MAX_MEASURE_POINTS}</span>`
+      : '';
 
     this.measureHudEl.innerHTML = `
       <div class="map-measure-hud-header">
         <span class="map-measure-hud-title">
           <span class="map-measure-dot ${this.measureActive ? 'pulsing' : ''}"></span>
-          DISTANCE
+          DISTANCE ${badgeHtml}
         </span>
         <button type="button" class="map-measure-close" data-measure-action="clear" title="Clear measurement" aria-label="Clear measurement">×</button>
       </div>
       <div class="map-measure-hud-body">${bodyHtml}</div>
-      ${isLocked ? `
-        <div class="map-measure-hud-actions">
-          <button type="button" class="map-measure-action-btn" data-measure-action="new">New</button>
-          <button type="button" class="map-measure-action-btn" data-measure-action="clear">Clear</button>
-        </div>
-      ` : ''}
+      ${actionsHtml}
     `;
   }
 
