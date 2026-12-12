@@ -26,9 +26,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
+import {
+  ensureUcdpTables,
+  queryCachedUcdpEvents,
+  syncUcdpEventsToSqlite,
+} from '../../server/_shared/ucdp-sqlite-store.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Auto-load .env for UCDP_ACCESS_TOKEN / FIRMS_MAP_KEY when invoked via cron or systemd
+try {
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  for (const envPath of [path.resolve(process.cwd(), '.env'), path.join(repoRoot, '.env')]) {
+    if (!fs.existsSync(envPath)) continue;
+    for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        const k = trimmed.slice(0, eq).trim();
+        let v = trimmed.slice(eq + 1).trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+          v = v.slice(1, -1);
+        }
+        if (!(k in process.env)) process.env[k] = v;
+      }
+    }
+    break;
+  }
+} catch {}
 
 const DB_PATH = process.env.OVH_DB_PATH || path.join(__dirname, 'data', 'activity_spikes.db');
 const OUTPUT_DIR = process.env.OVH_OUTPUT_DIR || path.join(__dirname, 'output');
@@ -160,6 +187,8 @@ export function initDatabase(dbPath = DB_PATH) {
     CREATE INDEX IF NOT EXISTS idx_events_ts
       ON convergence_events(ts DESC);
   `);
+
+  ensureUcdpTables(db);
 
   return db;
 }
@@ -537,6 +566,16 @@ export function renderStaticGraphsFromDb(db, outputDir = OUTPUT_DIR) {
   fs.writeFileSync(dataTmp, JSON.stringify(payload, null, 2));
   fs.renameSync(dataTmp, dataDest);
 
+  // Write cached, deduplicated UCDP events snapshot atomically from shared SQLite table
+  const ucdpEvents = queryCachedUcdpEvents(db, { sinceMs: startSec * 1000 });
+  const ucdpTmp = path.join(outputDir, 'ucdp-events.json.tmp');
+  const ucdpDest = path.join(outputDir, 'ucdp-events.json');
+  fs.writeFileSync(
+    ucdpTmp,
+    JSON.stringify({ generatedAt: new Date().toISOString(), count: ucdpEvents.length, events: ucdpEvents }, null, 2),
+  );
+  fs.renameSync(ucdpTmp, ucdpDest);
+
   // Render all 5 static SVG views
   const views = ['all', ...Object.keys(THEATERS)];
   for (const view of views) {
@@ -880,7 +919,7 @@ export function startStaticHttpServer(outputDir = OUTPUT_DIR, port = PORT) {
       return;
     }
 
-    const allowedFile = /^(activity-spikes-(all|east-med|iran-centcom|black-sea|taiwan-scs)\.svg|events\.json)$/.test(
+    const allowedFile = /^(activity-spikes-(all|east-med|iran-centcom|black-sea|taiwan-scs)\.svg|events\.json|spikes-data\.json|ucdp-events\.json|eam-activity\.json)$/.test(
       cleanName
     );
     if (!allowedFile) {
@@ -919,10 +958,22 @@ async function main() {
     console.log(`[OVH Activity Spikes] Seeded SQLite (${DB_PATH}) & rendered static graphs to ${OUTPUT_DIR}`);
   }
 
+  if (args.has('--sync-ucdp')) {
+    const syncRes = await syncUcdpEventsToSqlite(db, { force: args.has('--force') });
+    console.log(
+      `[OVH Activity Spikes] UCDP sync: ${syncRes.status} | version=${syncRes.version || 'n/a'} | fetched=${syncRes.fetched} | upserted=${syncRes.upserted} | pages=${syncRes.pagesFetched} | cached=${syncRes.cachedCount}`,
+    );
+    renderStaticGraphsFromDb(db, OUTPUT_DIR);
+  }
+
   if (args.has('--once')) {
     console.log('[OVH Activity Spikes] Polling live military & GNSS telemetry...');
     const liveCounts = await fetchLiveTelemetry();
     recordTelemetrySnapshot(db, liveCounts);
+    const ucdpRes = await syncUcdpEventsToSqlite(db).catch((err) => ({ status: 'error', error: err?.message }));
+    if (ucdpRes && ucdpRes.status !== 'cache-hit') {
+      console.log(`[OVH Activity Spikes] UCDP sync (${ucdpRes.status}): cached=${ucdpRes.cachedCount ?? 'n/a'}`);
+    }
     renderStaticGraphsFromDb(db, OUTPUT_DIR);
     console.log(`[OVH Activity Spikes] Snapshot stored & static SVGs updated in ${OUTPUT_DIR}`);
   }
@@ -933,6 +984,7 @@ async function main() {
     if (rowCount === 0) {
       seedSampleHistory(db);
     }
+    await syncUcdpEventsToSqlite(db).catch(() => {});
     renderStaticGraphsFromDb(db, OUTPUT_DIR);
     startStaticHttpServer(OUTPUT_DIR, PORT);
 
@@ -940,6 +992,8 @@ async function main() {
       try {
         const liveCounts = await fetchLiveTelemetry();
         recordTelemetrySnapshot(db, liveCounts);
+        // Respects 6-hour SQLite cooldown internally — no over-fetching on 15m ticks
+        await syncUcdpEventsToSqlite(db).catch(() => {});
         renderStaticGraphsFromDb(db, OUTPUT_DIR);
         console.log(`[OVH Activity Spikes] 15m poll complete at ${new Date().toISOString()}`);
       } catch (err) {
