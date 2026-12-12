@@ -110,6 +110,50 @@ const TAIWAN_SCS_COUNTRIES = new Set([
 ]);
 
 /**
+ * Matches belligerents (`side_a`, `side_b`, `actors`) associated with:
+ *  - NATO member nations & the United States
+ *  - Iran & Israel (including direct state forces & Iran-aligned axis belligerents)
+ *  - Ukraine & Russia
+ *  - Taiwan & China
+ *  - North Korea (DPRK)
+ */
+const TRACKED_BELLIGERENT_PATTERNS: readonly RegExp[] = [
+  // United States & NATO (all 32 NATO members + coalition commands)
+  /\b(?:nato|us\s+centcom|centcom|us\s+5th\s+fleet|usaf|us\s+navy|u\.?s\.?\s+(?:military|forces|armed\s+forces|army|marines)|united\s+states(?:\s+of\s+america)?|coalition\s+forces|operation\s+prosperity\s+guardian|raf|royal\s+navy)\b/i,
+  /\b(?:albania|belgium|bulgaria|canada|croatia|czechia|czech\s+republic|denmark|estonia|finland|france|french|germany|german|greece|greek|hungary|iceland|italy|italian|latvia|lithuania|luxembourg|montenegro|netherlands|dutch|north\s+macedonia|norway|norwegian|poland|polish|portugal|romania|slovakia|slovenia|spain|spanish|sweden|swedish|turkey|turkiye|türkiye|turkish|united\s+kingdom|britain|british)\b/i,
+  // Iran & Israel (state military & Iran-aligned belligerents)
+  /\b(?:iran|iranian|irgc|quds\s+force|islamic\s+revolutionary\s+guard|hezbollah|houthi|ansarallah|islamic\s+resistance\s+in\s+iraq|kata['’]?ib\s+hezbollah|israel|israeli|idf)\b/i,
+  // Ukraine & Russia
+  /\b(?:ukraine|ukrainian|armed\s+forces\s+of\s+ukraine|russia|russian|wagner\s+group|donetsk\s+people['’]?s\s+republic|luhansk\s+people['’]?s\s+republic)\b/i,
+  // Taiwan & China
+  /\b(?:taiwan|taiwanese|republic\s+of\s+china|china|chinese|people['’]?s\s+liberation\s+army|pla\b|plan\b|plaaf|china\s+coast\s+guard)\b/i,
+  // North Korea
+  /\b(?:north\s+korea|north\s+korean|dprk|democratic\s+people['’]?s\s+republic\s+of\s+korea|korean\s+people['’]?s\s+army|kpa)\b/i,
+];
+
+/**
+ * Returns true if any listed belligerent (`side_a`, `side_b`, or `actors`) is
+ * associated with NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea.
+ */
+export function matchesTrackedBelligerents(input: {
+  sideA?: string;
+  sideB?: string;
+  actors?: readonly string[];
+}): boolean {
+  const parts: string[] = [];
+  if (input.sideA) parts.push(input.sideA);
+  if (input.sideB) parts.push(input.sideB);
+  if (Array.isArray(input.actors)) {
+    for (const actor of input.actors) {
+      if (actor) parts.push(actor);
+    }
+  }
+  if (parts.length === 0) return false;
+  const combined = parts.join(' | ');
+  return TRACKED_BELLIGERENT_PATTERNS.some((pattern) => pattern.test(combined));
+}
+
+/**
  * Map a conflict event's country, text context, and coordinates to one of the
  * 4 tracked Signal Activity Spikes theaters.
  */
@@ -139,7 +183,7 @@ export function classifyConflictTheater(input: {
   if (/\b(?:ukraine|donetsk|kharkiv|crimea|kursk|black sea|pokrovsk|chasiv yar|russian armed forces)\b/.test(textNorm)) {
     return 'black-sea';
   }
-  if (/\b(?:taiwan|south china sea|bashi channel|spratly|scarborough|pla |myanmar|tatmadaw)\b/.test(textNorm)) {
+  if (/\b(?:taiwan|south china sea|bashi channel|spratly|scarborough|pla |north korea|dprk|korean peninsula|kpa)\b/.test(textNorm)) {
     return 'taiwan-scs';
   }
 
@@ -201,6 +245,9 @@ function normalizeUcdpGeoEvents(
     if (ev.type_of_violence === 'one-sided' && deaths < 25) continue;
     if (ev.type_of_violence === 'non-state' && deaths < 15) continue;
 
+    // Filter to belligerents associated with NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea
+    if (!matchesTrackedBelligerents({ sideA: ev.side_a, sideB: ev.side_b })) continue;
+
     const actors = [ev.side_a, ev.side_b].filter(Boolean).join(' vs ');
     const theaterId = classifyConflictTheater({
       country: ev.country,
@@ -242,6 +289,9 @@ function normalizeHumanConflictFallback(
     if (!Number.isFinite(ts) || ts < minTs || ts > maxTs) continue;
 
     const dateIso = new Date(ts).toISOString().slice(0, 10);
+    // Filter to belligerents associated with NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, or North Korea
+    if (!matchesTrackedBelligerents({ actors: ev.actors })) continue;
+
     const actors = Array.isArray(ev.actors) && ev.actors.length > 0
       ? ev.actors.join(' vs ')
       : ev.location || ev.country;

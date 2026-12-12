@@ -48,6 +48,31 @@ test('classifyConflictTheater maps countries, keywords, and coordinates to the 4
   assert.equal(classifyConflictTheater({ country: 'Brazil', lat: -15.8, lon: -47.9 }), null);
 });
 
+test('matchesTrackedBelligerents keeps NATO/US, Iran/Israel, Ukraine/Russia, Taiwan/China, and North Korea while excluding unrelated conflicts', async () => {
+  const { matchesTrackedBelligerents } = await loadPureUcdpHelpers();
+
+  // Included belligerents
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of United States of America', sideB: 'IS' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Turkey', sideB: 'PKK' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of France', sideB: 'JNIM' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'NATO', sideB: 'Opposing Forces' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Iran', sideB: 'PJAK' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Israel', sideB: 'Hamas' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Hezbollah', sideB: 'IDF' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Houthi Movement', sideB: 'Operation Prosperity Guardian' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Ukraine', sideB: 'Government of Russia (Soviet Union)' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of China', sideB: 'Government of Taiwan' }), true);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of North Korea', sideB: 'Government of South Korea' }), true);
+
+  // Excluded unrelated belligerents
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Myanmar (Burma)', sideB: 'People Defence Force (PDF)' }), false);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Sudan', sideB: 'RSF' }), false);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Syria', sideB: 'HTS' }), false);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Pakistan', sideB: 'TTP' }), false);
+  assert.equal(matchesTrackedBelligerents({ sideA: 'Government of Philippines', sideB: 'NPA' }), false);
+  assert.equal(matchesTrackedBelligerents({ actors: [] }), false);
+});
+
 test('buildMajorUcdpActionsFromRaw merges multi-day theater bursts, filters low-severity noise, and preserves theater tags', async () => {
   const { buildMajorUcdpActionsFromRaw } = await loadPureUcdpHelpers();
   const minTs = Date.parse('2026-06-01T00:00:00Z');
@@ -131,6 +156,22 @@ test('buildMajorUcdpActionsFromRaw merges multi-day theater bursts, filters low-
       deaths_low: 2,
       deaths_high: 5,
       type_of_violence: 'one-sided',
+      source_original: 'Local',
+    },
+    // Unrelated belligerents inside a tracked theater bbox (should be excluded)
+    {
+      id: 'untracked1',
+      date_start: '2026-10-18',
+      date_end: '2026-10-18',
+      latitude: 21.88,
+      longitude: 95.97,
+      country: 'Myanmar (Burma)',
+      side_a: 'Government of Myanmar (Burma)',
+      side_b: 'People Defence Force (PDF)',
+      deaths_best: 48,
+      deaths_low: 35,
+      deaths_high: 60,
+      type_of_violence: 'state-based',
       source_original: 'Local',
     },
     // Out-of-window historical event (should be excluded)
