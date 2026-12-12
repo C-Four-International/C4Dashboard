@@ -7,9 +7,12 @@ import type { Feature, Geometry } from 'geojson';
 import type { MapLayers, Hotspot, NewsItem, InternetOutage, RelatedAsset, AssetType, AisDisruptionEvent, AisDensityZone, CableAdvisory, RepairShip, SocialUnrestEvent, MilitaryFlight, MilitaryVessel, MilitaryFlightCluster, MilitaryVesselCluster, NaturalEvent, CyberThreat, CableHealthRecord } from '@/types';
 import type { AirportDelayAlert } from '@/services/aviation';
 import {
-  INTERNATIONAL_AIRPORTS,
   AIRPORT_MARKER_MIN_ZOOM,
   AIRPORT_LABEL_MIN_ZOOM,
+  AIRPORT_SECONDARY_MIN_ZOOM,
+  getLoadedInternationalAirports,
+  isFullAirportsCatalogLoaded,
+  loadInternationalAirportsCatalog,
 } from '@/config/airports';
 import { type FaaNotam, getNotamColor, filterActiveNotams } from '@/services/notams';
 import type { Earthquake } from '@/services/earthquakes';
@@ -2615,8 +2618,15 @@ export class MapComponent {
     // Flight Delays & International Airports (deeper zoom levels)
     if (this.state.layers.flights) {
       if (this.state.zoom >= AIRPORT_MARKER_MIN_ZOOM) {
+        if (!isFullAirportsCatalogLoaded()) {
+          void loadInternationalAirportsCatalog().then(() => this.render());
+        }
         const delayedIatas = new Set(this.flightDelays.map((d) => d.iata));
-        INTERNATIONAL_AIRPORTS.forEach((airport) => {
+        const allAirports = getLoadedInternationalAirports();
+        const visibleAirports = this.state.zoom >= AIRPORT_SECONDARY_MIN_ZOOM
+          ? allAirports
+          : allAirports.filter((a) => a.tier === 1);
+        visibleAirports.forEach((airport) => {
           if (delayedIatas.has(airport.iata)) return;
           const pos = projection([airport.lon, airport.lat]);
           if (!pos) return;

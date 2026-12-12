@@ -44,9 +44,13 @@ import type {
   MonitoredAirport,
 } from '@/types';
 import {
-  INTERNATIONAL_AIRPORTS,
   AIRPORT_MARKER_MIN_ZOOM,
   AIRPORT_LABEL_MIN_ZOOM,
+  AIRPORT_SECONDARY_MIN_ZOOM,
+  getLoadedInternationalAirports,
+  isFullAirportsCatalogLoaded,
+  loadInternationalAirportsCatalog,
+  type InternationalAirportRecord,
 } from '@/config/airports';
 import {
   getAqiCategory,
@@ -1646,8 +1650,15 @@ export class DeckGLMap {
     }
 
     // International airport location markers at deeper zoom levels (aviation layer)
-    if (mapLayers.flights && currentZoom >= AIRPORT_MARKER_MIN_ZOOM) {
-      layers.push(...this.createInternationalAirportsLayers(currentZoom));
+    if (mapLayers.flights) {
+      if (currentZoom >= AIRPORT_MARKER_MIN_ZOOM - 0.5 && !isFullAirportsCatalogLoaded()) {
+        void loadInternationalAirportsCatalog().then(() => {
+          this.debouncedRebuildLayers();
+        });
+      }
+      if (currentZoom >= AIRPORT_MARKER_MIN_ZOOM) {
+        layers.push(...this.createInternationalAirportsLayers(currentZoom));
+      }
     }
 
     // Flight delays layer
@@ -2778,29 +2789,42 @@ export class DeckGLMap {
     const iconOpacity = Math.max(0, Math.min(1, (zoom - AIRPORT_MARKER_MIN_ZOOM) / 1.0));
     if (iconOpacity <= 0.01) return [];
 
-    const iconAlpha = Math.round((isLight ? 235 : 225) * iconOpacity);
-    const iconColor: [number, number, number, number] = isLight
-      ? [2, 132, 199, iconAlpha]
-      : [56, 189, 248, iconAlpha];
+    const allAirports = getLoadedInternationalAirports();
+    const includeSecondary = zoom >= AIRPORT_SECONDARY_MIN_ZOOM;
+    const visibleAirports = includeSecondary
+      ? allAirports
+      : allAirports.filter((a) => a.tier === 1);
+
+    const secondaryOpacity = includeSecondary
+      ? Math.max(0, Math.min(1, (zoom - AIRPORT_SECONDARY_MIN_ZOOM) / 0.8))
+      : 0;
+
+    const primaryAlpha = Math.round((isLight ? 235 : 225) * iconOpacity);
+    const secondaryAlpha = Math.round((isLight ? 195 : 185) * secondaryOpacity);
 
     const layers: Layer[] = [
-      new IconLayer<MonitoredAirport>({
+      new IconLayer<InternationalAirportRecord>({
         id: 'international-airports-layer',
-        data: INTERNATIONAL_AIRPORTS,
+        data: visibleAirports,
         getPosition: (d) => [d.lon, d.lat],
         getIcon: () => 'airport',
         iconAtlas: MARKER_ICONS.airport,
         iconMapping: {
           airport: { x: 0, y: 0, width: 32, height: 32, mask: true },
         },
-        getSize: zoom >= 7 ? 16 : 13,
+        getSize: (d) => (d.tier === 1 ? (zoom >= 7 ? 16 : 13) : 11),
         sizeScale: 1,
-        sizeMinPixels: 10,
+        sizeMinPixels: 9,
         sizeMaxPixels: 18,
-        getColor: iconColor,
+        getColor: (d) => {
+          const alpha = d.tier === 1 ? primaryAlpha : secondaryAlpha;
+          return isLight
+            ? ([2, 132, 199, alpha] as [number, number, number, number])
+            : ([56, 189, 248, alpha] as [number, number, number, number]);
+        },
         pickable: true,
         updateTriggers: {
-          getColor: [isLight, iconAlpha],
+          getColor: [isLight, primaryAlpha, secondaryAlpha],
           getSize: [zoom >= 7],
         },
       }),
@@ -2811,16 +2835,19 @@ export class DeckGLMap {
       const textAlpha = Math.round((isLight ? 240 : 235) * labelOpacity);
       const outlineAlpha = Math.round(210 * labelOpacity);
       layers.push(
-        new TextLayer<MonitoredAirport>({
+        new TextLayer<InternationalAirportRecord>({
           id: 'international-airports-labels-layer',
-          data: INTERNATIONAL_AIRPORTS,
+          data: visibleAirports,
           getPosition: (d) => [d.lon, d.lat],
           getText: (d) => d.iata,
-          getSize: 10,
+          getSize: (d) => (d.tier === 1 ? 10 : 9),
           sizeUnits: 'pixels',
-          getColor: isLight
-            ? [15, 23, 42, textAlpha]
-            : [226, 232, 240, textAlpha],
+          getColor: (d) => {
+            const alpha = d.tier === 1 ? textAlpha : Math.round(textAlpha * Math.max(0.2, secondaryOpacity));
+            return isLight
+              ? ([15, 23, 42, alpha] as [number, number, number, number])
+              : ([226, 232, 240, alpha] as [number, number, number, number]);
+          },
           outlineWidth: 2,
           outlineColor: isLight
             ? [255, 255, 255, outlineAlpha]
@@ -2833,7 +2860,7 @@ export class DeckGLMap {
           getAlignmentBaseline: 'top',
           pickable: false,
           updateTriggers: {
-            getColor: [isLight, textAlpha],
+            getColor: [isLight, textAlpha, secondaryOpacity],
             outlineColor: [isLight, outlineAlpha],
           },
         }),
@@ -5502,7 +5529,7 @@ export class DeckGLMap {
               shape: shapes.airport(isLight ? '#0284c7' : '#38bdf8'),
               badge: 'Aircraft Icon',
               name: 'International Airports',
-              desc: 'Major global international airport locations (fades in at zoom ≥ 4.5 with IATA labels at zoom ≥ 6.0 under the Aviation layer).',
+              desc: 'Global international & scheduled commercial airports via OurAirports (major hubs at zoom ≥ 4.5, IATA labels at zoom ≥ 6.0, regional airports at zoom ≥ 6.5 under the Aviation layer).',
             },
             { shape: shapes.circle('#f59e0b'), badge: 'Dot', name: t('components.deckgl.layers.flightDelays'), desc: 'Commercial airport ground stops and FAA delay advisories.' },
             {
@@ -5638,7 +5665,7 @@ export class DeckGLMap {
               shape: shapes.airport(isLight ? '#0284c7' : '#38bdf8'),
               badge: 'Aircraft Icon',
               name: 'International Airports',
-              desc: 'Major global international airport locations (fades in at zoom ≥ 4.5 with IATA labels at zoom ≥ 6.0 under the Aviation layer).',
+              desc: 'Global international & scheduled commercial airports via OurAirports (major hubs at zoom ≥ 4.5, IATA labels at zoom ≥ 6.0, regional airports at zoom ≥ 6.5 under the Aviation layer).',
             },
             {
               shape: shapes.circle('#f59e0b'),

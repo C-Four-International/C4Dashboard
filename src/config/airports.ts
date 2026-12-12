@@ -235,7 +235,7 @@ const ADDITIONAL_INTERNATIONAL_AIRPORTS: MonitoredAirport[] = [
   { iata: 'FIH', icao: 'FZAA', name: 'N’Djili International', city: 'Kinshasa', country: 'DR Congo', lat: -4.3858, lon: 15.4446, region: 'africa' },
 ];
 
-// Full deduplicated list of major international airports for deeper-zoom aviation map markers
+// Full deduplicated list of bundled major international airports (used as instant fallback while full catalog loads)
 export const INTERNATIONAL_AIRPORTS: MonitoredAirport[] = (() => {
   const seen = new Set<string>();
   const merged: MonitoredAirport[] = [];
@@ -247,8 +247,96 @@ export const INTERNATIONAL_AIRPORTS: MonitoredAirport[] = (() => {
   return merged;
 })();
 
+export interface InternationalAirportRecord extends MonitoredAirport {
+  tier: 1 | 2; // 1 = large international hub, 2 = medium international / scheduled commercial airport
+}
+
 export const AIRPORT_MARKER_MIN_ZOOM = 4.5;
 export const AIRPORT_LABEL_MIN_ZOOM = 6.0;
+export const AIRPORT_SECONDARY_MIN_ZOOM = 6.5;
+
+const REGION_CODE_MAP: Record<string, MonitoredAirport['region']> = {
+  a: 'americas',
+  e: 'europe',
+  p: 'apac',
+  m: 'mena',
+  f: 'africa',
+};
+
+let loadedAirportsCatalog: InternationalAirportRecord[] = INTERNATIONAL_AIRPORTS.map((ap) => ({
+  ...ap,
+  tier: 1,
+}));
+let fullCatalogLoaded = false;
+let catalogLoadPromise: Promise<InternationalAirportRecord[]> | null = null;
+
+export function getLoadedInternationalAirports(): InternationalAirportRecord[] {
+  return loadedAirportsCatalog;
+}
+
+export function isFullAirportsCatalogLoaded(): boolean {
+  return fullCatalogLoaded;
+}
+
+/**
+ * Lazily fetches the complete OurAirports global catalog (~3,300+ major & regional
+ * international airports) from `/data/international-airports.json` and merges it with
+ * any bundled hubs, caching the parsed array in memory.
+ */
+export async function loadInternationalAirportsCatalog(): Promise<InternationalAirportRecord[]> {
+  if (fullCatalogLoaded) return loadedAirportsCatalog;
+  if (catalogLoadPromise) return catalogLoadPromise;
+
+  catalogLoadPromise = (async () => {
+    try {
+      const res = await fetch('/data/international-airports.json', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return loadedAirportsCatalog;
+      const json = (await res.json()) as {
+        rows?: Array<[string, string, string, string, string, number, number, string, number]>;
+      };
+      if (!Array.isArray(json?.rows) || json.rows.length === 0) {
+        return loadedAirportsCatalog;
+      }
+
+      const byIata = new Map<string, InternationalAirportRecord>();
+      for (const row of json.rows) {
+        if (!Array.isArray(row) || row.length < 9) continue;
+        const [iata, icao, name, city, country, lat, lon, regionCode, rawTier] = row;
+        if (!iata || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        byIata.set(iata, {
+          iata,
+          icao,
+          name,
+          city,
+          country,
+          lat,
+          lon,
+          region: REGION_CODE_MAP[regionCode] ?? 'apac',
+          tier: rawTier === 1 ? 1 : 2,
+        });
+      }
+
+      // Ensure every bundled MONITORED_AIRPORTS entry is guaranteed Tier 1
+      for (const ap of MONITORED_AIRPORTS) {
+        const existing = byIata.get(ap.iata);
+        byIata.set(ap.iata, existing ? { ...existing, tier: 1 } : { ...ap, tier: 1 });
+      }
+
+      loadedAirportsCatalog = Array.from(byIata.values());
+      fullCatalogLoaded = true;
+      return loadedAirportsCatalog;
+    } catch {
+      return loadedAirportsCatalog;
+    } finally {
+      catalogLoadPromise = null;
+    }
+  })();
+
+  return catalogLoadPromise;
+}
 
 // FAA-monitored airports (subset that works with FAA ASWS API)
 export const FAA_AIRPORTS = MONITORED_AIRPORTS.filter(
