@@ -43,6 +43,5 @@ test('DeckGLMap optimizes AQI layer with lazy cluster hydration, memoized viewpo
   assert.match(deckSrc, /getAqiTextColorRgba/);
   assert.match(deckSrc, /formatAqiClusterCount/);
   assert.match(deckSrc, /radiusUnits: 'pixels'/);
-  assert.match(deckSrc, /fontSettings: \{ sdf: true \}/);
   assert.match(deckSrc, /else if \(layerId === 'aqi-clusters-layer'\)/);
 });

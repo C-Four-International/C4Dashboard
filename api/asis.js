@@ -2,12 +2,17 @@ import { getCorsHeaders, isDisallowedOrigin } from './_cors.js';
 
 export const config = { runtime: 'edge' };
 
-// Module-level in-memory tile cache: 2,000 tiles (~12MB of RAM)
-const MAX_CACHED_TILES = 2000;
+// Module-level in-memory LRU tile cache: 3,000 tiles (~18MB of RAM)
+const MAX_CACHED_TILES = 3000;
+const UPSTREAM_TIMEOUT_MS = 9000;
 const TILE_CACHE = new Map();
 const IN_FLIGHT_FETCHES = new Map();
 
-// 1x1 transparent PNG fallback buffer for invalid/off-bound or failed tiles
+// Exact FAO ASIS global raster latitude coverage (-56.0057°S to +75.0045°N)
+const ASIS_MIN_LAT = -56.01;
+const ASIS_MAX_LAT = 75.01;
+
+// 1x1 transparent PNG fallback buffer for out-of-coverage or failed tiles
 const TRANSPARENT_PNG = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
   0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
@@ -17,12 +22,31 @@ const TRANSPARENT_PNG = new Uint8Array([
   0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]);
 
-function normalizeBbox(rawBbox) {
-  const parts = String(rawBbox || '').split(',').map(p => Number(p));
-  if (parts.length !== 4 || parts.some(n => !Number.isFinite(n))) {
+export function __resetAsisCacheForTest() {
+  TILE_CACHE.clear();
+  IN_FLIGHT_FETCHES.clear();
+}
+
+function parseBbox(rawBbox) {
+  const parts = String(rawBbox || '').split(',').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
     return null;
   }
-  return parts.map(n => n.toFixed(4)).join(',');
+  const [west, south, east, north] = parts;
+  if (west >= east || south >= north) {
+    return null;
+  }
+  return {
+    west,
+    south,
+    east,
+    north,
+    normalized: parts.map((n) => n.toFixed(4)).join(','),
+  };
+}
+
+function isOutsideAsisCoverage(bbox) {
+  return bbox.north <= ASIS_MIN_LAT || bbox.south >= ASIS_MAX_LAT;
 }
 
 function computeEtag(service, normBbox) {
@@ -35,12 +59,51 @@ function computeEtag(service, normBbox) {
   return `"${Math.abs(hash).toString(16)}"`;
 }
 
+function getFromTileCache(key) {
+  const entry = TILE_CACHE.get(key);
+  if (!entry) return null;
+  // Promote to MRU position
+  TILE_CACHE.delete(key);
+  TILE_CACHE.set(key, entry);
+  return entry;
+}
+
 function putInTileCache(key, entry) {
-  if (TILE_CACHE.size >= MAX_CACHED_TILES) {
+  if (TILE_CACHE.has(key)) {
+    TILE_CACHE.delete(key);
+  } else if (TILE_CACHE.size >= MAX_CACHED_TILES) {
     const oldest = TILE_CACHE.keys().next().value;
     if (oldest) TILE_CACHE.delete(oldest);
   }
   TILE_CACHE.set(key, entry);
+}
+
+const LONG_CACHE_CONTROL = 'public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400';
+const FALLBACK_CACHE_CONTROL = 'no-store';
+
+function buildTileResponse(result, etag, cacheHeader, corsHeaders) {
+  if (result.isFallback) {
+    return new Response(TRANSPARENT_PNG, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'image/png',
+        'Cache-Control': FALLBACK_CACHE_CONTROL,
+        'X-Tile-Cache': 'FALLBACK',
+      },
+    });
+  }
+
+  return new Response(result.buffer, {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      'Content-Type': result.contentType || 'image/png',
+      'Cache-Control': LONG_CACHE_CONTROL,
+      ETag: etag,
+      'X-Tile-Cache': cacheHeader,
+    },
+  });
 }
 
 export default async function handler(req) {
@@ -67,57 +130,55 @@ export default async function handler(req) {
     return new Response('Invalid service', { status: 400, headers: corsHeaders });
   }
 
-  const normBbox = normalizeBbox(rawBbox);
-  if (!normBbox) {
+  const parsedBbox = parseBbox(rawBbox);
+  if (!parsedBbox) {
     return new Response('Invalid bbox parameters', { status: 400, headers: corsHeaders });
   }
 
+  const normBbox = parsedBbox.normalized;
   const cacheKey = `${service}:${normBbox}`;
   const etag = computeEtag(service, normBbox);
+
+  // 0. Fast-path polar / out-of-coverage tiles without contacting FAO
+  if (isOutsideAsisCoverage(parsedBbox)) {
+    return new Response(TRANSPARENT_PNG, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'image/png',
+        'Cache-Control': LONG_CACHE_CONTROL,
+        ETag: etag,
+        'X-Tile-Cache': 'HIT-EMPTY',
+      },
+    });
+  }
 
   // 1. Conditional request check (HTTP 304 Not Modified)
   const clientEtag = req.headers.get('if-none-match');
   if (clientEtag && clientEtag === etag && TILE_CACHE.has(cacheKey)) {
+    getFromTileCache(cacheKey);
     return new Response(null, {
       status: 304,
       headers: {
         ...corsHeaders,
         ETag: etag,
-        'Cache-Control': 'public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400',
+        'Cache-Control': LONG_CACHE_CONTROL,
         'X-Tile-Cache': 'HIT-NOT-MODIFIED',
       },
     });
   }
 
-  // 2. In-memory tile cache hit
-  const cached = TILE_CACHE.get(cacheKey);
+  // 2. In-memory LRU tile cache hit
+  const cached = getFromTileCache(cacheKey);
   if (cached) {
-    return new Response(cached.buffer, {
-      status: 200,
-      headers: {
-        ...corsHeaders,
-        'Content-Type': cached.contentType || 'image/png',
-        'Cache-Control': 'public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400',
-        ETag: etag,
-        'X-Tile-Cache': 'HIT',
-      },
-    });
+    return buildTileResponse(cached, etag, 'HIT', corsHeaders);
   }
 
   // 3. Deduplicate in-flight fetch
   if (IN_FLIGHT_FETCHES.has(cacheKey)) {
     try {
       const result = await IN_FLIGHT_FETCHES.get(cacheKey);
-      return new Response(result.buffer, {
-        status: 200,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': result.contentType || 'image/png',
-          'Cache-Control': 'public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400',
-          ETag: etag,
-          'X-Tile-Cache': 'HIT-DEDUP',
-        },
-      });
+      return buildTileResponse(result, etag, 'HIT-DEDUP', corsHeaders);
     } catch {
       // Fall through to independent retry
     }
@@ -133,7 +194,7 @@ export default async function handler(req) {
           'User-Agent': 'WorldMonitor/EdgeTileProxy (+https://worldmonitor.app)',
           Accept: 'image/png,image/*;q=0.8',
         },
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
 
       if (!response.ok) {
@@ -141,16 +202,19 @@ export default async function handler(req) {
       }
 
       const contentType = response.headers.get('content-type') || 'image/png';
+      if (!contentType.includes('image')) {
+        throw new Error(`Unexpected content-type: ${contentType}`);
+      }
+
       const arrayBuf = await response.arrayBuffer();
       const buffer = new Uint8Array(arrayBuf);
 
-      const entry = { buffer, contentType, timestamp: Date.now() };
+      const entry = { buffer, contentType, timestamp: Date.now(), isFallback: false };
       putInTileCache(cacheKey, entry);
       return entry;
-    } catch (err) {
-      // On upstream failure or timeout, return transparent fallback tile so DeckGL doesn't hang
-      const fallbackEntry = { buffer: TRANSPARENT_PNG, contentType: 'image/png', timestamp: Date.now() };
-      return fallbackEntry;
+    } catch {
+      // Return transient fallback without poisoning LRU or long CDN/browser caches
+      return { buffer: TRANSPARENT_PNG, contentType: 'image/png', timestamp: Date.now(), isFallback: true };
     } finally {
       IN_FLIGHT_FETCHES.delete(cacheKey);
     }
@@ -160,23 +224,14 @@ export default async function handler(req) {
 
   try {
     const result = await fetchPromise;
-    return new Response(result.buffer, {
-      status: 200,
-      headers: {
-        ...corsHeaders,
-        'Content-Type': result.contentType || 'image/png',
-        'Cache-Control': 'public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400',
-        ETag: etag,
-        'X-Tile-Cache': 'MISS',
-      },
-    });
+    return buildTileResponse(result, etag, 'MISS', corsHeaders);
   } catch {
     return new Response(TRANSPARENT_PNG, {
       status: 200,
       headers: {
         ...corsHeaders,
         'Content-Type': 'image/png',
-        'Cache-Control': 'public, max-age=300',
+        'Cache-Control': FALLBACK_CACHE_CONTROL,
         'X-Tile-Cache': 'FALLBACK',
       },
     });

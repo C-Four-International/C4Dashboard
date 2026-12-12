@@ -123,7 +123,12 @@ import type { HappinessData } from '@/services/happiness-data';
 import type { RenewableInstallation } from '@/services/renewable-installations';
 import type { SpeciesRecovery } from '@/services/conservation-data';
 import { getCountriesGeoJson, getCountryAtCoordinates } from '@/services/country-geometry';
-import { fetchAsisTile } from '@/services/asis-tiles';
+import {
+  fetchAsisTile,
+  prewarmAsisOverviewTiles,
+  ASIS_COVERAGE_MIN_LAT,
+  ASIS_COVERAGE_MAX_LAT,
+} from '@/services/asis-tiles';
 import type { FeatureCollection, Geometry } from 'geojson';
 
 export type TimeRange = '1h' | '6h' | '24h' | '48h' | '7d' | 'all';
@@ -405,6 +410,7 @@ export class DeckGLMap {
     stations: AQIStation[];
   } = { source: null, scZoom: -1, bboxKey: '', clusters: [], stations: [] };
   private gpsJammingData: import('@/services/gps-jamming').GpsJammingPoint[] = [];
+  private gpsJammingLayerDataRef: import('@/services/gps-jamming').GpsJammingPoint[] | null = null;
   private gpsJammingFetchPending: boolean = false;
 
   // Country highlight state
@@ -514,6 +520,9 @@ export class DeckGLMap {
       if (this.state.layers.gpsJamming) {
         this.fetchGpsJammingData();
       }
+      if (this.state.layers.agriculturalStressDI) prewarmAsisOverviewTiles('DI_A');
+      if (this.state.layers.agriculturalStressASI) prewarmAsisOverviewTiles('ASI_A');
+      if (this.state.layers.agriculturalStressVCI) prewarmAsisOverviewTiles('VCI_M');
       if (this.state.layers.bgpAnomalies) {
         this.fetchBgpAnomaliesData();
       }
@@ -1857,6 +1866,9 @@ export class DeckGLMap {
 
     if (mapLayers.gpsJamming && this.gpsJammingData.length > 0) {
       layers.push(this.createGpsJammingLayer());
+    } else if (!mapLayers.gpsJamming) {
+      this.layerCache.delete('gps-jamming-heatmap-layer');
+      this.gpsJammingLayerDataRef = null;
     }
 
     const result = layers.filter(Boolean) as LayersList;
@@ -1997,12 +2009,28 @@ export class DeckGLMap {
     if (this.gpsJammingFetchPending) return;
     this.gpsJammingFetchPending = true;
     try {
-      const { fetchGpsJammingData } = await import('@/services/gps-jamming');
-      this.gpsJammingData = await fetchGpsJammingData();
-      this.render();
+      const { fetchGpsJammingData, getCachedGpsJammingData } = await import('@/services/gps-jamming');
+      // Hydrate immediately from recent local snapshot so heatmap renders without blocking
+      if (this.gpsJammingData.length === 0) {
+        const cached = getCachedGpsJammingData();
+        if (cached.length > 0) {
+          this.gpsJammingData = cached;
+          this.setLayerReady('gpsJamming', true);
+          this.render();
+        } else {
+          this.setLayerLoading('gpsJamming', true);
+        }
+      }
+      const fresh = await fetchGpsJammingData();
+      if (fresh.length > 0 || this.gpsJammingData.length === 0) {
+        this.gpsJammingData = fresh;
+        this.setLayerReady('gpsJamming', fresh.length > 0);
+        this.render();
+      }
     } catch (e) {
       console.error('[DeckGLMap] Failed to fetch GPS Jamming data:', e);
     } finally {
+      this.setLayerLoading('gpsJamming', false);
       this.gpsJammingFetchPending = false;
     }
   }
@@ -2212,10 +2240,10 @@ export class DeckGLMap {
 
     const strokeRgb: [number, number, number] = isLight ? [255, 255, 255] : [15, 23, 42];
     const clusterRadiusPx = (d: AQIClusterData) =>
-      Math.round(16 + Math.min(11, Math.log10(Math.max(1, d.count)) * 5.5));
+      Math.round(20 + Math.min(10, Math.log10(Math.max(1, d.count)) * 5));
     const stationRadiusPx = (d: AQIStation) => {
       const aqiNum = parseInt(d.aqi, 10);
-      const base = zoom >= 9 ? 13 : 11;
+      const base = zoom >= 9 ? 15 : 13;
       return !isNaN(aqiNum) && aqiNum >= 151 ? base + 2 : base;
     };
 
@@ -2273,16 +2301,14 @@ export class DeckGLMap {
         data: clusterBubbles,
         getPosition: (d) => [d.lon, d.lat],
         getText: (d) => String(d.avgAqi),
-        getSize: 12.5,
+        getSize: 15,
         sizeUnits: 'pixels',
         getColor: (d) => getAqiTextColorRgba(d.avgAqi),
-        outlineWidth: 1,
-        outlineColor: [15, 23, 42, 95],
-        fontSettings: { sdf: true },
-        getPixelOffset: [0, -4],
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontWeight: 700,
+        getPixelOffset: [0, -5],
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
-        fontWeight: 800,
         parameters: { depthCompare: 'always' },
         pickable: false,
       });
@@ -2292,16 +2318,14 @@ export class DeckGLMap {
         data: clusterBubbles,
         getPosition: (d) => [d.lon, d.lat],
         getText: (d) => formatAqiClusterCount(d.count),
-        getSize: 8.5,
+        getSize: 10,
         sizeUnits: 'pixels',
-        getColor: (d) => getAqiTextColorRgba(d.avgAqi, 0.88),
-        outlineWidth: 0.75,
-        outlineColor: [15, 23, 42, 80],
-        fontSettings: { sdf: true },
-        getPixelOffset: [0, 8],
+        getColor: (d) => getAqiTextColorRgba(d.avgAqi, 0.9),
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontWeight: 600,
+        getPixelOffset: [0, 9],
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
-        fontWeight: 600,
         parameters: { depthCompare: 'always' },
         pickable: false,
       });
@@ -2335,15 +2359,17 @@ export class DeckGLMap {
         data: individualStations,
         getPosition: (d) => [d.lon, d.lat],
         getText: (d) => String(d.aqi),
-        getSize: zoom >= 9 ? 11 : 10,
+        getSize: (d) => {
+          const isThreeDigits = String(d.aqi).length >= 3;
+          if (zoom >= 9) return isThreeDigits ? 12 : 13;
+          return isThreeDigits ? 11 : 12;
+        },
         sizeUnits: 'pixels',
         getColor: (d) => getAqiTextColorRgba(d.aqi),
-        outlineWidth: 1,
-        outlineColor: [15, 23, 42, 95],
-        fontSettings: { sdf: true },
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontWeight: 700,
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
-        fontWeight: 700,
         parameters: { depthCompare: 'always' },
         pickable: false,
         updateTriggers: {
@@ -2362,16 +2388,21 @@ export class DeckGLMap {
     const cached = this.layerCache.get(cacheKey) as TileLayer | undefined;
     if (cached) return cached;
 
+    prewarmAsisOverviewTiles(service);
+
     const layer = new TileLayer({
       id: cacheKey,
-      minZoom: 0,
-      maxZoom: 8,
+      // DI_A and VCI_M return blank at z=0; starting at z=1 (4 global tiles) paints full globe fast,
+      // and capping at z=6 (~1km native FAO resolution) avoids 16x redundant upscaled requests.
+      minZoom: 1,
+      maxZoom: 6,
       tileSize: 256,
       opacity,
       refinementStrategy: 'best-available',
-      maxRequests: 10,
-      maxCacheSize: 600,
-      extent: [-180, -60, 180, 85],
+      debounceTime: 40,
+      maxRequests: 12,
+      maxCacheSize: 800,
+      extent: [-180, ASIS_COVERAGE_MIN_LAT, 180, ASIS_COVERAGE_MAX_LAT],
       getTileData: async (props: any) => {
         const { bbox } = props;
         if (!bbox) return null;
@@ -2525,8 +2556,14 @@ export class DeckGLMap {
   }
 
   private createGpsJammingLayer(): HeatmapLayer {
-    return new HeatmapLayer<import('@/services/gps-jamming').GpsJammingPoint>({
-      id: 'gps-jamming-heatmap-layer',
+    const cacheKey = 'gps-jamming-heatmap-layer';
+    const cached = this.layerCache.get(cacheKey) as HeatmapLayer | undefined;
+    if (cached && this.gpsJammingLayerDataRef === this.gpsJammingData) {
+      return cached;
+    }
+
+    const layer = new HeatmapLayer<import('@/services/gps-jamming').GpsJammingPoint>({
+      id: cacheKey,
       data: this.gpsJammingData,
       getPosition: d => [d[0], d[1]],
       getWeight: d => d[2],
@@ -2542,6 +2579,10 @@ export class DeckGLMap {
       ],
       pickable: false
     });
+
+    this.layerCache.set(cacheKey, layer);
+    this.gpsJammingLayerDataRef = this.gpsJammingData;
+    return layer;
   }
 
   // Layer creation methods
@@ -3024,35 +3065,34 @@ export class DeckGLMap {
     const labelOpacity = Math.max(0, Math.min(1, (zoom - AIRPORT_LABEL_MIN_ZOOM) / 0.8));
     if (labelOpacity > 0.01) {
       const textAlpha = Math.round((isLight ? 240 : 235) * labelOpacity);
-      const outlineAlpha = Math.round(210 * labelOpacity);
       layers.push(
         new TextLayer<InternationalAirportRecord>({
           id: 'international-airports-labels-layer',
           data: visibleAirports,
           getPosition: (d) => [d.lon, d.lat],
           getText: (d) => d.iata,
-          getSize: (d) => (d.tier === 1 ? 10 : 9),
+          getSize: (d) => (d.tier === 1 ? 11 : 10),
           sizeUnits: 'pixels',
           getColor: (d) => {
             const alpha = d.tier === 1 ? textAlpha : Math.round(textAlpha * Math.max(0.2, secondaryOpacity));
             return isLight
               ? ([15, 23, 42, alpha] as [number, number, number, number])
-              : ([226, 232, 240, alpha] as [number, number, number, number]);
+              : ([241, 245, 249, alpha] as [number, number, number, number]);
           },
-          outlineWidth: 2,
-          outlineColor: isLight
-            ? [255, 255, 255, outlineAlpha]
-            : [9, 13, 22, outlineAlpha],
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          background: true,
+          getBackgroundColor: isLight
+            ? [255, 255, 255, Math.round(205 * labelOpacity)]
+            : [15, 23, 42, Math.round(190 * labelOpacity)],
+          backgroundPadding: [3, 1, 3, 1],
+          fontFamily: 'system-ui, -apple-system, sans-serif',
           fontWeight: 700,
-          fontSettings: { sdf: true },
           getPixelOffset: [0, 14],
           getTextAnchor: 'middle',
           getAlignmentBaseline: 'top',
           pickable: false,
           updateTriggers: {
             getColor: [isLight, textAlpha, secondaryOpacity],
-            outlineColor: [isLight, outlineAlpha],
+            getBackgroundColor: [isLight, labelOpacity],
           },
         }),
       );
@@ -6321,6 +6361,9 @@ export class DeckGLMap {
     if (layers.gpsJamming) {
       this.fetchGpsJammingData();
     }
+    if (layers.agriculturalStressDI) prewarmAsisOverviewTiles('DI_A');
+    if (layers.agriculturalStressASI) prewarmAsisOverviewTiles('ASI_A');
+    if (layers.agriculturalStressVCI) prewarmAsisOverviewTiles('VCI_M');
     if (layers.bgpAnomalies) {
       this.fetchBgpAnomaliesData();
     }
@@ -7061,6 +7104,19 @@ export class DeckGLMap {
     if (toggle) toggle.checked = this.state.layers[layer];
     this.updateCategoryCounts();
     this.render();
+
+    if (layer === 'gpsJamming' && this.state.layers[layer]) {
+      this.fetchGpsJammingData();
+    }
+    if (layer === 'agriculturalStressDI' && this.state.layers[layer]) {
+      prewarmAsisOverviewTiles('DI_A');
+    }
+    if (layer === 'agriculturalStressASI' && this.state.layers[layer]) {
+      prewarmAsisOverviewTiles('ASI_A');
+    }
+    if (layer === 'agriculturalStressVCI' && this.state.layers[layer]) {
+      prewarmAsisOverviewTiles('VCI_M');
+    }
 
     if (layer === 'alertStatus' && this.state.layers[layer]) {
       import('@/services/alert-status').then(({ AlertStatusService }) => {
