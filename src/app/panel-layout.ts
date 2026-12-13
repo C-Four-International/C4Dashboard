@@ -200,7 +200,7 @@ export class PanelLayoutManager implements AppModule {
           target="_blank"
           rel="noopener noreferrer"
           class="dashboard-footer-link"
-        >C⁴ Dashboard is community-funded. Please consider a small donation to help maintain service.</a>
+        ><span class="footer-donate-full">C⁴ Dashboard is community-funded. Please consider a small donation to help maintain service.</span><span class="footer-donate-short">Support us by Donating</span></a>
       </footer>
     `;
 

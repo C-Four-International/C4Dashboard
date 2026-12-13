@@ -975,6 +975,20 @@ canvas,
   outline: none;
 }
 
+.footer-donate-short {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .footer-donate-full {
+    display: none;
+  }
+
+  .footer-donate-short {
+    display: inline;
+  }
+}
+
 @media (max-width: 640px) {
   .dashboard-footer {
     gap: 8px;
@@ -1142,6 +1156,11 @@ canvas,
     transform: none;
     margin-right: auto;
     padding-left: 8px;
+  }
+
+  .header-clock-utc,
+  .header-clock-sep {
+    display: none;
   }
 }
 

@@ -79,7 +79,13 @@ describe('UI wiring for scale control and header clock font', () => {
 
     const handlersSrc = readFileSync(resolve(process.cwd(), 'src/app/event-handlers.ts'), 'utf8');
     assert.ok(handlersSrc.includes("hourCycle: 'h23'"), 'Header clock should format local time in 24-hour h23 format');
-    assert.ok(handlersSrc.includes('${utcText} | ${localText}'), 'Header clock should render UTC | local time');
+    assert.ok(handlersSrc.includes('header-clock-utc'), 'Header clock should wrap UTC segment in a dedicated span');
+    assert.ok(handlersSrc.includes('header-clock-local'), 'Header clock should wrap local time segment in a dedicated span');
+    assert.ok(css.includes('.header-clock-utc,'), 'Mobile CSS should hide UTC clock segment on small viewports');
+
+    const panelLayoutSrc = readFileSync(resolve(process.cwd(), 'src/app/panel-layout.ts'), 'utf8');
+    assert.ok(panelLayoutSrc.includes('<span class="footer-donate-short">Support us by Donating</span>'), 'Footer should include shortened mobile donation label');
+    assert.ok(css.includes('.footer-donate-short'), 'CSS should toggle shortened donation text on mobile');
   });
 });
 

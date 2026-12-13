@@ -416,6 +416,11 @@ export class EventHandlerManager implements AppModule {
       hourCycle: 'h23',
       timeZoneName: 'short',
     });
+
+    el.innerHTML = '<span class="header-clock-utc"></span><span class="header-clock-sep"> | </span><span class="header-clock-local"></span>';
+    const utcEl = el.querySelector('.header-clock-utc') as HTMLElement | null;
+    const localEl = el.querySelector('.header-clock-local') as HTMLElement | null;
+
     const tick = () => {
       const now = new Date();
       const utcText = now.toUTCString().replace('GMT', 'UTC');
@@ -428,7 +433,12 @@ export class EventHandlerManager implements AppModule {
         const ss = String(now.getSeconds()).padStart(2, '0');
         localText = `${hh}:${mm}:${ss} LOCAL`;
       }
-      el.textContent = `${utcText} | ${localText}`;
+      if (utcEl && localEl) {
+        utcEl.textContent = utcText;
+        localEl.textContent = localText;
+      } else {
+        el.textContent = `${utcText} | ${localText}`;
+      }
     };
     tick();
     this.clockIntervalId = setInterval(tick, 1000);
