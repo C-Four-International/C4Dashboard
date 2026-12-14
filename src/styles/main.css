@@ -1158,8 +1158,8 @@ canvas,
     padding-left: 8px;
   }
 
-  .header-clock-utc,
-  .header-clock-sep {
+  .header-clock-sep,
+  .header-clock-local {
     display: none;
   }
 }
@@ -1167,6 +1167,10 @@ canvas,
 @media (max-width: 480px) {
   .map-section .panel-title {
     display: none;
+  }
+
+  .header-clock {
+    font-size: 10px;
   }
 }
 
@@ -5127,6 +5131,65 @@ body.playback-mode .status-dot {
 
 .popup-header.outbreak .popup-title {
   color: var(--semantic-high, #ef4444);
+}
+
+.alert-status-stats {
+  grid-template-columns: repeat(2, 1fr);
+  margin-bottom: 10px;
+}
+
+.alert-status-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-dim);
+  margin: 8px 0 5px;
+}
+
+.alert-status-summary {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--overlay-light);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.alert-status-reasons {
+  margin: 0 0 8px;
+  padding: 7px 10px 7px 22px;
+  background: var(--overlay-light);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.alert-status-reasons li {
+  margin: 0;
+}
+
+.alert-status-instructions {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: var(--overlay-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 7px 9px;
+  margin-bottom: 8px;
+}
+
+.alert-status-empty {
+  color: var(--text-dim);
+  font-style: italic;
 }
 
 /* AI Data Centers */

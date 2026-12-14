@@ -2906,19 +2906,18 @@ export class DeckGLMap {
 
     const addRegion = (feature: any, name: string) => {
       const status = alertStatusService.getStatusForRegion(name);
-      let color = [0, 0, 0, 0]; // Transparent by default
+      if (status === 'NONE') return;
 
-      if (status !== 'NONE') {
-        const fillColor = alertStatusService.getFillColor(status);
-        const match = fillColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-        if (match) {
-          color = [
-            parseInt(match[1] || '0'),
-            parseInt(match[2] || '0'),
-            parseInt(match[3] || '0'),
-            match[4] ? Math.round(parseFloat(match[4]) * 255) : 255
-          ];
-        }
+      let color = [0, 0, 0, 0];
+      const fillColor = alertStatusService.getFillColor(status);
+      const match = fillColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (match) {
+        color = [
+          parseInt(match[1] || '0'),
+          parseInt(match[2] || '0'),
+          parseInt(match[3] || '0'),
+          match[4] ? Math.round(parseFloat(match[4]) * 255) : 255
+        ];
       }
 
       features.push({
@@ -2958,7 +2957,7 @@ export class DeckGLMap {
       getLineColor: [200, 200, 200, 150],
       getFillColor: (d: any) => d.properties.fillColor,
       updateTriggers: {
-        getFillColor: [Date.now()]
+        getFillColor: [alertStatusService.getVersion()]
       }
     });
   }
@@ -4614,7 +4613,7 @@ export class DeckGLMap {
       }
       case 'alert-status-layer':
         if (!obj.properties) return null;
-        return { html: `<div class="deckgl-tooltip"><strong>${text(obj.properties.alertName)}</strong><br/>${text(obj.properties.alertStatusText)}</div>` };
+        return { html: `<div class="deckgl-tooltip"><strong>${text(obj.properties.alertName)}</strong><br/>${text(obj.properties.alertStatusText)}<div style="opacity:0.7;font-size:10px;margin-top:2px;">Click for alert reason</div></div>` };
       case 'hotspots-layer':
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${text(obj.subtext)}</div>` };
       case 'earthquakes-layer':
@@ -5041,6 +5040,23 @@ export class DeckGLMap {
 
     const rawClickLayerId = info.layer?.id || '';
     const layerId = rawClickLayerId.endsWith('-ghost') ? rawClickLayerId.slice(0, -6) : rawClickLayerId;
+
+    // Alert Status regional polygons show alert reason popup from RSS feed
+    if (layerId === 'alert-status-layer') {
+      const regionName = (info.object as any)?.properties?.alertName as string | undefined;
+      if (regionName) {
+        const detail = AlertStatusService.getInstance().getDetailForRegion(regionName);
+        if (detail && detail.color !== 'NONE') {
+          this.popup.show({
+            type: 'alertStatus',
+            data: detail,
+            x: info.x,
+            y: info.y,
+          });
+          return;
+        }
+      }
+    }
 
     // Hotspots show popup with related news
     if (layerId === 'hotspots-layer') {
@@ -6975,6 +6991,12 @@ export class DeckGLMap {
     this.updateCategoryCounts();
 
     // Fetch data for dynamic layers if they are enabled
+    if (layers.alertStatus) {
+      this.ensureAlertStatusRegionData(true);
+      this.startAlertStatusRefreshLoop();
+    } else {
+      this.stopAlertStatusRefreshLoop();
+    }
     if (layers.gpsJamming) {
       this.fetchGpsJammingData();
     }
@@ -7735,10 +7757,13 @@ export class DeckGLMap {
       prewarmAsisOverviewTiles('VCI_M');
     }
 
-    if (layer === 'alertStatus' && this.state.layers[layer]) {
-      import('@/services/alert-status').then(({ AlertStatusService }) => {
-        AlertStatusService.getInstance().fetchStatuses().then(() => this.debouncedRebuildLayers());
-      });
+    if (layer === 'alertStatus') {
+      if (this.state.layers[layer]) {
+        this.ensureAlertStatusRegionData(true);
+        this.startAlertStatusRefreshLoop();
+      } else {
+        this.stopAlertStatusRefreshLoop();
+      }
     }
 
     if (layer === 'weatherRadar') {
@@ -7936,15 +7961,45 @@ export class DeckGLMap {
   }
 
   private alertRegionDataLoading = false;
+  private alertStatusRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
-  private ensureAlertStatusRegionData(): void {
-    if (this.alertRegionDataLoading || this.usStateFeatures.length > 0) return;
-    this.alertRegionDataLoading = true;
+  private startAlertStatusRefreshLoop(): void {
+    if (this.alertStatusRefreshTimer) return;
+    this.alertStatusRefreshTimer = setInterval(() => {
+      if (!this.state.layers.alertStatus) {
+        this.stopAlertStatusRefreshLoop();
+        return;
+      }
+      this.ensureAlertStatusRegionData(true);
+    }, 2 * 60 * 1000);
+  }
+
+  private stopAlertStatusRefreshLoop(): void {
+    if (this.alertStatusRefreshTimer) {
+      clearInterval(this.alertStatusRefreshTimer);
+      this.alertStatusRefreshTimer = null;
+    }
+  }
+
+  private ensureAlertStatusRegionData(forceRefresh = false): void {
     const alertStatusService = AlertStatusService.getInstance();
+
+    // Region GeoJSON already loaded: still refresh live alert statuses (respecting TTL unless forced)
+    if (this.usStateFeatures.length > 0) {
+      alertStatusService.fetchStatuses(forceRefresh).then((changed) => {
+        if (changed && this.state.layers.alertStatus) {
+          this.debouncedRebuildLayers();
+        }
+      }).catch(() => {});
+      return;
+    }
+
+    if (this.alertRegionDataLoading) return;
+    this.alertRegionDataLoading = true;
     Promise.all([
       fetch(MAP_URLS.us).then(r => r.json()),
       fetch(MAP_URLS.canada).then(r => r.json()),
-      alertStatusService.fetchStatuses()
+      alertStatusService.fetchStatuses(forceRefresh),
     ]).then(([usData, canadaData]) => {
       if (usData) {
         const states = topojson.feature(usData as any, usData.objects.states);
@@ -7953,7 +8008,11 @@ export class DeckGLMap {
       if (canadaData && canadaData.features) {
         this.canadaProvinceFeatures = canadaData.features;
       }
+      this.alertRegionDataLoading = false;
       this.debouncedRebuildLayers();
+      if (this.state.layers.alertStatus) {
+        this.startAlertStatusRefreshLoop();
+      }
     }).catch(e => {
       this.alertRegionDataLoading = false;
       console.error('Failed to load region data:', e);
@@ -8139,6 +8198,7 @@ export class DeckGLMap {
 
     this.stopPulseAnimation();
     this.stopDayNightTimer();
+    this.stopAlertStatusRefreshLoop();
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();

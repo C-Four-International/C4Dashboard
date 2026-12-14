@@ -6,6 +6,7 @@ export const config = { runtime: 'edge' };
 // In-memory cache for warm edge isolates to eliminate redundant fetches & CPU time
 const memoryRssCache = new Map();
 const RSS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const ALERT_FEED_CACHE_TTL_MS = 60 * 1000; // 1 minute for live C4 Alert Status feeds
 
 // Fetch with timeout
 async function fetchWithTimeout(url, options, timeoutMs = 15000) {
@@ -347,7 +348,12 @@ export default async function handler(req) {
 
     // Google News is slow - use longer timeout
     const isGoogleNews = feedUrl.includes('news.google.com');
+    const isAlertStatusFeed = hostname === 'feeds.cfourinternational.org';
     const timeout = isGoogleNews ? 20000 : 12000;
+    const cacheTtlMs = isAlertStatusFeed ? ALERT_FEED_CACHE_TTL_MS : RSS_CACHE_TTL_MS;
+    const cacheControlOk = isAlertStatusFeed
+      ? 'public, max-age=30, s-maxage=60, stale-while-revalidate=60'
+      : 'public, max-age=300, s-maxage=600, stale-while-revalidate=600';
 
     // Check warm isolate memory cache
     const cachedRss = memoryRssCache.get(feedUrl);
@@ -356,7 +362,7 @@ export default async function handler(req) {
         status: 200,
         headers: {
           'Content-Type': cachedRss.contentType,
-          'Cache-Control': 'public, max-age=300, s-maxage=600, stale-while-revalidate=600',
+          'Cache-Control': cacheControlOk,
           'X-Cache': 'HIT',
           ...corsHeaders,
         },
@@ -418,7 +424,7 @@ export default async function handler(req) {
       memoryRssCache.set(feedUrl, {
         data,
         contentType,
-        expiresAt: Date.now() + RSS_CACHE_TTL_MS,
+        expiresAt: Date.now() + cacheTtlMs,
       });
     }
 
@@ -428,7 +434,7 @@ export default async function handler(req) {
         'Content-Type': contentType,
         // Override upstream's private/no-cache headers to ensure Vercel Edge CDN caches the feed
         'Cache-Control': response.ok
-          ? 'public, max-age=300, s-maxage=600, stale-while-revalidate=600'
+          ? cacheControlOk
           : 'public, max-age=60, s-maxage=60',
         ...corsHeaders,
       },

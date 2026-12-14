@@ -17,8 +17,9 @@ import { getNaturalEventIcon } from '@/services/eonet';
 import { getHotspotEscalation, getEscalationChange24h } from '@/services/hotspot-escalation';
 import { getCableHealthRecord } from '@/services/cable-health';
 import { getAqiCategory, getStationParticulates } from '@/services/aqi';
+import type { AlertRegionDetail } from '@/services/alert-status';
 
-export type PopupType = 'conflict' | 'humanConflict' | 'hotspot' | 'earthquake' | 'weather' | 'base' | 'waterway' | 'cyberThreat' | 'bgpAnomaly' | 'nuclear' | 'economic' | 'irradiator' | 'radiation' | 'outbreak' | 'pipeline' | 'cable' | 'cable-advisory' | 'repair-ship' | 'outage' | 'datacenter' | 'datacenterCluster' | 'ais' | 'protest' | 'protestCluster' | 'flight' | 'airport' | 'notam' | 'militaryFlight' | 'militaryVessel' | 'militaryFlightCluster' | 'militaryVesselCluster' | 'natEvent' | 'port' | 'spaceport' | 'mineral' | 'startupHub' | 'cloudRegion' | 'techHQ' | 'accelerator' | 'techEvent' | 'techHQCluster' | 'techEventCluster' | 'techActivity' | 'geoActivity' | 'stockExchange' | 'financialCenter' | 'centralBank' | 'commodityHub' | 'climate' | 'aqiCluster' | 'aqiStation';
+export type PopupType = 'conflict' | 'humanConflict' | 'hotspot' | 'earthquake' | 'weather' | 'base' | 'waterway' | 'cyberThreat' | 'bgpAnomaly' | 'nuclear' | 'economic' | 'irradiator' | 'radiation' | 'outbreak' | 'pipeline' | 'cable' | 'cable-advisory' | 'repair-ship' | 'outage' | 'datacenter' | 'datacenterCluster' | 'ais' | 'protest' | 'protestCluster' | 'flight' | 'airport' | 'notam' | 'militaryFlight' | 'militaryVessel' | 'militaryFlightCluster' | 'militaryVesselCluster' | 'natEvent' | 'port' | 'spaceport' | 'mineral' | 'startupHub' | 'cloudRegion' | 'techHQ' | 'accelerator' | 'techEvent' | 'techHQCluster' | 'techEventCluster' | 'techActivity' | 'geoActivity' | 'stockExchange' | 'financialCenter' | 'centralBank' | 'commodityHub' | 'climate' | 'aqiCluster' | 'aqiStation' | 'alertStatus';
 
 interface TechEventPopupData {
   id: string;
@@ -124,7 +125,7 @@ interface DatacenterClusterData {
 
 interface PopupData {
   type: PopupType;
-  data: ConflictZone | HumanConflictEvent | Hotspot | Earthquake | WeatherAlert | MilitaryBase | StrategicWaterway | CyberThreat | BgpAnomaly | NuclearFacility | EconomicCenter | GammaIrradiator | RadiationStation | DiseaseOutbreak | Pipeline | UnderseaCable | CableAdvisory | RepairShip | InternetOutage | AIDataCenter | AisDisruptionEvent | SocialUnrestEvent | AirportDelayAlert | MonitoredAirport | MilitaryFlight | MilitaryVessel | MilitaryFlightCluster | MilitaryVesselCluster | NaturalEvent | Port | Spaceport | CriticalMineralProject | StartupHub | CloudRegion | TechHQ | Accelerator | TechEventPopupData | TechHQClusterData | TechEventClusterData | ProtestClusterData | DatacenterClusterData | TechHubActivity | GeoHubActivity | StockExchangePopupData | FinancialCenterPopupData | CentralBankPopupData | CommodityHubPopupData | ClimateAnomaly | AQIClusterData | AQIStation;
+  data: ConflictZone | HumanConflictEvent | Hotspot | Earthquake | WeatherAlert | MilitaryBase | StrategicWaterway | CyberThreat | BgpAnomaly | NuclearFacility | EconomicCenter | GammaIrradiator | RadiationStation | DiseaseOutbreak | Pipeline | UnderseaCable | CableAdvisory | RepairShip | InternetOutage | AIDataCenter | AisDisruptionEvent | SocialUnrestEvent | AirportDelayAlert | MonitoredAirport | MilitaryFlight | MilitaryVessel | MilitaryFlightCluster | MilitaryVesselCluster | NaturalEvent | Port | Spaceport | CriticalMineralProject | StartupHub | CloudRegion | TechHQ | Accelerator | TechEventPopupData | TechHQClusterData | TechEventClusterData | ProtestClusterData | DatacenterClusterData | TechHubActivity | GeoHubActivity | StockExchangePopupData | FinancialCenterPopupData | CentralBankPopupData | CommodityHubPopupData | ClimateAnomaly | AQIClusterData | AQIStation | AlertRegionDetail;
   relatedNews?: NewsItem[];
   x: number;
   y: number;
@@ -449,6 +450,8 @@ export class MapPopup {
         return this.renderAqiClusterPopup(data.data as AQIClusterData);
       case 'aqiStation':
         return this.renderAqiStationPopup(data.data as AQIStation);
+      case 'alertStatus':
+        return this.renderAlertStatusPopup(data.data as AlertRegionDetail);
       default:
         return '';
     }
@@ -3184,6 +3187,71 @@ export class MapPopup {
         <div class="popup-attribution" style="margin-top:10px; font-size:10px; color:var(--text-dim, #64748b); text-align:center;">
           Ground monitoring network via WAQI &bull; EPA Air Quality Index
         </div>
+      </div>
+    `;
+  }
+
+  private renderAlertStatusPopup(detail: AlertRegionDetail): string {
+    const colorConfig: Record<string, { hex: string; badgeText: string }> = {
+      BLUE: { hex: '#3b82f6', badgeText: '#ffffff' },
+      RED: { hex: '#ef4444', badgeText: '#ffffff' },
+      YELLOW: { hex: '#eab308', badgeText: '#111111' },
+      GREEN: { hex: '#22c55e', badgeText: '#111111' },
+    };
+    const cfg = colorConfig[detail.color] || { hex: '#64748b', badgeText: '#ffffff' };
+
+    const updatedLabel = detail.updatedAt
+      ? new Date(detail.updatedAt).toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'UTC',
+        }) + ' UTC'
+      : 'Active';
+
+    const subtitleParts = [detail.regionLabel];
+    if (detail.subSector) subtitleParts.push(detail.subSector);
+
+    const reasonsHtml = detail.reasons.length > 0
+      ? `<ul class="alert-status-reasons">${detail.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul>`
+      : `<p class="popup-description alert-status-empty">No specific reason detailed in the latest RSS feed update.</p>`;
+
+    const summaryHtml = detail.summary
+      ? `<div class="alert-status-summary">${escapeHtml(detail.summary)}</div>`
+      : '';
+
+    const instructionsHtml = detail.instructions
+      ? `
+        <div class="alert-status-section-label">Guidance &amp; Instructions</div>
+        <div class="alert-status-instructions">${escapeHtml(detail.instructions)}</div>
+      `
+      : '';
+
+    return `
+      <div class="popup-header alert-status" style="border-left: 4px solid ${cfg.hex};">
+        <span class="popup-title">&#9888; ${escapeHtml(detail.stateName.toUpperCase())}</span>
+        <span class="popup-badge" style="background:${cfg.hex};color:${cfg.badgeText};font-weight:700;">${escapeHtml(detail.color)}</span>
+        <button class="popup-close">×</button>
+      </div>
+      <div class="popup-body">
+        <div class="popup-subtitle">${escapeHtml(subtitleParts.join(' · '))}</div>
+        <div class="popup-stats alert-status-stats">
+          <div class="popup-stat">
+            <span class="stat-label">Alert Level</span>
+            <span class="stat-value" style="color:${cfg.hex};font-weight:700;">${escapeHtml(detail.statusText)}</span>
+          </div>
+          <div class="popup-stat">
+            <span class="stat-label">Updated</span>
+            <span class="stat-value">${escapeHtml(updatedLabel)}</span>
+          </div>
+        </div>
+        ${summaryHtml}
+        <div class="alert-status-section-label">Reason for Alert Status</div>
+        ${reasonsHtml}
+        ${instructionsHtml}
+        <a href="${sanitizeUrl(detail.feedUrl)}" target="_blank" rel="noopener noreferrer" class="popup-link">
+          View Regional Alert RSS Feed →
+        </a>
       </div>
     `;
   }

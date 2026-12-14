@@ -1219,10 +1219,9 @@ export class MapComponent {
 
     const alertStatusService = AlertStatusService.getInstance();
 
-    // Asynchronously fetch statuses if not already fetched/cached
-    alertStatusService.fetchStatuses().then(() => {
-      // Re-render once data is ready to ensure colors are applied
-      if (this.state.layers.alertStatus) {
+    // Asynchronously fetch statuses if not already fetched/cached; only re-render when changed
+    alertStatusService.fetchStatuses().then((changed) => {
+      if (changed && this.state.layers.alertStatus) {
         this.scheduleRender();
       }
     });
@@ -1244,8 +1243,21 @@ export class MapComponent {
         .attr('stroke', getCSSColor('--map-stroke'))
         .attr('stroke-width', 0.5)
         .style('pointer-events', 'all')
+        .style('cursor', 'pointer')
+        .on('click', (event: MouseEvent) => {
+          event.stopPropagation();
+          const detail = alertStatusService.getDetailForRegion(name);
+          if (!detail || detail.color === 'NONE') return;
+          const rect = this.container.getBoundingClientRect();
+          this.popup.show({
+            type: 'alertStatus',
+            data: detail,
+            x: event.clientX - rect.left,
+            y: event.clientY - rect.top,
+          });
+        })
         .append('title')
-        .text(`${name}\nStatus: ${statusText}`);
+        .text(`${name}\nStatus: ${statusText} (click for details)`);
     };
 
     if (this.usStateFeatures) {
