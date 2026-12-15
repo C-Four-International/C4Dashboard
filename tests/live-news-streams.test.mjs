@@ -11,11 +11,11 @@ const checkerScript = readFileSync(resolve(__dirname, '../scripts/check-news-str
 
 describe('Live News Streams Configuration', () => {
   it('configures active Sky News stream as fallback in FULL_LIVE_CHANNELS', () => {
-    // Must have umLWFz4izTM as Sky News fallback
+    // Must have 8xJlCGML1sE as Sky News fallback
     assert.match(
       panelTs,
-      /id:\s*'sky',\s*name:\s*'SkyNews',\s*handle:\s*'@SkyNews',\s*fallbackVideoId:\s*'umLWFz4izTM'/,
-      'Sky News fallbackVideoId must be the verified active live stream umLWFz4izTM'
+      /id:\s*'sky',\s*name:\s*'SkyNews',\s*handle:\s*'@SkyNews',\s*fallbackVideoId:\s*'8xJlCGML1sE'/,
+      'Sky News fallbackVideoId must be the verified active live stream 8xJlCGML1sE'
     );
   });
 
