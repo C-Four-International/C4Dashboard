@@ -1,4 +1,4 @@
-import type { ConflictZone, HumanConflictEvent, Hotspot, NewsItem, MilitaryBase, StrategicWaterway, NuclearFacility, EconomicCenter, GammaIrradiator, Pipeline, UnderseaCable, CableAdvisory, RepairShip, InternetOutage, AIDataCenter, AisDisruptionEvent, SocialUnrestEvent, MilitaryFlight, MilitaryVessel, MilitaryFlightCluster, MilitaryVesselCluster, NaturalEvent, Port, Spaceport, CriticalMineralProject, CyberThreat, BgpAnomaly, AQIStation, AQIClusterData, MonitoredAirport } from '@/types';
+import type { ConflictZone, HumanConflictEvent, Hotspot, NewsItem, MilitaryBase, StrategicWaterway, NuclearFacility, EconomicCenter, GammaIrradiator, Pipeline, UnderseaCable, CableAdvisory, RepairShip, InternetOutage, AIDataCenter, AisDisruptionEvent, SocialUnrestEvent, MilitaryFlight, MilitaryVessel, MilitaryFlightCluster, MilitaryVesselCluster, NaturalEvent, Port, Spaceport, CriticalMineralProject, CyberThreat, BgpAnomaly, AQIStation, AQIClusterData, MonitoredAirport, RegionalThreat } from '@/types';
 import type { RadiationStation } from '@/services/radiation';
 import type { DiseaseOutbreak } from '@/services/outbreaks';
 import type { AirportDelayAlert } from '@/services/aviation';
@@ -11,15 +11,16 @@ import type { StartupHub, Accelerator, TechHQ, CloudRegion } from '@/config/tech
 import type { TechHubActivity } from '@/services/tech-activity';
 import type { GeoHubActivity } from '@/services/geo-activity';
 import { escapeHtml, sanitizeUrl } from '@/utils/sanitize';
-import { isMobileDevice, getCSSColor } from '@/utils';
+import { isMobileDevice, getCSSColor, getCurrentTheme } from '@/utils';
 import { t } from '@/services/i18n';
 import { getNaturalEventIcon } from '@/services/eonet';
 import { getHotspotEscalation, getEscalationChange24h } from '@/services/hotspot-escalation';
 import { getCableHealthRecord } from '@/services/cable-health';
 import { getAqiCategory, getStationParticulates } from '@/services/aqi';
 import type { AlertRegionDetail } from '@/services/alert-status';
+import { getThreatScoreVisualStyle } from '@/utils/threat-score-style';
 
-export type PopupType = 'conflict' | 'humanConflict' | 'hotspot' | 'earthquake' | 'weather' | 'base' | 'waterway' | 'cyberThreat' | 'bgpAnomaly' | 'nuclear' | 'economic' | 'irradiator' | 'radiation' | 'outbreak' | 'pipeline' | 'cable' | 'cable-advisory' | 'repair-ship' | 'outage' | 'datacenter' | 'datacenterCluster' | 'ais' | 'protest' | 'protestCluster' | 'flight' | 'airport' | 'notam' | 'militaryFlight' | 'militaryVessel' | 'militaryFlightCluster' | 'militaryVesselCluster' | 'natEvent' | 'port' | 'spaceport' | 'mineral' | 'startupHub' | 'cloudRegion' | 'techHQ' | 'accelerator' | 'techEvent' | 'techHQCluster' | 'techEventCluster' | 'techActivity' | 'geoActivity' | 'stockExchange' | 'financialCenter' | 'centralBank' | 'commodityHub' | 'climate' | 'aqiCluster' | 'aqiStation' | 'alertStatus';
+export type PopupType = 'conflict' | 'humanConflict' | 'hotspot' | 'earthquake' | 'weather' | 'base' | 'waterway' | 'cyberThreat' | 'bgpAnomaly' | 'nuclear' | 'economic' | 'irradiator' | 'radiation' | 'outbreak' | 'pipeline' | 'cable' | 'cable-advisory' | 'repair-ship' | 'outage' | 'datacenter' | 'datacenterCluster' | 'ais' | 'protest' | 'protestCluster' | 'flight' | 'airport' | 'notam' | 'militaryFlight' | 'militaryVessel' | 'militaryFlightCluster' | 'militaryVesselCluster' | 'natEvent' | 'port' | 'spaceport' | 'mineral' | 'startupHub' | 'cloudRegion' | 'techHQ' | 'accelerator' | 'techEvent' | 'techHQCluster' | 'techEventCluster' | 'techActivity' | 'geoActivity' | 'stockExchange' | 'financialCenter' | 'centralBank' | 'commodityHub' | 'climate' | 'aqiCluster' | 'aqiStation' | 'alertStatus' | 'threatScore';
 
 interface TechEventPopupData {
   id: string;
@@ -125,7 +126,7 @@ interface DatacenterClusterData {
 
 interface PopupData {
   type: PopupType;
-  data: ConflictZone | HumanConflictEvent | Hotspot | Earthquake | WeatherAlert | MilitaryBase | StrategicWaterway | CyberThreat | BgpAnomaly | NuclearFacility | EconomicCenter | GammaIrradiator | RadiationStation | DiseaseOutbreak | Pipeline | UnderseaCable | CableAdvisory | RepairShip | InternetOutage | AIDataCenter | AisDisruptionEvent | SocialUnrestEvent | AirportDelayAlert | MonitoredAirport | MilitaryFlight | MilitaryVessel | MilitaryFlightCluster | MilitaryVesselCluster | NaturalEvent | Port | Spaceport | CriticalMineralProject | StartupHub | CloudRegion | TechHQ | Accelerator | TechEventPopupData | TechHQClusterData | TechEventClusterData | ProtestClusterData | DatacenterClusterData | TechHubActivity | GeoHubActivity | StockExchangePopupData | FinancialCenterPopupData | CentralBankPopupData | CommodityHubPopupData | ClimateAnomaly | AQIClusterData | AQIStation | AlertRegionDetail;
+  data: ConflictZone | HumanConflictEvent | Hotspot | Earthquake | WeatherAlert | MilitaryBase | StrategicWaterway | CyberThreat | BgpAnomaly | NuclearFacility | EconomicCenter | GammaIrradiator | RadiationStation | DiseaseOutbreak | Pipeline | UnderseaCable | CableAdvisory | RepairShip | InternetOutage | AIDataCenter | AisDisruptionEvent | SocialUnrestEvent | AirportDelayAlert | MonitoredAirport | MilitaryFlight | MilitaryVessel | MilitaryFlightCluster | MilitaryVesselCluster | NaturalEvent | Port | Spaceport | CriticalMineralProject | StartupHub | CloudRegion | TechHQ | Accelerator | TechEventPopupData | TechHQClusterData | TechEventClusterData | ProtestClusterData | DatacenterClusterData | TechHubActivity | GeoHubActivity | StockExchangePopupData | FinancialCenterPopupData | CentralBankPopupData | CommodityHubPopupData | ClimateAnomaly | AQIClusterData | AQIStation | AlertRegionDetail | RegionalThreat;
   relatedNews?: NewsItem[];
   x: number;
   y: number;
@@ -452,6 +453,8 @@ export class MapPopup {
         return this.renderAqiStationPopup(data.data as AQIStation);
       case 'alertStatus':
         return this.renderAlertStatusPopup(data.data as AlertRegionDetail);
+      case 'threatScore':
+        return this.renderThreatScorePopup(data.data as RegionalThreat);
       default:
         return '';
     }
@@ -3252,6 +3255,115 @@ export class MapPopup {
         <a href="${sanitizeUrl(detail.feedUrl)}" target="_blank" rel="noopener noreferrer" class="popup-link">
           View Regional Alert RSS Feed →
         </a>
+      </div>
+    `;
+  }
+
+  private renderThreatScorePopup(threat: RegionalThreat): string {
+    const isLight = getCurrentTheme() === 'light';
+    const style = getThreatScoreVisualStyle(threat.threatScore, isLight);
+    const badgeText = style.level === 'low' || style.level === 'medium' ? '#111111' : '#ffffff';
+    const scoreStr = Number.isFinite(threat.threatScore) ? threat.threatScore.toFixed(2) : '0.00';
+    const meterPct = Math.max(6, Math.min(100, (Math.max(0, threat.threatScore) / 3.5) * 100));
+
+    const latStr = `${Math.abs(threat.lat).toFixed(2)}°${threat.lat >= 0 ? 'N' : 'S'}`;
+    const lonStr = `${Math.abs(threat.lon).toFixed(2)}°${threat.lon >= 0 ? 'E' : 'W'}`;
+    const title = threat.locationName || 'Regional Threat Cluster';
+    const credPct = typeof threat.avgCredibility === 'number'
+      ? `${Math.round(threat.avgCredibility * 100)}%`
+      : '—';
+
+    const formatAge = (ageHours: number): string => {
+      if (!Number.isFinite(ageHours) || ageHours < 0) return 'Recent';
+      if (ageHours < 1) return `${Math.max(1, Math.round(ageHours * 60))}m ago`;
+      if (ageHours < 48) return `${Math.round(ageHours)}h ago`;
+      return `${Math.round(ageHours / 24)}d ago`;
+    };
+
+    const latestLabel = threat.latestTimestamp
+      ? formatAge((Date.now() - new Date(threat.latestTimestamp).getTime()) / (60 * 60 * 1000))
+      : 'Recent';
+
+    const levelColorMap: Record<string, string> = {
+      critical: isLight ? '#dc2626' : '#ef4444',
+      high: isLight ? '#ea580c' : '#fb923c',
+      medium: isLight ? '#d97706' : '#fbbf24',
+      low: isLight ? '#10b981' : '#34d399',
+      info: '#64748b',
+    };
+
+    const events = threat.topEvents || [];
+    const eventsHtml = events.length > 0
+      ? `
+        <div class="threat-popup-section-label">Top Contributing Signals (${events.length}${threat.eventCount > events.length ? ` of ${threat.eventCount}` : ''})</div>
+        <div class="threat-popup-events">
+          ${events.map((ev) => {
+            const lvl = (ev.threatLevel || 'info').toLowerCase();
+            const lvlColor = levelColorMap[lvl] || '#64748b';
+            const headline = ev.link
+              ? `<a href="${sanitizeUrl(ev.link)}" target="_blank" rel="noopener noreferrer" class="threat-popup-event-link">${escapeHtml(ev.title)}</a>`
+              : `<span class="threat-popup-event-title">${escapeHtml(ev.title)}</span>`;
+            return `
+              <div class="threat-popup-event">
+                <div class="threat-popup-event-head">
+                  <span class="threat-popup-lvl-dot" style="background:${lvlColor};"></span>
+                  <span class="threat-popup-event-source">${escapeHtml(ev.source)}</span>
+                  <span class="threat-popup-event-age">${escapeHtml(formatAge(ev.ageHours))}</span>
+                </div>
+                ${headline}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `
+      : '';
+
+    return `
+      <div class="popup-header threat-score" style="border-left: 4px solid ${style.hex};">
+        <span class="popup-title">
+          <span class="threat-popup-beacon" style="border-color:${style.hex};background:${style.hex}33;">
+            <span style="background:${style.hex};"></span>
+          </span>
+          ${escapeHtml(title.toUpperCase())}
+        </span>
+        <span class="popup-badge" style="background:${style.hex};color:${badgeText};font-weight:700;">${escapeHtml(style.label.toUpperCase())}</span>
+        <button class="popup-close">×</button>
+      </div>
+      <div class="popup-body">
+        <div class="popup-subtitle">Regional Threat Score · ${escapeHtml(latStr)}, ${escapeHtml(lonStr)}</div>
+        <div class="threat-popup-score-row">
+          <div class="threat-popup-score-value" style="color:${style.hex};">${scoreStr}</div>
+          <div class="threat-popup-meter-wrap">
+            <div class="threat-popup-meter-track">
+              <div class="threat-popup-meter-fill" style="width:${meterPct.toFixed(1)}%;background:${style.hex};"></div>
+            </div>
+            <div class="threat-popup-meter-ticks">
+              <span>0</span><span>0.5</span><span>1.0</span><span>1.5</span><span>3.0+</span>
+            </div>
+          </div>
+        </div>
+        <div class="popup-stats threat-popup-stats">
+          <div class="popup-stat">
+            <span class="stat-label">Events</span>
+            <span class="stat-value">${threat.eventCount}</span>
+          </div>
+          <div class="popup-stat">
+            <span class="stat-label">Peak Level</span>
+            <span class="stat-value" style="text-transform:capitalize;">${escapeHtml(threat.peakThreatLevel || style.level)}</span>
+          </div>
+          <div class="popup-stat">
+            <span class="stat-label">Credibility</span>
+            <span class="stat-value">${escapeHtml(credPct)}</span>
+          </div>
+          <div class="popup-stat">
+            <span class="stat-label">Latest</span>
+            <span class="stat-value">${escapeHtml(latestLabel)}</span>
+          </div>
+        </div>
+        ${eventsHtml}
+        <div class="popup-attribution threat-popup-formula">
+          Composite score weighted by volume, severity, source credibility &amp; time decay
+        </div>
       </div>
     `;
   }

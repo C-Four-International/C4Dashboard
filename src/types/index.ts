@@ -1403,10 +1403,26 @@ export interface MapDatacenterCluster {
   plannedCount?: number;
   sampled?: boolean;
 }
+export interface RegionalThreatEventSummary {
+  title: string;
+  source: string;
+  link?: string;
+  threatLevel: string;
+  severityScore: number;
+  credibility: number;
+  ageHours: number;
+  contribution: number;
+  pubDate?: Date;
+}
+
 export interface RegionalThreat {
   lat: number;
   lon: number;
   locationName?: string;
   threatScore: number;
   eventCount: number;
+  peakThreatLevel?: string;
+  avgCredibility?: number;
+  latestTimestamp?: Date;
+  topEvents?: RegionalThreatEventSummary[];
 }

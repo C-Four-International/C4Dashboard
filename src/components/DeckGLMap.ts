@@ -60,7 +60,7 @@ import {
   getStationParticulates,
   getMostVariedStations,
 } from '@/services/aqi';
-import { calculateRegionalThreats } from '@/services/aggregate-threat';
+import { calculateRegionalThreats, getThreatScoreVisualStyle } from '@/services/aggregate-threat';
 import type { AirportDelayAlert } from '@/services/aviation';
 import { type FaaNotam, getNotamColor, filterActiveNotams } from '@/services/notams';
 import type { DisplacementFlow } from '@/services/displacement';
@@ -1529,13 +1529,13 @@ export class DeckGLMap {
     const filteredOutages = this.state.timeRange === 'all'
       ? this.outages
       : this.outages.filter((outage) => {
-          // Ongoing disruptions are happening right now, always keep
-          if (!outage.endDate && !(outage as any).endedAt) return true;
-          const endTs = this.parseTime(outage.endDate || (outage as any).endedAt || outage.pubDate || (outage as any).detectedAt);
-          if (endTs == null) return true;
-          const cutoff = Date.now() - this.getTimeRangeMs();
-          return endTs >= cutoff;
-        });
+        // Ongoing disruptions are happening right now, always keep
+        if (!outage.endDate && !(outage as any).endedAt) return true;
+        const endTs = this.parseTime(outage.endDate || (outage as any).endedAt || outage.pubDate || (outage as any).detectedAt);
+        if (endTs == null) return true;
+        const cutoff = Date.now() - this.getTimeRangeMs();
+        return endTs >= cutoff;
+      });
     const filteredCableAdvisories = this.filterByTime(this.cableAdvisories, (advisory) => advisory.reported);
     const filteredFlightDelays = this.filterByTime(this.flightDelays, (delay) => delay.updatedAt);
     const filteredMilitaryFlights = this.filterByTime(this.militaryFlights, (flight) => flight.lastSeen).filter((flight) => !shouldFilterOutAircraft(flight));
@@ -2791,42 +2791,96 @@ export class DeckGLMap {
     const regionalThreats = calculateRegionalThreats(this.newsLocations);
     if (regionalThreats.length === 0) return [];
 
-    const iconLayer = new IconLayer<RegionalThreat>({
+    const isLight = getCurrentTheme() === 'light';
+    const zoom = this.maplibreMap?.getZoom() ?? 2;
+    // Keep beacons slightly tighter at wide global zoom so dense regions never clump
+    const zoomFactor = zoom < 3 ? 0.82 : zoom < 5 ? 0.94 : 1.0;
+    const triggerKey = [this.newsLocations.length, isLight, Math.round(zoom * 2)];
+
+    // 1. Soft atmospheric outer halo (subtle peripheral cue, non-pickable)
+    const haloLayer = new ScatterplotLayer<RegionalThreat>({
+      id: 'threat-score-halo',
+      data: regionalThreats,
+      getPosition: (d: RegionalThreat) => [d.lon, d.lat],
+      getRadius: (d: RegionalThreat) => getThreatScoreVisualStyle(d.threatScore, isLight).radiusPx * 1.9 * zoomFactor,
+      radiusUnits: 'pixels',
+      radiusMinPixels: 7,
+      radiusMaxPixels: 18,
+      filled: true,
+      stroked: false,
+      antialiasing: true,
+      getFillColor: (d: RegionalThreat) => {
+        const s = getThreatScoreVisualStyle(d.threatScore, isLight);
+        return [s.rgb[0], s.rgb[1], s.rgb[2], s.haloAlpha];
+      },
+      pickable: false,
+      updateTriggers: {
+        getRadius: triggerKey,
+        getFillColor: triggerKey,
+      },
+    });
+
+    // 2. Refined translucent ringed beacon (lets map borders & labels breathe underneath)
+    const ringLayer = new ScatterplotLayer<RegionalThreat>({
       id: 'threat-score-layer',
       data: regionalThreats,
       getPosition: (d: RegionalThreat) => [d.lon, d.lat],
-      getIcon: () => 'octagon',
-      iconAtlas: MARKER_ICONS.octagon,
-      iconMapping: { octagon: { x: 0, y: 0, width: 32, height: 32, mask: true } },
-      getSize: (d: RegionalThreat) => {
-        return Math.max(14, Math.min(32, 14 + d.threatScore * 6));
+      getRadius: (d: RegionalThreat) => getThreatScoreVisualStyle(d.threatScore, isLight).radiusPx * zoomFactor,
+      radiusUnits: 'pixels',
+      radiusMinPixels: 4,
+      radiusMaxPixels: 10,
+      filled: true,
+      stroked: true,
+      lineWidthUnits: 'pixels',
+      getLineWidth: 1.4,
+      antialiasing: true,
+      getFillColor: (d: RegionalThreat) => {
+        const s = getThreatScoreVisualStyle(d.threatScore, isLight);
+        return [s.rgb[0], s.rgb[1], s.rgb[2], s.fillAlpha];
       },
-      getColor: (d: RegionalThreat) => {
-        const t = d.threatScore;
-        if (t < 0.5) return [34, 197, 94, 220];   // Low: Green
-        if (t < 1.0) return [234, 179, 8, 225];   // Medium: Yellow
-        if (t < 1.5) return [249, 115, 22, 230];  // High: Orange
-        if (t < 3.0) return [239, 68, 68, 240];   // Critical: Red
-        return [185, 28, 28, 245];                // Extreme: Deep Crimson
+      getLineColor: (d: RegionalThreat) => {
+        const s = getThreatScoreVisualStyle(d.threatScore, isLight);
+        return [s.rgb[0], s.rgb[1], s.rgb[2], s.strokeAlpha];
       },
-      sizeScale: 1,
-      sizeMinPixels: 10,
-      sizeMaxPixels: 36,
       pickable: true,
       updateTriggers: {
-        getColor: [this.newsLocations.length, Date.now()],
-        getSize: [this.newsLocations.length, Date.now()]
-      }
+        getRadius: triggerKey,
+        getFillColor: triggerKey,
+        getLineColor: triggerKey,
+      },
+    });
+
+    // 3. Crisp pinpoint core dot for clean location anchor
+    const coreLayer = new ScatterplotLayer<RegionalThreat>({
+      id: 'threat-score-core',
+      data: regionalThreats,
+      getPosition: (d: RegionalThreat) => [d.lon, d.lat],
+      getRadius: (d: RegionalThreat) => (d.threatScore >= 1.5 ? 2.4 : 1.9) * zoomFactor,
+      radiusUnits: 'pixels',
+      radiusMinPixels: 1.5,
+      radiusMaxPixels: 3,
+      filled: true,
+      stroked: false,
+      antialiasing: true,
+      getFillColor: (d: RegionalThreat) => {
+        const s = getThreatScoreVisualStyle(d.threatScore, isLight);
+        return [s.rgb[0], s.rgb[1], s.rgb[2], s.coreAlpha];
+      },
+      pickable: false,
+      updateTriggers: {
+        getRadius: triggerKey,
+        getFillColor: triggerKey,
+      },
     });
 
     const ghostLayer = this.createGhostLayer(
       'threat-score-layer',
       regionalThreats,
       (d: RegionalThreat) => [d.lon, d.lat],
-      { radiusMinPixels: 16 }
+      { radiusMinPixels: 12 }
     );
 
-    return [iconLayer, ghostLayer];
+    return [haloLayer, ringLayer, coreLayer, ghostLayer];
   }
 
   private createCablesLayer(): PathLayer {
@@ -3532,8 +3586,8 @@ export class DeckGLMap {
       // Draw connection arcs from victim country to hijacker country if known and cross-border
       const crossBorderEvents = validAnomalies.filter(
         d => d.targetLon != null && d.targetLat != null &&
-             Number.isFinite(d.targetLon) && Number.isFinite(d.targetLat) &&
-             (Math.abs(d.lon - d.targetLon) > 0.5 || Math.abs(d.lat - d.targetLat) > 0.5)
+          Number.isFinite(d.targetLon) && Number.isFinite(d.targetLat) &&
+          (Math.abs(d.lon - d.targetLon) > 0.5 || Math.abs(d.lat - d.targetLat) > 0.5)
       );
 
       if (crossBorderEvents.length > 0) {
@@ -4608,7 +4662,7 @@ export class DeckGLMap {
         const score = typeof obj.threatScore === 'number' ? obj.threatScore.toFixed(2) : '0.00';
         const levelLabel = obj.threatScore < 0.5 ? 'Low' : obj.threatScore < 1.0 ? 'Medium' : obj.threatScore < 1.5 ? 'High' : obj.threatScore < 3.0 ? 'Critical' : 'Extreme';
         return {
-          html: `<div class="deckgl-tooltip"><strong>${text(obj.locationName || 'Regional Threat Alert')}</strong><br/>Threat Score: <strong>${score}</strong> (${levelLabel})<br/>Events Analyzed: ${obj.eventCount || 1}</div>`
+          html: `<div class="deckgl-tooltip"><strong>${text(obj.locationName || 'Regional Threat Alert')}</strong><br/>Threat Score: <strong>${score}</strong> (${levelLabel})<br/>Events Analyzed: ${obj.eventCount || 1}<div style="opacity:0.7;font-size:10px;margin-top:2px;">Click for score details</div></div>`
         };
       }
       case 'alert-status-layer':
@@ -5040,6 +5094,18 @@ export class DeckGLMap {
 
     const rawClickLayerId = info.layer?.id || '';
     const layerId = rawClickLayerId.endsWith('-ghost') ? rawClickLayerId.slice(0, -6) : rawClickLayerId;
+
+    // Threat Score beacons show score breakdown & top contributing intelligence reports
+    if (layerId === 'threat-score-layer') {
+      const threat = info.object as RegionalThreat;
+      this.popup.show({
+        type: 'threatScore',
+        data: threat,
+        x: info.x,
+        y: info.y,
+      });
+      return;
+    }
 
     // Alert Status regional polygons show alert reason popup from RSS feed
     if (layerId === 'alert-status-layer') {
@@ -5993,9 +6059,9 @@ export class DeckGLMap {
       </div>
       <div class="toggle-list" style="max-height: 48vh; overflow-y: auto; scrollbar-width: thin;">
         ${categories.map((cat, catIndex) => {
-          const activeCount = cat.layers.filter(item => Boolean(this.state.layers[item.key])).length;
-          const isExpanded = activeCount > 0 || catIndex === 0;
-          return `
+      const activeCount = cat.layers.filter(item => Boolean(this.state.layers[item.key])).length;
+      const isExpanded = activeCount > 0 || catIndex === 0;
+      return `
             <div class="layer-category-group" data-category="${cat.id}">
               <button type="button" class="layer-category-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
                 <span class="category-title">
@@ -6017,7 +6083,7 @@ export class DeckGLMap {
               </div>
             </div>
           `;
-        }).join('')}
+    }).join('')}
       </div>
     `;
 
@@ -6325,6 +6391,7 @@ export class DeckGLMap {
       shield: (color: string) => `<svg width="14" height="14" viewBox="0 0 14 14" class="legend-shape-svg"><path d="M7 1 L12 2.8 V6.6 C12 9.8 9.5 12.5 7 13.5 C4.5 12.5 2 9.8 2 6.6 V2.8 Z" fill="${color}"/></svg>`,
       line: (color: string) => `<svg width="16" height="14" viewBox="0 0 16 14" class="legend-shape-svg"><line x1="1" y1="7" x2="15" y2="7" stroke="${color}" stroke-width="3" stroke-linecap="round"/></svg>`,
       octagon: (color: string) => `<svg width="14" height="14" viewBox="0 0 14 14" class="legend-shape-svg"><polygon points="4.5,1 9.5,1 13,4.5 13,9.5 9.5,13 4.5,13 1,9.5 1,4.5" fill="${color}"/></svg>`,
+      threatBeacon: (color: string) => `<svg width="14" height="14" viewBox="0 0 14 14" class="legend-shape-svg"><circle cx="7" cy="7" r="6.5" fill="${color}" fill-opacity="0.16"/><circle cx="7" cy="7" r="4.2" fill="${color}" fill-opacity="0.28" stroke="${color}" stroke-width="1.2"/><circle cx="7" cy="7" r="1.5" fill="${color}"/></svg>`,
       delta: (color: string) => `<svg width="14" height="14" viewBox="0 0 14 14" class="legend-shape-svg"><polygon points="7,1 13,12.5 7,10 1,12.5" fill="${color}"/></svg>`,
       warship: (color: string) => `<svg width="14" height="14" viewBox="0 0 14 14" class="legend-shape-svg"><path d="M7 1 L11.5 5 L11 12.5 L3 12.5 L2.5 5 Z" fill="${color}"/></svg>`,
       tacticalCircle: (color: string) => `<svg width="14" height="14" viewBox="0 0 14 14" class="legend-shape-svg"><circle cx="7" cy="7" r="5.5" fill="${color}" fill-opacity="0.25" stroke="${color}" stroke-width="1.5"/><circle cx="7" cy="7" r="1.5" fill="${color}"/></svg>`,
@@ -6620,16 +6687,16 @@ export class DeckGLMap {
               desc: 'At wider zoom levels (zoom < 4.5), air and naval assets are grouped into transparent tactical circles with asset counts to eliminate map clutter, seamlessly fading into individual asset points as you zoom in.',
             },
             {
-              shape: shapes.octagon('#ef4444'),
-              badge: 'Octagon',
+              shape: shapes.threatBeacon(isLight ? '#dc2626' : '#ef4444'),
+              badge: 'Ring Beacon',
               name: t('components.deckgl.layers.threatScore') || 'Threat Score',
-              desc: 'Dynamic composite threat severity index calculated from breaking intelligence, source credibility, and temporal decay.',
+              desc: 'Dynamic composite threat severity index calculated from breaking intelligence, source credibility, and temporal decay — rendered as subtle translucent ring beacons scaled by severity.',
               subswatches: [
-                { color: '#22c55e', label: 'Low (<0.5)' },
-                { color: '#eab308', label: 'Medium (0.5-1.0)' },
-                { color: '#f97316', label: 'High (1.0-1.5)' },
-                { color: '#ef4444', label: 'Critical (1.5-3.0)' },
-                { color: '#b91c1c', label: 'Extreme (≥3.0)' },
+                { color: isLight ? '#10b981' : '#34d399', label: 'Low (<0.5)' },
+                { color: isLight ? '#d97706' : '#fbbf24', label: 'Medium (0.5-1.0)' },
+                { color: isLight ? '#ea580c' : '#fb923c', label: 'High (1.0-1.5)' },
+                { color: isLight ? '#dc2626' : '#ef4444', label: 'Critical (1.5-3.0)' },
+                { color: isLight ? '#be123c' : '#e11d48', label: 'Extreme (≥3.0)' },
               ],
             },
             {
@@ -7990,7 +8057,7 @@ export class DeckGLMap {
         if (changed && this.state.layers.alertStatus) {
           this.debouncedRebuildLayers();
         }
-      }).catch(() => {});
+      }).catch(() => { });
       return;
     }
 

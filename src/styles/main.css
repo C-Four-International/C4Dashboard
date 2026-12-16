@@ -5192,6 +5192,156 @@ body.playback-mode .status-dot {
   font-style: italic;
 }
 
+/* Threat Score Details Popup */
+.threat-popup-beacon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid;
+  margin-right: 6px;
+  vertical-align: -1px;
+  flex-shrink: 0;
+}
+
+.threat-popup-beacon > span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+
+.threat-popup-score-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 7px 9px;
+  background: var(--overlay-light);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.threat-popup-score-value {
+  font-size: 22px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.threat-popup-meter-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.threat-popup-meter-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--overlay-medium);
+  overflow: hidden;
+}
+
+.threat-popup-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.threat-popup-meter-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 8.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.threat-popup-stats {
+  grid-template-columns: repeat(2, 1fr);
+  margin-bottom: 10px;
+}
+
+.threat-popup-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-dim);
+  margin: 6px 0 5px;
+}
+
+.threat-popup-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 165px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+}
+
+.threat-popup-event {
+  padding: 6px 8px;
+  background: var(--overlay-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.threat-popup-event-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.threat-popup-lvl-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.threat-popup-event-source {
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.threat-popup-event-age {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.threat-popup-event-link,
+.threat-popup-event-title {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.threat-popup-event-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.threat-popup-formula {
+  margin-top: 6px;
+  font-size: 9.5px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
 /* AI Data Centers */
 .datacenter-marker {
   position: absolute;
