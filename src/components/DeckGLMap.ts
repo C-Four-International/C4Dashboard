@@ -206,10 +206,10 @@ const MAP_INTERACTION_MODE: MapInteractionMode =
   import.meta.env.VITE_MAP_INTERACTION_MODE === 'flat' ? 'flat' : '3d';
 
 // Basemap vector style URLs (English labels, no local scripts)
-// The map stays in light style (CARTO Voyager / happy-light)
 const LIGHT_STYLE = SITE_VARIANT === 'happy'
   ? '/map-styles/happy-light.json'
   : 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json';
+const DARK_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
 // Zoom thresholds for layer visibility and labels (matches old Map.ts)
 // Zoom-dependent layer visibility and labels
@@ -436,6 +436,8 @@ export class DeckGLMap {
   private scaleOutsideClickHandler: ((e: MouseEvent) => void) | null = null;
   private scaleKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private mapBasemapStyle: MapBasemapStyle = getMapBasemapStyle();
+  private currentMapTheme: 'dark' | 'light' = getCurrentTheme();
+  private mapStyleReady = false;
   private mapStyleChangeHandler: ((e: Event) => void) | null = null;
   private attributionEl: HTMLElement | null = null;
 
@@ -543,7 +545,13 @@ export class DeckGLMap {
 
     this.initMapLibre();
 
+    this.maplibreMap?.once('style.load', () => {
+      this.mapStyleReady = true;
+      this.applyMapBasemapStyle(this.mapBasemapStyle);
+    });
+
     this.maplibreMap?.on('load', () => {
+      this.mapStyleReady = true;
       this.applyMapBasemapStyle(this.mapBasemapStyle);
       this.rebuildTechHQSupercluster();
       this.rebuildDatacenterSupercluster();
@@ -623,12 +631,17 @@ export class DeckGLMap {
     this.container.appendChild(wrapper);
   }
 
+  private getVectorStyleUrl(theme: 'dark' | 'light'): string {
+    return theme === 'dark' ? DARK_STYLE : LIGHT_STYLE;
+  }
+
   private initMapLibre(): void {
     const preset = VIEW_PRESETS[this.state.view];
+    this.currentMapTheme = getCurrentTheme();
 
     const mapOptions = {
       container: 'deckgl-basemap',
-      style: LIGHT_STYLE,
+      style: this.getVectorStyleUrl(this.currentMapTheme),
       center: [preset.longitude, preset.latitude] as [number, number],
       zoom: preset.zoom,
       renderWorldCopies: false as false,
@@ -8114,10 +8127,22 @@ export class DeckGLMap {
           this.ensureAlertStatusRegionData();
         }
 
+        this.addCountryBoundaryLayers();
+        console.log('[DeckGLMap] Country boundaries loaded');
+      })
+      .catch((err) => console.warn('[DeckGLMap] Failed to load country boundaries:', err));
+  }
+
+  private addCountryBoundaryLayers(): void {
+    if (!this.maplibreMap || !this.countriesGeoJsonData) return;
+    try {
+      if (!this.maplibreMap.getSource('country-boundaries')) {
         this.maplibreMap.addSource('country-boundaries', {
           type: 'geojson',
-          data: geojson,
+          data: this.countriesGeoJsonData,
         });
+      }
+      if (!this.maplibreMap.getLayer('country-interactive')) {
         this.maplibreMap.addLayer({
           id: 'country-interactive',
           type: 'fill',
@@ -8127,6 +8152,8 @@ export class DeckGLMap {
             'fill-opacity': 0,
           },
         });
+      }
+      if (!this.maplibreMap.getLayer('country-hover-fill')) {
         this.maplibreMap.addLayer({
           id: 'country-hover-fill',
           type: 'fill',
@@ -8137,6 +8164,8 @@ export class DeckGLMap {
           },
           filter: ['==', ['get', 'name'], ''],
         });
+      }
+      if (!this.maplibreMap.getLayer('country-highlight-fill')) {
         this.maplibreMap.addLayer({
           id: 'country-highlight-fill',
           type: 'fill',
@@ -8147,6 +8176,8 @@ export class DeckGLMap {
           },
           filter: ['==', ['get', 'ISO3166-1-Alpha-2'], ''],
         });
+      }
+      if (!this.maplibreMap.getLayer('country-highlight-border')) {
         this.maplibreMap.addLayer({
           id: 'country-highlight-border',
           type: 'line',
@@ -8158,13 +8189,14 @@ export class DeckGLMap {
           },
           filter: ['==', ['get', 'ISO3166-1-Alpha-2'], ''],
         });
+      }
 
-        if (!this.countryHoverSetup) this.setupCountryHover();
-        this.updateCountryLayerPaint(getCurrentTheme());
-        if (this.highlightedCountryCode) this.highlightCountry(this.highlightedCountryCode);
-        console.log('[DeckGLMap] Country boundaries loaded');
-      })
-      .catch((err) => console.warn('[DeckGLMap] Failed to load country boundaries:', err));
+      if (!this.countryHoverSetup) this.setupCountryHover();
+      this.updateCountryLayerPaint(this.currentMapTheme);
+      if (this.highlightedCountryCode) this.highlightCountry(this.highlightedCountryCode);
+    } catch (e) {
+      console.warn('[DeckGLMap] Failed to attach country boundary layers:', e);
+    }
   }
 
   private setupCountryHover(): void {
@@ -8246,9 +8278,52 @@ export class DeckGLMap {
     } catch { /* layer not ready */ }
   }
 
-  private switchBasemap(_theme: 'dark' | 'light'): void {
+  private restoreOverlaysAfterStyleChange(): void {
     if (!this.maplibreMap) return;
-    this.updateCountryLayerPaint();
+    this.addCountryBoundaryLayers();
+    this.applyMapBasemapStyle(this.mapBasemapStyle);
+
+    try {
+      if (this.state.layers.weatherRadar) {
+        if (this.mapTilerRadarLayer && !this.maplibreMap.getLayer('maptiler-radar')) {
+          this.maplibreMap.addLayer(this.mapTilerRadarLayer as any);
+        }
+        if (this.mapTilerPrecipitationLayer && !this.maplibreMap.getLayer('maptiler-precipitation')) {
+          const beforePrecip = this.maplibreMap.getLayer('maptiler-radar') ? 'maptiler-radar' : undefined;
+          this.maplibreMap.addLayer(this.mapTilerPrecipitationLayer as any, beforePrecip);
+        }
+        if (this.mapTilerPressureLayer && !this.maplibreMap.getLayer('maptiler-pressure')) {
+          const beforePressure = this.maplibreMap.getLayer('maptiler-precipitation')
+            ? 'maptiler-precipitation'
+            : (this.maplibreMap.getLayer('maptiler-radar') ? 'maptiler-radar' : undefined);
+          this.maplibreMap.addLayer(this.mapTilerPressureLayer as any, beforePressure);
+        }
+        this.syncWeatherLayersOrder();
+      }
+      if (this.state.layers.waterTemperature) {
+        this.updateWaterTemperatureLayer(true);
+      }
+    } catch (e) {
+      console.warn('[DeckGLMap] Failed to restore overlays after style switch:', e);
+    }
+
+    this.render();
+  }
+
+  private switchBasemap(theme: 'dark' | 'light'): void {
+    if (!this.maplibreMap) return;
+    if (theme === this.currentMapTheme) {
+      this.updateCountryLayerPaint(theme);
+      return;
+    }
+
+    this.currentMapTheme = theme;
+    this.mapStyleReady = false;
+    this.maplibreMap.once('style.load', () => {
+      this.mapStyleReady = true;
+      this.restoreOverlaysAfterStyleChange();
+    });
+    this.maplibreMap.setStyle(this.getVectorStyleUrl(theme));
   }
 
   private applyMapBasemapStyle(style: MapBasemapStyle): void {
@@ -8260,11 +8335,9 @@ export class DeckGLMap {
         : '© <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
     }
 
-    if (!this.maplibreMap) return;
-    if (!this.maplibreMap.isStyleLoaded()) {
-      this.maplibreMap.once('styledata', () => this.applyMapBasemapStyle(this.mapBasemapStyle));
-      return;
-    }
+    // Do NOT gate on map.isStyleLoaded() (which returns false whenever any source tile is pending).
+    // Once mapStyleReady is true (after 'load' or 'style.load'), addSource/addLayer work immediately.
+    if (!this.maplibreMap || !this.mapStyleReady) return;
 
     const SOURCE_ID = 'satellite-basemap-source';
     const LAYER_ID = 'satellite-basemap-layer';
@@ -8311,17 +8384,19 @@ export class DeckGLMap {
         this.maplibreMap.setLayoutProperty(LAYER_ID, 'visibility', 'none');
       }
 
-      this.updateCountryLayerPaint();
+      this.updateCountryLayerPaint(this.currentMapTheme);
+      this.maplibreMap.triggerRepaint();
     } catch (e) {
       console.warn('[DeckGLMap] Failed to switch basemap style:', e);
     }
   }
 
-  private updateCountryLayerPaint(_theme?: 'dark' | 'light'): void {
+  private updateCountryLayerPaint(theme?: 'dark' | 'light'): void {
     if (!this.maplibreMap || !this.countryGeoJsonLoaded) return;
+    const effective = theme || this.currentMapTheme;
     const isSat = this.mapBasemapStyle === 'satellite';
-    const hoverOpacity = isSat ? 0.14 : 0.10;
-    const highlightOpacity = isSat ? 0.22 : 0.18;
+    const hoverOpacity = isSat ? 0.14 : (effective === 'dark' ? 0.14 : 0.10);
+    const highlightOpacity = isSat ? 0.22 : (effective === 'dark' ? 0.22 : 0.18);
     try {
       if (this.maplibreMap.getLayer('country-hover-fill')) {
         this.maplibreMap.setPaintProperty('country-hover-fill', 'fill-opacity', hoverOpacity);
