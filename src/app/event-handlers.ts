@@ -459,25 +459,28 @@ export class EventHandlerManager implements AppModule {
     });
 
     menu.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement;
-      const themeBtn = target.closest<HTMLElement>('[data-theme-pref]');
-      if (themeBtn) {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      // Scope lookups to buttons inside the menu so closest() never climbs to <html data-theme-pref="...">
+      const styleBtn = target.closest<HTMLElement>('button[data-map-style]');
+      if (styleBtn && menu.contains(styleBtn)) {
+        const style = styleBtn.dataset.mapStyle as MapBasemapStyle | undefined;
+        if (style === 'default' || style === 'satellite') {
+          setMapBasemapStyle(style);
+          this.syncHeaderDisplaySettingsMenu();
+        }
+        return;
+      }
+
+      const themeBtn = target.closest<HTMLElement>('button[data-theme-pref]');
+      if (themeBtn && menu.contains(themeBtn)) {
         const pref = themeBtn.dataset.themePref as ThemePreference | undefined;
         if (pref === 'light' || pref === 'dark' || pref === 'auto') {
           setThemePreference(pref);
           this.updateHeaderThemeIcon();
           this.syncHeaderDisplaySettingsMenu();
           trackThemeChanged(getCurrentTheme());
-        }
-        return;
-      }
-
-      const styleBtn = target.closest<HTMLElement>('[data-map-style]');
-      if (styleBtn) {
-        const style = styleBtn.dataset.mapStyle as MapBasemapStyle | undefined;
-        if (style === 'default' || style === 'satellite') {
-          setMapBasemapStyle(style);
-          this.syncHeaderDisplaySettingsMenu();
         }
       }
     });

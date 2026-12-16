@@ -479,6 +479,7 @@ export class DeckGLMap {
   private mapBasemapStyle: MapBasemapStyle = getMapBasemapStyle();
   private currentMapTheme: 'dark' | 'light' = getCurrentTheme();
   private mapStyleChangeHandler: ((e: Event) => void) | null = null;
+  private pendingStyleLoadHandler: (() => void) | null = null;
   private attributionEl: HTMLElement | null = null;
 
   // Country highlight state
@@ -669,7 +670,11 @@ export class DeckGLMap {
     theme: 'dark' | 'light' = this.currentMapTheme,
     basemap: MapBasemapStyle = this.mapBasemapStyle,
   ): string | maplibregl.StyleSpecification {
-    if (basemap === 'satellite') return SATELLITE_STYLE;
+    if (basemap === 'satellite') {
+      return typeof structuredClone === 'function'
+        ? structuredClone(SATELLITE_STYLE)
+        : (JSON.parse(JSON.stringify(SATELLITE_STYLE)) as maplibregl.StyleSpecification);
+    }
     return theme === 'dark' ? DARK_STYLE : LIGHT_STYLE;
   }
 
@@ -2584,10 +2589,10 @@ export class DeckGLMap {
     });
   }
 
-  private updateWaterTemperatureLayer(enabled: boolean): void {
+  private updateWaterTemperatureLayer(enabled: boolean, skipStyleLoadedCheck = false): void {
     if (!this.maplibreMap) return;
-    if (!this.maplibreMap.isStyleLoaded()) {
-      this.maplibreMap.once('style.load', () => this.updateWaterTemperatureLayer(enabled));
+    if (!skipStyleLoadedCheck && !this.maplibreMap.isStyleLoaded()) {
+      this.maplibreMap.once('style.load', () => this.updateWaterTemperatureLayer(enabled, true));
       return;
     }
 
@@ -8246,6 +8251,11 @@ export class DeckGLMap {
       this.updateCountryLayerPaint(this.currentMapTheme);
       if (this.highlightedCountryCode) this.highlightCountry(this.highlightedCountryCode);
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('Style is not done loading')) {
+        this.maplibreMap.once('style.load', () => this.addCountryBoundaryLayers());
+        return;
+      }
       console.warn('[DeckGLMap] Failed to attach country boundary layers:', e);
     }
   }
@@ -8348,10 +8358,27 @@ export class DeckGLMap {
             : (this.maplibreMap.getLayer('maptiler-radar') ? 'maptiler-radar' : undefined);
           this.maplibreMap.addLayer(this.mapTilerPressureLayer as any, beforePressure);
         }
+        if (!this.mapTilerRadarLayer) {
+          if (!this.maplibreMap.getSource('rainviewer-radar-source')) {
+            this.maplibreMap.addSource('rainviewer-radar-source', {
+              type: 'raster',
+              tiles: ['https://tilecache.rainviewer.com/v2/radar/nowcast_10/256/{z}/{x}/{y}/2/1_1.png'],
+              tileSize: 256,
+            });
+          }
+          if (!this.maplibreMap.getLayer('rainviewer-radar-layer')) {
+            this.maplibreMap.addLayer({
+              id: 'rainviewer-radar-layer',
+              type: 'raster',
+              source: 'rainviewer-radar-source',
+              paint: { 'raster-opacity': 0.8 },
+            });
+          }
+        }
         this.syncWeatherLayersOrder();
       }
       if (this.state.layers.waterTemperature) {
-        this.updateWaterTemperatureLayer(true);
+        this.updateWaterTemperatureLayer(true, true);
       }
     } catch (e) {
       console.warn('[DeckGLMap] Failed to restore overlays after style switch:', e);
@@ -8364,9 +8391,18 @@ export class DeckGLMap {
     if (!this.maplibreMap) return;
     this.updateAttribution();
     const nextStyle = this.getActiveMapStyle(this.currentMapTheme, this.mapBasemapStyle);
-    this.maplibreMap.once('style.load', () => {
+    if (this.pendingStyleLoadHandler) {
+      this.maplibreMap.off('style.load', this.pendingStyleLoadHandler);
+      this.pendingStyleLoadHandler = null;
+    }
+    const onStyleLoad = () => {
+      if (this.pendingStyleLoadHandler === onStyleLoad) {
+        this.pendingStyleLoadHandler = null;
+      }
       this.restoreOverlaysAfterStyleChange();
-    });
+    };
+    this.pendingStyleLoadHandler = onStyleLoad;
+    this.maplibreMap.once('style.load', onStyleLoad);
     // diff: false ensures MapLibre always reloads cleanly and fires 'style.load' reliably
     this.maplibreMap.setStyle(nextStyle, { diff: false });
   }
@@ -8443,6 +8479,10 @@ export class DeckGLMap {
     if (this.mapStyleChangeHandler) {
       window.removeEventListener('map-style-changed', this.mapStyleChangeHandler);
       this.mapStyleChangeHandler = null;
+    }
+    if (this.pendingStyleLoadHandler && this.maplibreMap) {
+      this.maplibreMap.off('style.load', this.pendingStyleLoadHandler);
+      this.pendingStyleLoadHandler = null;
     }
 
     this.layerCache.clear();

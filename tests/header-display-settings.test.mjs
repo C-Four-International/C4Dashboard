@@ -42,6 +42,16 @@ describe('Header Display & Map Settings menu', () => {
     assert.ok(deckSrc.includes('this.maplibreMap.setStyle(nextStyle, { diff: false })'), 'applyFullMapStyle should pass { diff: false } so style.load fires reliably');
     assert.ok(deckSrc.includes('restoreOverlaysAfterStyleChange'), 'DeckGLMap should restore country boundaries and weather layers after style switch');
     assert.ok(handlersSrc.includes('setupHeaderDisplaySettingsMenu'), 'EventHandlerManager should wire the header settings gear menu');
+    assert.ok(
+      handlersSrc.includes("target.closest<HTMLElement>('button[data-theme-pref]')") &&
+      handlersSrc.includes('menu.contains(themeBtn)'),
+      'Theme click delegation must be scoped to buttons inside the menu so it never matches <html data-theme-pref="..."> and swallows Satellite clicks',
+    );
+    assert.ok(
+      handlersSrc.includes("target.closest<HTMLElement>('button[data-map-style]')") &&
+      handlersSrc.includes('menu.contains(styleBtn)'),
+      'Map style click delegation must be scoped to buttons inside the menu',
+    );
     assert.ok(css.includes('.header-settings-menu') && css.includes('.header-settings-seg-btn'), 'CSS should style the settings popover and segmented toggles');
   });
 });
