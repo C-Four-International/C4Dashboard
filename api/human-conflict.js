@@ -296,7 +296,7 @@ async function readUcdpEventsFromSharedSqlite(limit = 300) {
       const rows = store.queryCachedUcdpEvents(db, { days: 365, limit });
       return Array.isArray(rows) ? convertUcdpToHumanConflictEvents(rows) : [];
     } finally {
-      try { db.close(); } catch {}
+      try { db.close(); } catch { }
     }
   } catch {
     return [];
@@ -433,7 +433,7 @@ export default async function handler(req) {
 
       const body = await response.text();
       let parsed = null;
-      try { parsed = JSON.parse(body); } catch {}
+      try { parsed = JSON.parse(body); } catch { }
 
       const hasEvents = parsed && (parsed.success !== false) && (
         (Array.isArray(parsed.data) && parsed.data.length > 0) ||
