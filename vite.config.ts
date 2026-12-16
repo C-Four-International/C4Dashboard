@@ -723,6 +723,7 @@ const STANDALONE_API_ENDPOINTS: Record<string, string> = {
   '/api/platform-status': './api/platform-status.js',
   '/api/eam-activity': './api/eam-activity.js',
   '/api/geopolitical-tensions': './api/geopolitical-tensions.js',
+  '/api/human-conflict': './api/human-conflict.js',
 };
 
 function standaloneApiPlugin(): Plugin {

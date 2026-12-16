@@ -1844,8 +1844,11 @@ export class DeckGLMap {
     }
 
     // Human Conflict layer (GDELT / UCDP / ACLED API)
-    // Filtered by active time slider range (1h, 6h, 24h, 48h, 7d, all)
-    const humanConflictToRender = filteredHumanConflict;
+    // Filtered by active time slider range; fall back to full loaded events when monthly UCDP
+    // events predate a narrow time window (matching ucdpEvents behavior so layer never goes blank).
+    const humanConflictToRender = filteredHumanConflict.length > 0
+      ? filteredHumanConflict
+      : this.humanConflictEvents;
     if (mapLayers.humanConflict && humanConflictToRender.length > 0) {
       layers.push(this.createHumanConflictLayer(humanConflictToRender));
       layers.push(this.createGhostLayer('human-conflict-layer', humanConflictToRender, d => [Number(d.lon), Number(d.lat)], { radiusMinPixels: 14 }));

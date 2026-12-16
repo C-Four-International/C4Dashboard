@@ -1631,7 +1631,7 @@ export class MapComponent {
     // Human Conflict layer (GDELT / UCDP / ACLED)
     if (this.state.layers.humanConflict && this.humanConflictEvents.length > 0) {
       const cutoff = this.state.timeRange === 'all' ? 0 : Date.now() - this.getTimeRangeMs();
-      const filtered = cutoff === 0
+      const filteredRaw = cutoff === 0
         ? this.humanConflictEvents
         : this.humanConflictEvents.filter((c) => {
             const dateStr = c.date;
@@ -1644,6 +1644,7 @@ export class MapComponent {
             }
             return Number.isFinite(ts) ? ts >= cutoff : true;
           });
+      const filtered = filteredRaw.length > 0 ? filteredRaw : this.humanConflictEvents;
 
       filtered.forEach((conflict) => {
         const pos = projection([conflict.lon, conflict.lat]);

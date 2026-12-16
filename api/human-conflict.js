@@ -242,11 +242,11 @@ function filterSnapshotEvents(events, categoryParam, countryParam, limitParam, d
     return Number.isFinite(ts) && ts >= cutoffMs;
   });
 
-  // 2. Active conflicts horizon: if strict window has few events, allow up to 180 days.
-  // Strictly filter out any multi-year stale historical archives (e.g. 2010/2015).
+  // 2. Active conflicts horizon: UCDP Candidate releases publish monthly, so if the
+  // narrow window has few events, widen up to 365 days before falling back to curated events.
   let candidateList = freshList;
   if (candidateList.length < 10) {
-    const maxStalenessCutoff = now - (180 * 24 * 60 * 60 * 1000);
+    const maxStalenessCutoff = now - (365 * 24 * 60 * 60 * 1000);
     candidateList = list.filter(e => {
       if (!e.date) return false;
       const ts = Date.parse(e.date);
@@ -265,7 +265,51 @@ function filterSnapshotEvents(events, categoryParam, countryParam, limitParam, d
   return candidateList.slice(0, maxLimit);
 }
 
-async function fetchUcdpCanonicalSnapshot(timeoutMs = 15000) {
+function buildCandidateUcdpVersions(now = new Date()) {
+  const year = now.getUTCFullYear() - 2000;
+  const month = now.getUTCMonth() + 1;
+  const versions = [];
+  // Monthly Candidate datasets (YY.0.M) newest-first (most recent 6 months)
+  for (let offset = 0; offset < 6; offset++) {
+    let m = month - offset;
+    let y = year;
+    while (m <= 0) {
+      m += 12;
+      y -= 1;
+    }
+    versions.push(`${y}.0.${m}`);
+  }
+  // Annual GED releases fallback
+  versions.push(`${year}.1`, `${year - 1}.1`, '25.1', '24.1');
+  return [...new Set(versions)];
+}
+
+async function readUcdpEventsFromSharedSqlite(limit = 300) {
+  // Dynamically load Node SQLite store when running on VPS / Node server (no-op on Vercel Edge)
+  if (typeof process === 'undefined' || !process.versions?.node) return [];
+  try {
+    const modPath = '../server/_shared/ucdp-sqlite-store.mjs';
+    const store = await import(modPath);
+    const db = await store.openSharedUcdpDatabase();
+    if (!db) return [];
+    try {
+      const rows = store.queryCachedUcdpEvents(db, { days: 365, limit });
+      return Array.isArray(rows) ? convertUcdpToHumanConflictEvents(rows) : [];
+    } finally {
+      try { db.close(); } catch {}
+    }
+  } catch {
+    return [];
+  }
+}
+
+async function fetchUcdpCanonicalSnapshot(timeoutMs = 8000) {
+  // 0. Check shared SQLite UCDP cache first (populated by OVH collector / list-ucdp-events)
+  const sqliteEvents = await readUcdpEventsFromSharedSqlite(300);
+  if (sqliteEvents.length >= 10) {
+    return sqliteEvents;
+  }
+
   const token = (process.env.UCDP_ACCESS_TOKEN || process.env.UC_DP_KEY || '').trim();
   const headers = {
     Accept: 'application/json',
@@ -275,8 +319,7 @@ async function fetchUcdpCanonicalSnapshot(timeoutMs = 15000) {
     headers['x-ucdp-access-token'] = token;
   }
 
-  const year = new Date().getFullYear() - 2000;
-  const candidates = [`${year}.1`, `${year - 1}.1`, '25.1', '24.1'];
+  const candidates = buildCandidateUcdpVersions(new Date());
 
   let version = null;
   let page0Data = null;
@@ -288,6 +331,10 @@ async function fetchUcdpCanonicalSnapshot(timeoutMs = 15000) {
         { headers },
         timeoutMs
       );
+      if (resp.status === 401 || resp.status === 403) {
+        // UCDP API requires x-ucdp-access-token; stop probing further versions immediately
+        throw new Error(`UCDP GED API auth required (HTTP ${resp.status})`);
+      }
       if (resp.ok) {
         const json = await resp.json();
         if (Array.isArray(json?.Result)) {
@@ -296,18 +343,22 @@ async function fetchUcdpCanonicalSnapshot(timeoutMs = 15000) {
           break;
         }
       }
-    } catch {
+    } catch (err) {
+      if (String(err?.message || '').includes('auth required')) {
+        throw err;
+      }
       // ignore and try next candidate
     }
   }
 
   if (!version || !page0Data) {
+    if (sqliteEvents.length > 0) return sqliteEvents;
     throw new Error('UCDP GED API discovery failed or returned non-200');
   }
 
   const totalPages = Math.max(1, Number(page0Data.TotalPages ?? page0Data.total_pages ?? page0Data.Totalpages) || 1);
   const newestPage = totalPages - 1;
-  const maxPages = 4;
+  const maxPages = 3;
   const pagesToFetch = [];
 
   for (let offset = 0; offset < maxPages && (newestPage - offset) >= 0; offset++) {
@@ -334,28 +385,19 @@ async function fetchUcdpCanonicalSnapshot(timeoutMs = 15000) {
   }
 
   const ucdpEvents = convertUcdpToHumanConflictEvents(events);
-  const curated = getCuratedConflictEvents();
-
-  // Combine curated real-time active conflicts with UCDP dataset
-  // Discard any UCDP events older than 180 days to permanently purge historical archives (e.g. 2010)
   const now = Date.now();
-  const maxStalenessCutoff = now - (180 * 24 * 60 * 60 * 1000);
+  const maxStalenessCutoff = now - (365 * 24 * 60 * 60 * 1000);
   const freshUcdp = ucdpEvents.filter(e => {
     const ts = Date.parse(e.date);
     return Number.isFinite(ts) && ts >= maxStalenessCutoff;
   });
 
-  const seenIds = new Set(curated.map(e => e.id));
-  const merged = [...curated];
-  for (const ev of freshUcdp) {
-    if (!seenIds.has(ev.id)) {
-      seenIds.add(ev.id);
-      merged.push(ev);
-    }
+  if (freshUcdp.length > 0) {
+    freshUcdp.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    return freshUcdp;
   }
 
-  merged.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  return merged;
+  return getCuratedConflictEvents();
 }
 
 export default async function handler(req) {
@@ -424,6 +466,7 @@ export default async function handler(req) {
 
   const makeResponse = (events, cacheHeader) => {
     const filtered = filterSnapshotEvents(events, clientCategory, clientCountry, clientLimit, clientDays);
+    const isFallback = cacheHeader === 'FALLBACK';
     return new Response(JSON.stringify({
       success: true,
       count: filtered.length,
@@ -433,9 +476,11 @@ export default async function handler(req) {
       status: 200,
       headers: {
         'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800',
+        'Cache-Control': isFallback
+          ? 'public, max-age=120, s-maxage=120'
+          : 'public, max-age=1800, s-maxage=3600, stale-while-revalidate=86400',
         'X-Cache': cacheHeader,
-        'X-Conflict-Source': 'ucdp-api',
+        'X-Conflict-Source': isFallback ? 'curated-fallback' : 'ucdp-api',
         ...corsHeaders,
       },
     });
@@ -461,9 +506,9 @@ export default async function handler(req) {
     }
   }
 
-  // 4. Fetch canonical dataset from UCDP API
+  // 4. Fetch canonical dataset from UCDP API (or shared SQLite store)
   try {
-    edgeCanonicalFetchInFlight = fetchUcdpCanonicalSnapshot(15000);
+    edgeCanonicalFetchInFlight = fetchUcdpCanonicalSnapshot(8000);
     const events = await edgeCanonicalFetchInFlight;
     if (events && events.length > 0) {
       edgeCanonicalSnapshot = events;
@@ -471,7 +516,7 @@ export default async function handler(req) {
       return makeResponse(events, 'MISS');
     }
   } catch (directErr) {
-    console.error('[HumanConflict Proxy] Direct UCDP fetch failed:', directErr);
+    console.warn('[HumanConflict Proxy] Direct UCDP fetch unavailable:', directErr?.message || directErr);
     if (edgeCanonicalSnapshot) {
       return makeResponse(edgeCanonicalSnapshot, 'STALE');
     }

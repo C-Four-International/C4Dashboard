@@ -17,8 +17,8 @@ function getDirectRailwayUrl(): string {
 const DIRECT_RAILWAY_URL = getDirectRailwayUrl();
 
 const breaker = createCircuitBreaker<HumanConflictEvent[]>({
-  name: 'Human Conflict:v2',
-  cacheTtlMs: 24 * 60 * 60 * 1000,
+  name: 'Human Conflict:v3',
+  cacheTtlMs: 15 * 60 * 1000, // 15 minutes (purges stale cached fallback faster)
   persistCache: true,
 });
 
@@ -94,7 +94,7 @@ function convertUcdpToHumanConflictEvents(
   if (freshMapped.length >= 10) {
     mapped = freshMapped;
   } else {
-    const maxStalenessCutoff = now - (180 * 24 * 60 * 60 * 1000);
+    const maxStalenessCutoff = now - (365 * 24 * 60 * 60 * 1000);
     mapped = mapped.filter(e => {
       const ts = Date.parse(e.date);
       return Number.isFinite(ts) && ts >= maxStalenessCutoff;
@@ -125,6 +125,11 @@ async function fetchFromEndpoint(baseUrl: string, params: URLSearchParams, timeo
       throw new Error(`HTTP ${res.status} from ${baseUrl}`);
     }
 
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('json')) {
+      throw new Error(`Non-JSON response (${contentType || 'unknown'}) from ${baseUrl}`);
+    }
+
     const payload = await res.json();
     let events: HumanConflictEvent[] = [];
 
@@ -150,7 +155,7 @@ export async function fetchHumanConflictEvents(options: FetchHumanConflictOption
   if (options.country) params.set('country', options.country);
 
   const fallback = getCuratedConflictEvents();
-  const maxStalenessCutoff = Date.now() - (180 * 24 * 60 * 60 * 1000);
+  const maxStalenessCutoff = Date.now() - (365 * 24 * 60 * 60 * 1000);
   const isFresh = (arr: HumanConflictEvent[]): boolean => {
     return Array.isArray(arr) && arr.some(e => {
       const ts = Date.parse(e.date);
@@ -159,25 +164,15 @@ export async function fetchHumanConflictEvents(options: FetchHumanConflictOption
   };
 
   const result = await breaker.execute(async () => {
-    // Strategy 1: Vercel / serverless proxy route
+    // Strategy 1: Serverless / standalone proxy route (fast 6s timeout)
     try {
-      const data = await fetchFromEndpoint(PROXY_URL, params, 15000);
+      const data = await fetchFromEndpoint(PROXY_URL, params, 6000);
       if (data && data.length > 0 && isFresh(data)) return data;
     } catch (proxyErr) {
       console.warn('[HumanConflictService] Proxy fetch failed:', proxyErr);
     }
 
-    // Strategy 2: Direct Railway Relay URL fallback
-    if (DIRECT_RAILWAY_URL) {
-      try {
-        const data = await fetchFromEndpoint(DIRECT_RAILWAY_URL, params, 15000);
-        if (data && data.length > 0 && isFresh(data)) return data;
-      } catch (directErr) {
-        console.warn('[HumanConflictService] Direct Railway fetch failed:', directErr);
-      }
-    }
-
-    // Strategy 3: Direct UCDP RPC client fallback
+    // Strategy 2: Direct UCDP RPC client fallback (uses shared SQLite / monthly candidate API)
     try {
       const { fetchUcdpEvents } = await import('@/services/conflict');
       const ucdpResp = await fetchUcdpEvents();
@@ -189,6 +184,16 @@ export async function fetchHumanConflictEvents(options: FetchHumanConflictOption
       }
     } catch (ucdpErr) {
       console.warn('[HumanConflictService] Direct UCDP fallback failed:', ucdpErr);
+    }
+
+    // Strategy 3: Direct Railway Relay URL fallback
+    if (DIRECT_RAILWAY_URL) {
+      try {
+        const data = await fetchFromEndpoint(DIRECT_RAILWAY_URL, params, 6000);
+        if (data && data.length > 0 && isFresh(data)) return data;
+      } catch (directErr) {
+        console.warn('[HumanConflictService] Direct Railway fetch failed:', directErr);
+      }
     }
 
     // Strategy 4: Curated Global Conflicts Fallback (guarantees real-time active conflicts)
