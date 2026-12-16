@@ -29,24 +29,18 @@ describe('Header Display & Map Settings menu', () => {
     assert.ok(themeInitSrc.includes("stored === 'auto'") && themeInitSrc.includes('prefers-color-scheme: dark'), 'theme-init.js should respect stored auto/dark/light before first paint');
   });
 
-  it('wires non-destructive Satellite imagery layer in DeckGLMap and menu handlers in event-handlers', () => {
+  it('wires full Satellite hybrid StyleSpecification and Dark/Light basemap switching in DeckGLMap', () => {
     const deckSrc = readFileSync(resolve(process.cwd(), 'src/components/DeckGLMap.ts'), 'utf8');
     const handlersSrc = readFileSync(resolve(process.cwd(), 'src/app/event-handlers.ts'), 'utf8');
     const css = readFileSync(resolve(process.cwd(), 'src/styles/main.css'), 'utf8');
 
     assert.ok(deckSrc.includes("window.addEventListener('map-style-changed'"), 'DeckGLMap should listen for map-style-changed');
     assert.ok(deckSrc.includes('dark-matter-gl-style/style.json'), 'DeckGLMap should define CARTO Dark Matter basemap for dark mode');
-    assert.ok(deckSrc.includes('this.maplibreMap.setStyle(this.getVectorStyleUrl(theme))'), 'switchBasemap should switch MapLibre style between Dark Matter and Voyager');
-    assert.ok(deckSrc.includes('restoreOverlaysAfterStyleChange'), 'DeckGLMap should restore country boundaries, satellite, and weather layers after style switch');
-    const satStart = deckSrc.indexOf('private applyMapBasemapStyle(');
-    const satEnd = deckSrc.indexOf('private updateCountryLayerPaint(', satStart);
-    assert.ok(satStart > 0 && satEnd > satStart);
-    const satBody = deckSrc.slice(satStart, satEnd);
-    assert.ok(satBody.includes('if (!this.maplibreMap || !this.mapStyleReady) return;'), 'applyMapBasemapStyle should gate on mapStyleReady rather than isStyleLoaded()');
-    assert.ok(!satBody.includes('if (!this.maplibreMap.isStyleLoaded())'), 'applyMapBasemapStyle must not block on isStyleLoaded() while tiles are pending');
-    assert.ok(deckSrc.includes("const LAYER_ID = 'satellite-basemap-layer'"), 'DeckGLMap should toggle satellite-basemap-layer non-destructively');
-    assert.ok(deckSrc.includes('World_Imagery/MapServer/tile'), 'DeckGLMap should load Esri World Imagery satellite tiles');
-    assert.ok(deckSrc.includes("if (this.maplibreMap.getLayer('boundary_country_outline'))"), 'Satellite layer should sit beneath borders and place labels');
+    assert.ok(deckSrc.includes('const SATELLITE_STYLE: maplibregl.StyleSpecification'), 'DeckGLMap should define a full MapLibre SATELLITE_STYLE specification');
+    assert.ok(deckSrc.includes('World_Imagery/MapServer/tile'), 'SATELLITE_STYLE should load Esri World Imagery satellite tiles');
+    assert.ok(deckSrc.includes('World_Boundaries_and_Places/MapServer/tile'), 'SATELLITE_STYLE should include Esri borders & place labels overlay');
+    assert.ok(deckSrc.includes('this.maplibreMap.setStyle(nextStyle, { diff: false })'), 'applyFullMapStyle should pass { diff: false } so style.load fires reliably');
+    assert.ok(deckSrc.includes('restoreOverlaysAfterStyleChange'), 'DeckGLMap should restore country boundaries and weather layers after style switch');
     assert.ok(handlersSrc.includes('setupHeaderDisplaySettingsMenu'), 'EventHandlerManager should wire the header settings gear menu');
     assert.ok(css.includes('.header-settings-menu') && css.includes('.header-settings-seg-btn'), 'CSS should style the settings popover and segmented toggles');
   });

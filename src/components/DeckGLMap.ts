@@ -205,11 +205,52 @@ const VIEW_PRESETS: Record<DeckMapView, { longitude: number; latitude: number; z
 const MAP_INTERACTION_MODE: MapInteractionMode =
   import.meta.env.VITE_MAP_INTERACTION_MODE === 'flat' ? 'flat' : '3d';
 
-// Basemap vector style URLs (English labels, no local scripts)
+// Basemap vector & satellite style definitions (English labels, no local scripts)
 const LIGHT_STYLE = SITE_VARIANT === 'happy'
   ? '/map-styles/happy-light.json'
   : 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json';
 const DARK_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+const SATELLITE_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    'esri-world-imagery': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 18,
+      attribution: '© Esri',
+    },
+    'esri-world-boundaries': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 18,
+    },
+  },
+  layers: [
+    {
+      id: 'satellite-bg',
+      type: 'background',
+      paint: { 'background-color': '#0b1520' },
+    },
+    {
+      id: 'esri-world-imagery-layer',
+      type: 'raster',
+      source: 'esri-world-imagery',
+      paint: { 'raster-opacity': 1, 'raster-fade-duration': 150 },
+    },
+    {
+      id: 'esri-world-boundaries-layer',
+      type: 'raster',
+      source: 'esri-world-boundaries',
+      paint: { 'raster-opacity': 0.9, 'raster-fade-duration': 150 },
+    },
+  ],
+};
 
 // Zoom thresholds for layer visibility and labels (matches old Map.ts)
 // Zoom-dependent layer visibility and labels
@@ -437,7 +478,6 @@ export class DeckGLMap {
   private scaleKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private mapBasemapStyle: MapBasemapStyle = getMapBasemapStyle();
   private currentMapTheme: 'dark' | 'light' = getCurrentTheme();
-  private mapStyleReady = false;
   private mapStyleChangeHandler: ((e: Event) => void) | null = null;
   private attributionEl: HTMLElement | null = null;
 
@@ -545,14 +585,8 @@ export class DeckGLMap {
 
     this.initMapLibre();
 
-    this.maplibreMap?.once('style.load', () => {
-      this.mapStyleReady = true;
-      this.applyMapBasemapStyle(this.mapBasemapStyle);
-    });
-
     this.maplibreMap?.on('load', () => {
-      this.mapStyleReady = true;
-      this.applyMapBasemapStyle(this.mapBasemapStyle);
+      this.updateAttribution();
       this.rebuildTechHQSupercluster();
       this.rebuildDatacenterSupercluster();
       this.initDeck();
@@ -631,17 +665,30 @@ export class DeckGLMap {
     this.container.appendChild(wrapper);
   }
 
-  private getVectorStyleUrl(theme: 'dark' | 'light'): string {
+  private getActiveMapStyle(
+    theme: 'dark' | 'light' = this.currentMapTheme,
+    basemap: MapBasemapStyle = this.mapBasemapStyle,
+  ): string | maplibregl.StyleSpecification {
+    if (basemap === 'satellite') return SATELLITE_STYLE;
     return theme === 'dark' ? DARK_STYLE : LIGHT_STYLE;
+  }
+
+  private updateAttribution(): void {
+    if (!this.attributionEl) return;
+    this.attributionEl.innerHTML = this.mapBasemapStyle === 'satellite'
+      ? '© <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · World Imagery &amp; Boundaries'
+      : '© <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
   }
 
   private initMapLibre(): void {
     const preset = VIEW_PRESETS[this.state.view];
     this.currentMapTheme = getCurrentTheme();
+    this.mapBasemapStyle = getMapBasemapStyle();
+    this.updateAttribution();
 
     const mapOptions = {
       container: 'deckgl-basemap',
-      style: this.getVectorStyleUrl(this.currentMapTheme),
+      style: this.getActiveMapStyle(this.currentMapTheme, this.mapBasemapStyle),
       center: [preset.longitude, preset.latitude] as [number, number],
       zoom: preset.zoom,
       renderWorldCopies: false as false,
@@ -662,6 +709,7 @@ export class DeckGLMap {
       maptilerSdk.config.apiKey = apiKey;
       this.maplibreMap = new maptilerSdk.Map({
         ...mapOptions,
+        style: mapOptions.style as any,
         maptilerLogo: false,
       }) as unknown as maplibregl.Map;
     } else {
@@ -8284,7 +8332,6 @@ export class DeckGLMap {
   private restoreOverlaysAfterStyleChange(): void {
     if (!this.maplibreMap) return;
     this.addCountryBoundaryLayers();
-    this.applyMapBasemapStyle(this.mapBasemapStyle);
 
     try {
       if (this.state.layers.weatherRadar) {
@@ -8313,6 +8360,17 @@ export class DeckGLMap {
     this.render();
   }
 
+  private applyFullMapStyle(): void {
+    if (!this.maplibreMap) return;
+    this.updateAttribution();
+    const nextStyle = this.getActiveMapStyle(this.currentMapTheme, this.mapBasemapStyle);
+    this.maplibreMap.once('style.load', () => {
+      this.restoreOverlaysAfterStyleChange();
+    });
+    // diff: false ensures MapLibre always reloads cleanly and fires 'style.load' reliably
+    this.maplibreMap.setStyle(nextStyle, { diff: false });
+  }
+
   private switchBasemap(theme: 'dark' | 'light'): void {
     if (!this.maplibreMap) return;
     if (theme === this.currentMapTheme) {
@@ -8321,77 +8379,22 @@ export class DeckGLMap {
     }
 
     this.currentMapTheme = theme;
-    this.mapStyleReady = false;
-    this.maplibreMap.once('style.load', () => {
-      this.mapStyleReady = true;
-      this.restoreOverlaysAfterStyleChange();
-    });
-    this.maplibreMap.setStyle(this.getVectorStyleUrl(theme));
+    // In Satellite mode the imagery basemap stays active; only update overlay/country paint
+    if (this.mapBasemapStyle === 'satellite') {
+      this.updateCountryLayerPaint(theme);
+      return;
+    }
+
+    this.applyFullMapStyle();
   }
 
   private applyMapBasemapStyle(style: MapBasemapStyle): void {
+    if (style === this.mapBasemapStyle) {
+      this.updateAttribution();
+      return;
+    }
     this.mapBasemapStyle = style;
-
-    if (this.attributionEl) {
-      this.attributionEl.innerHTML = style === 'satellite'
-        ? '© <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
-        : '© <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
-    }
-
-    // Do NOT gate on map.isStyleLoaded() (which returns false whenever any source tile is pending).
-    // Once mapStyleReady is true (after 'load' or 'style.load'), addSource/addLayer work immediately.
-    if (!this.maplibreMap || !this.mapStyleReady) return;
-
-    const SOURCE_ID = 'satellite-basemap-source';
-    const LAYER_ID = 'satellite-basemap-layer';
-
-    try {
-      if (style === 'satellite') {
-        if (!this.maplibreMap.getSource(SOURCE_ID)) {
-          this.maplibreMap.addSource(SOURCE_ID, {
-            type: 'raster',
-            tiles: [
-              'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-            ],
-            tileSize: 256,
-            maxzoom: 18,
-          });
-        }
-        if (!this.maplibreMap.getLayer(LAYER_ID)) {
-          // Insert beneath country borders & English place labels so labels, country bounding boxes,
-          // weather radar, and DeckGL layers stay crisp on top of satellite imagery
-          const styleLayers = this.maplibreMap.getStyle()?.layers || [];
-          let beforeId: string | undefined;
-          if (this.maplibreMap.getLayer('boundary_country_outline')) {
-            beforeId = 'boundary_country_outline';
-          } else {
-            const firstSymbol = styleLayers.find((l) => l.type === 'symbol');
-            beforeId = firstSymbol?.id || (this.maplibreMap.getLayer('country-interactive') ? 'country-interactive' : undefined);
-          }
-
-          this.maplibreMap.addLayer(
-            {
-              id: LAYER_ID,
-              type: 'raster',
-              source: SOURCE_ID,
-              paint: {
-                'raster-opacity': 1,
-                'raster-fade-duration': 150,
-              },
-            },
-            beforeId,
-          );
-        }
-        this.maplibreMap.setLayoutProperty(LAYER_ID, 'visibility', 'visible');
-      } else if (this.maplibreMap.getLayer(LAYER_ID)) {
-        this.maplibreMap.setLayoutProperty(LAYER_ID, 'visibility', 'none');
-      }
-
-      this.updateCountryLayerPaint(this.currentMapTheme);
-      this.maplibreMap.triggerRepaint();
-    } catch (e) {
-      console.warn('[DeckGLMap] Failed to switch basemap style:', e);
-    }
+    this.applyFullMapStyle();
   }
 
   private updateCountryLayerPaint(theme?: 'dark' | 'light'): void {
