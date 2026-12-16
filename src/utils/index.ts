@@ -171,8 +171,18 @@ export { CircuitBreaker, createCircuitBreaker, getCircuitBreakerStatus, getCircu
 export type { CircuitBreakerOptions } from './circuit-breaker';
 export * from './analysis-constants';
 export { getCSSColor, invalidateColorCache } from './theme-colors';
-export { getStoredTheme, getCurrentTheme, setTheme, applyStoredTheme } from './theme-manager';
-export type { Theme } from './theme-manager';
+export {
+  getStoredTheme,
+  getCurrentTheme,
+  getThemePreference,
+  resolveEffectiveTheme,
+  setTheme,
+  setThemePreference,
+  applyStoredTheme,
+  getMapBasemapStyle,
+  setMapBasemapStyle,
+} from './theme-manager';
+export type { Theme, ThemePreference, MapBasemapStyle } from './theme-manager';
 export { computeNightPolygons } from './daynight';
 
 import { getCurrentLanguage } from '../services/i18n';

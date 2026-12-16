@@ -74,7 +74,7 @@ import { CollisionFilterExtension } from '@deck.gl/extensions';
 import type { WeatherAlert } from '@/services/weather';
 import { escapeHtml } from '@/utils/sanitize';
 import { t } from '@/services/i18n';
-import { debounce, rafSchedule, getCurrentTheme, computeNightPolygons } from '@/utils/index';
+import { debounce, rafSchedule, getCurrentTheme, getMapBasemapStyle, computeNightPolygons, type MapBasemapStyle } from '@/utils/index';
 import {
   INTEL_HOTSPOTS,
   CONFLICT_ZONES,
@@ -435,6 +435,9 @@ export class DeckGLMap {
   private measureHoverPoint: [number, number] | null = null;
   private scaleOutsideClickHandler: ((e: MouseEvent) => void) | null = null;
   private scaleKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
+  private mapBasemapStyle: MapBasemapStyle = getMapBasemapStyle();
+  private mapStyleChangeHandler: ((e: Event) => void) | null = null;
+  private attributionEl: HTMLElement | null = null;
 
   // Country highlight state
   private countryGeoJsonLoaded = false;
@@ -530,9 +533,18 @@ export class DeckGLMap {
       }
     });
 
+    this.mapStyleChangeHandler = (e: Event) => {
+      const style = (e as CustomEvent).detail?.style as MapBasemapStyle | undefined;
+      if (style === 'default' || style === 'satellite') {
+        this.applyMapBasemapStyle(style);
+      }
+    };
+    window.addEventListener('map-style-changed', this.mapStyleChangeHandler);
+
     this.initMapLibre();
 
     this.maplibreMap?.on('load', () => {
+      this.applyMapBasemapStyle(this.mapBasemapStyle);
       this.rebuildTechHQSupercluster();
       this.rebuildDatacenterSupercluster();
       this.initDeck();
@@ -605,6 +617,7 @@ export class DeckGLMap {
     const attribution = document.createElement('div');
     attribution.className = 'map-attribution';
     attribution.innerHTML = '© <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+    this.attributionEl = attribution;
     wrapper.appendChild(attribution);
 
     this.container.appendChild(wrapper);
@@ -8235,14 +8248,80 @@ export class DeckGLMap {
 
   private switchBasemap(_theme: 'dark' | 'light'): void {
     if (!this.maplibreMap) return;
-    // Map stays on the light style (Voyager)
-    this.updateCountryLayerPaint('light');
+    this.updateCountryLayerPaint();
+  }
+
+  private applyMapBasemapStyle(style: MapBasemapStyle): void {
+    this.mapBasemapStyle = style;
+
+    if (this.attributionEl) {
+      this.attributionEl.innerHTML = style === 'satellite'
+        ? '© <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+        : '© <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+    }
+
+    if (!this.maplibreMap) return;
+    if (!this.maplibreMap.isStyleLoaded()) {
+      this.maplibreMap.once('styledata', () => this.applyMapBasemapStyle(this.mapBasemapStyle));
+      return;
+    }
+
+    const SOURCE_ID = 'satellite-basemap-source';
+    const LAYER_ID = 'satellite-basemap-layer';
+
+    try {
+      if (style === 'satellite') {
+        if (!this.maplibreMap.getSource(SOURCE_ID)) {
+          this.maplibreMap.addSource(SOURCE_ID, {
+            type: 'raster',
+            tiles: [
+              'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+            ],
+            tileSize: 256,
+            maxzoom: 18,
+          });
+        }
+        if (!this.maplibreMap.getLayer(LAYER_ID)) {
+          // Insert beneath country borders & English place labels so labels, country bounding boxes,
+          // weather radar, and DeckGL layers stay crisp on top of satellite imagery
+          const styleLayers = this.maplibreMap.getStyle()?.layers || [];
+          let beforeId: string | undefined;
+          if (this.maplibreMap.getLayer('boundary_country_outline')) {
+            beforeId = 'boundary_country_outline';
+          } else {
+            const firstSymbol = styleLayers.find((l) => l.type === 'symbol');
+            beforeId = firstSymbol?.id || (this.maplibreMap.getLayer('country-interactive') ? 'country-interactive' : undefined);
+          }
+
+          this.maplibreMap.addLayer(
+            {
+              id: LAYER_ID,
+              type: 'raster',
+              source: SOURCE_ID,
+              paint: {
+                'raster-opacity': 1,
+                'raster-fade-duration': 150,
+              },
+            },
+            beforeId,
+          );
+        }
+        this.maplibreMap.setLayoutProperty(LAYER_ID, 'visibility', 'visible');
+      } else if (this.maplibreMap.getLayer(LAYER_ID)) {
+        this.maplibreMap.setLayoutProperty(LAYER_ID, 'visibility', 'none');
+      }
+
+      this.updateCountryLayerPaint();
+    } catch (e) {
+      console.warn('[DeckGLMap] Failed to switch basemap style:', e);
+    }
   }
 
   private updateCountryLayerPaint(_theme?: 'dark' | 'light'): void {
     if (!this.maplibreMap || !this.countryGeoJsonLoaded) return;
-    const hoverOpacity = 0.10;
-    const highlightOpacity = 0.18;
+    const isSat = this.mapBasemapStyle === 'satellite';
+    const hoverOpacity = isSat ? 0.14 : 0.10;
+    const highlightOpacity = isSat ? 0.22 : 0.18;
     try {
       if (this.maplibreMap.getLayer('country-hover-fill')) {
         this.maplibreMap.setPaintProperty('country-hover-fill', 'fill-opacity', hoverOpacity);
@@ -8279,6 +8358,10 @@ export class DeckGLMap {
     if (this.scaleKeydownHandler) {
       document.removeEventListener('keydown', this.scaleKeydownHandler);
       this.scaleKeydownHandler = null;
+    }
+    if (this.mapStyleChangeHandler) {
+      window.removeEventListener('map-style-changed', this.mapStyleChangeHandler);
+      this.mapStyleChangeHandler = null;
     }
 
     this.layerCache.clear();

@@ -20,7 +20,13 @@ import {
   saveToStorage,
   ExportPanel,
   getCurrentTheme,
+  getThemePreference,
   setTheme,
+  setThemePreference,
+  getMapBasemapStyle,
+  setMapBasemapStyle,
+  type ThemePreference,
+  type MapBasemapStyle,
 } from '@/utils';
 import {
   STORAGE_KEYS,
@@ -73,6 +79,8 @@ export class EventHandlerManager implements AppModule {
   private idleTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private snapshotIntervalId: ReturnType<typeof setInterval> | null = null;
   private clockIntervalId: ReturnType<typeof setInterval> | null = null;
+  private boundDisplaySettingsOutsideHandler: ((e: MouseEvent) => void) | null = null;
+  private boundDisplaySettingsKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private readonly IDLE_PAUSE_MS = 2 * 60 * 1000;
 
   constructor(ctx: AppContext, callbacks: EventHandlerCallbacks) {
@@ -162,6 +170,14 @@ export class EventHandlerManager implements AppModule {
       clearInterval(this.clockIntervalId);
       this.clockIntervalId = null;
     }
+    if (this.boundDisplaySettingsOutsideHandler) {
+      document.removeEventListener('mousedown', this.boundDisplaySettingsOutsideHandler);
+      this.boundDisplaySettingsOutsideHandler = null;
+    }
+    if (this.boundDisplaySettingsKeyHandler) {
+      document.removeEventListener('keydown', this.boundDisplaySettingsKeyHandler);
+      this.boundDisplaySettingsKeyHandler = null;
+    }
     this.ctx.tvMode?.destroy();
     this.ctx.tvMode = null;
     this.ctx.unifiedSettings?.destroy();
@@ -207,8 +223,11 @@ export class EventHandlerManager implements AppModule {
       const next = getCurrentTheme() === 'dark' ? 'light' : 'dark';
       setTheme(next);
       this.updateHeaderThemeIcon();
+      this.syncHeaderDisplaySettingsMenu();
       trackThemeChanged(next);
     });
+
+    this.setupHeaderDisplaySettingsMenu();
 
     const isLocalDev = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (this.ctx.isDesktopApp || isLocalDev) {
@@ -267,6 +286,11 @@ export class EventHandlerManager implements AppModule {
     window.addEventListener('theme-changed', () => {
       this.ctx.map?.render();
       this.updateHeaderThemeIcon();
+      this.syncHeaderDisplaySettingsMenu();
+    });
+
+    window.addEventListener('map-style-changed', () => {
+      this.syncHeaderDisplaySettingsMenu();
     });
 
     if (this.ctx.isDesktopApp) {
@@ -404,6 +428,104 @@ export class EventHandlerManager implements AppModule {
     btn.innerHTML = isDark
       ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>'
       : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>';
+  }
+
+  private setupHeaderDisplaySettingsMenu(): void {
+    const btn = document.getElementById('headerDisplaySettingsBtn');
+    const menu = document.getElementById('headerDisplaySettingsMenu');
+    if (!btn || !menu) return;
+
+    const closeMenu = () => {
+      menu.classList.add('hidden');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.classList.remove('active');
+    };
+
+    const toggleMenu = () => {
+      const willOpen = menu.classList.contains('hidden');
+      if (willOpen) {
+        this.syncHeaderDisplaySettingsMenu();
+        menu.classList.remove('hidden');
+        btn.setAttribute('aria-expanded', 'true');
+        btn.classList.add('active');
+      } else {
+        closeMenu();
+      }
+    };
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleMenu();
+    });
+
+    menu.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const themeBtn = target.closest<HTMLElement>('[data-theme-pref]');
+      if (themeBtn) {
+        const pref = themeBtn.dataset.themePref as ThemePreference | undefined;
+        if (pref === 'light' || pref === 'dark' || pref === 'auto') {
+          setThemePreference(pref);
+          this.updateHeaderThemeIcon();
+          this.syncHeaderDisplaySettingsMenu();
+          trackThemeChanged(getCurrentTheme());
+        }
+        return;
+      }
+
+      const styleBtn = target.closest<HTMLElement>('[data-map-style]');
+      if (styleBtn) {
+        const style = styleBtn.dataset.mapStyle as MapBasemapStyle | undefined;
+        if (style === 'default' || style === 'satellite') {
+          setMapBasemapStyle(style);
+          this.syncHeaderDisplaySettingsMenu();
+        }
+      }
+    });
+
+    this.boundDisplaySettingsOutsideHandler = (e: MouseEvent) => {
+      if (menu.classList.contains('hidden')) return;
+      const target = e.target as Node | null;
+      if (target && (menu.contains(target) || btn.contains(target))) return;
+      closeMenu();
+    };
+    document.addEventListener('mousedown', this.boundDisplaySettingsOutsideHandler);
+
+    this.boundDisplaySettingsKeyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !menu.classList.contains('hidden')) {
+        closeMenu();
+      }
+    };
+    document.addEventListener('keydown', this.boundDisplaySettingsKeyHandler);
+
+    this.syncHeaderDisplaySettingsMenu();
+  }
+
+  private syncHeaderDisplaySettingsMenu(): void {
+    const menu = document.getElementById('headerDisplaySettingsMenu');
+    if (!menu) return;
+
+    const themePref = getThemePreference();
+    const effectiveTheme = getCurrentTheme();
+    const mapStyle = getMapBasemapStyle();
+
+    menu.querySelectorAll<HTMLElement>('[data-theme-pref]').forEach((el) => {
+      const active = el.dataset.themePref === themePref;
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-checked', String(active));
+    });
+
+    const autoHint = document.getElementById('headerThemeAutoHint');
+    if (autoHint) {
+      autoHint.textContent = themePref === 'auto'
+        ? `System (${effectiveTheme === 'dark' ? 'Dark' : 'Light'})`
+        : '';
+    }
+
+    menu.querySelectorAll<HTMLElement>('[data-map-style]').forEach((el) => {
+      const active = el.dataset.mapStyle === mapStyle;
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-checked', String(active));
+    });
   }
 
   startHeaderClock(): void {
