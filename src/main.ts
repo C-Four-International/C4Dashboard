@@ -207,7 +207,12 @@ import { DiscordPopup } from './components/DiscordPopup';
 const chunkReloadStorageKey = installChunkReloadGuard(__APP_VERSION__);
 
 // Tracking Initialization Logic
+let trackingInitialized = false;
+
 function initializeTracking() {
+  if (trackingInitialized) return;
+  trackingInitialized = true;
+
   if (location.hostname.includes('vercel.app')) {
     void import('@vercel/analytics').then(({ inject }) => inject()).catch(() => {});
     void import('@vercel/speed-insights').then(({ injectSpeedInsights }) => injectSpeedInsights()).catch(() => {});
@@ -218,12 +223,19 @@ function initializeTracking() {
     // we may miss it, but this is the safest ordering.
     trackApiKeysSnapshot();
   });
-  
-  // Update Google Analytics Consent
-  if (typeof window !== 'undefined' && 'gtag' in window) {
-    (window as any).gtag('consent', 'update', {
-      'ad_storage': 'granted',
-      'analytics_storage': 'granted'
+
+  // Update Google Consent Mode v2 & fire Google Ads conversion only after consent is accepted
+  if (typeof window !== 'undefined' && typeof (window as any).gtag === 'function') {
+    const gtag = (window as any).gtag as (...args: unknown[]) => void;
+    gtag('consent', 'update', {
+      ad_storage: 'granted',
+      ad_user_data: 'granted',
+      ad_personalization: 'granted',
+      analytics_storage: 'granted',
+    });
+    gtag('config', 'AW-18128324451');
+    gtag('event', 'conversion', {
+      send_to: 'AW-18128324451/X5JPCLvIwcIdEOOOocRD',
     });
   }
 }
