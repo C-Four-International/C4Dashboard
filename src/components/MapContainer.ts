@@ -4,7 +4,15 @@
  */
 import { isMobileDevice } from '@/utils';
 import { MapComponent } from './Map';
-import { DeckGLMap, type DeckMapView, type CountryClickPayload } from './DeckGLMap';
+import {
+  DeckGLMap,
+  type DeckMapView,
+  type CountryClickPayload,
+  type MapSearchableItem,
+  type MapLayerDefinition,
+  type MapLocationTarget,
+} from './DeckGLMap';
+export type { MapSearchableItem, MapLayerDefinition, MapLocationTarget };
 import { MobileLayerPicker } from './MobileLayerPicker';
 import type {
   MapLayers,
@@ -696,6 +704,76 @@ export class MapContainer {
   public setRenderPaused(paused: boolean): void {
     if (this.useDeckGL) {
       this.deckGLMap?.setRenderPaused(paused);
+    }
+  }
+
+  // Dynamic search & isolation helpers
+  public getSearchableItems(): MapSearchableItem[] {
+    if (this.useDeckGL && this.deckGLMap) {
+      return this.deckGLMap.getSearchableItems();
+    }
+    return [];
+  }
+
+  public getLayerDefinitions(): MapLayerDefinition[] {
+    if (this.useDeckGL && this.deckGLMap) {
+      return this.deckGLMap.getLayerDefinitions();
+    }
+    return [];
+  }
+
+  public isolateSearchItem(item: MapSearchableItem): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.isolateSearchItem(item);
+    } else if (this.svgMap) {
+      this.svgMap.enableLayer(item.layerKey);
+      this.svgMap.setCenter(item.lat, item.lon, item.zoom ?? 4);
+      this.svgMap.flashLocation(item.lat, item.lon, 2500);
+    }
+  }
+
+  public isolateSearchMatches(label: string, items: MapSearchableItem[]): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.isolateSearchMatches(label, items);
+    } else if (this.svgMap && items[0]) {
+      this.svgMap.setCenter(items[0].lat, items[0].lon, 3);
+      this.svgMap.flashLocation(items[0].lat, items[0].lon, 2500);
+    }
+  }
+
+  public isolateLayer(layerKey: keyof MapLayers, label: string): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.isolateLayer(layerKey, label);
+    } else {
+      this.svgMap?.enableLayer(layerKey);
+    }
+  }
+
+  public isolateLocation(target: MapLocationTarget): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.isolateLocation(target);
+    } else if (this.svgMap) {
+      this.svgMap.setCenter(target.lat, target.lon, target.zoom ?? 4);
+      this.svgMap.flashLocation(target.lat, target.lon, 2500);
+    }
+  }
+
+  public clearSearchIsolation(): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.clearSearchIsolation();
+    }
+  }
+
+  public hasSearchIsolation(): boolean {
+    if (this.useDeckGL && this.deckGLMap) {
+      return this.deckGLMap.hasSearchIsolation();
+    }
+    return false;
+  }
+
+  public setOnSearchIsolationClear(cb: () => void): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.setOnSearchIsolationClear(cb);
     }
   }
 

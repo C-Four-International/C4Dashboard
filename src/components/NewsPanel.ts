@@ -141,9 +141,22 @@ interface PreparedCluster {
   showNewTag: boolean;
 }
 
+export interface SearchableNewsEntry {
+  item: NewsItem;
+  panelId: string;
+  panelTitle: string;
+  allSources?: string[];
+}
+
 export class NewsPanel extends Panel {
   private clusteredMode = true;
   private deviationEl: HTMLElement | null = null;
+  private searchBadgeEl: HTMLElement | null = null;
+  private panelTitle: string;
+  private allNewsItems: NewsItem[] = [];
+  private allClusters: ClusteredEvent[] | null = null;
+  private activeSearchQuery = '';
+  private isolatedNewsLink: string | null = null;
   private relatedAssetContext = new Map<string, RelatedAssetContext>();
   private onRelatedAssetClick?: (asset: RelatedAsset) => void;
   private onRelatedAssetsFocus?: (assets: RelatedAsset[], originLabel: string) => void;
@@ -158,7 +171,9 @@ export class NewsPanel extends Panel {
 
   constructor(id: string, title: string) {
     super({ id, title, showCount: true, trackActivity: true });
+    this.panelTitle = title;
     this.createDeviationIndicator();
+    this.createSearchBadge();
     this.setupActivityTracking();
     this.setupTranslationHandling();
     this.initWindowedList();
@@ -237,6 +252,175 @@ export class NewsPanel extends Panel {
     }
   }
 
+  private createSearchBadge(): void {
+    const header = this.getElement().querySelector('.panel-header-left');
+    if (header) {
+      this.searchBadgeEl = document.createElement('span');
+      this.searchBadgeEl.className = 'news-search-badge hidden';
+      header.appendChild(this.searchBadgeEl);
+    }
+  }
+
+  public getPanelId(): string {
+    return this.panelId;
+  }
+
+  public getPanelTitle(): string {
+    return this.panelTitle;
+  }
+
+  public getSearchableItems(): SearchableNewsEntry[] {
+    const seen = new Set<string>();
+    const results: SearchableNewsEntry[] = [];
+
+    if (this.allClusters && this.allClusters.length > 0) {
+      for (const cluster of this.allClusters) {
+        const primaryItem =
+          cluster.allItems.find((i) => i.link === cluster.primaryLink) ||
+          cluster.allItems[0] || {
+            source: cluster.primarySource,
+            title: cluster.primaryTitle,
+            link: cluster.primaryLink,
+            pubDate: cluster.lastUpdated,
+            isAlert: cluster.isAlert,
+            threat: cluster.threat,
+            lat: cluster.lat,
+            lon: cluster.lon,
+            lang: cluster.lang,
+          };
+        if (!primaryItem.link || seen.has(primaryItem.link)) continue;
+        seen.add(primaryItem.link);
+        const allSources = Array.from(
+          new Set([
+            cluster.primarySource,
+            ...cluster.topSources.map((s) => s.name),
+            ...cluster.allItems.map((i) => i.source),
+          ].filter(Boolean)),
+        );
+        results.push({
+          item: primaryItem,
+          panelId: this.panelId,
+          panelTitle: this.panelTitle,
+          allSources,
+        });
+      }
+      return results;
+    }
+
+    for (const item of this.allNewsItems) {
+      if (!item.link || seen.has(item.link)) continue;
+      seen.add(item.link);
+      results.push({
+        item,
+        panelId: this.panelId,
+        panelTitle: this.panelTitle,
+      });
+    }
+    return results;
+  }
+
+  public setSearchFilter(query: string, isolatedLink: string | null = null): number {
+    this.activeSearchQuery = query.trim().toLowerCase();
+    this.isolatedNewsLink = isolatedLink;
+    return this.applyActiveSearchFilter();
+  }
+
+  private matchesSearchTokens(haystack: string, tokens: string[]): boolean {
+    if (tokens.length === 0) return true;
+    const lower = haystack.toLowerCase();
+    for (const token of tokens) {
+      if (!lower.includes(token)) return false;
+    }
+    return true;
+  }
+
+  private applyActiveSearchFilter(): number {
+    const hasFilter = this.activeSearchQuery.length > 0 || Boolean(this.isolatedNewsLink);
+    const tokens = this.activeSearchQuery ? this.activeSearchQuery.split(/\s+/).filter(Boolean) : [];
+
+    if (!hasFilter) {
+      this.element.classList.remove('search-filtered', 'search-no-matches');
+      if (this.searchBadgeEl) {
+        this.searchBadgeEl.classList.add('hidden');
+        this.searchBadgeEl.textContent = '';
+      }
+      if (this.allClusters && this.allClusters.length > 0) {
+        this.renderClustersInternal(this.allClusters, false);
+        return this.allClusters.reduce((sum, c) => sum + c.sourceCount, 0);
+      }
+      if (this.allNewsItems.length > 0) {
+        this.renderFlat(this.allNewsItems);
+        return this.allNewsItems.length;
+      }
+      return 0;
+    }
+
+    this.element.classList.add('search-filtered');
+
+    if (this.allClusters && this.allClusters.length > 0) {
+      const totalClusters = this.allClusters.length;
+      const filtered = this.allClusters.filter((cluster) => {
+        if (this.isolatedNewsLink) {
+          return (
+            cluster.primaryLink === this.isolatedNewsLink ||
+            cluster.allItems.some((i) => i.link === this.isolatedNewsLink)
+          );
+        }
+        const combined = [
+          cluster.primaryTitle,
+          cluster.primarySource,
+          cluster.threat?.category || '',
+          ...cluster.topSources.map((s) => s.name),
+          ...cluster.allItems.map((i) => `${i.title} ${i.source} ${i.locationName || ''}`),
+        ].join(' ');
+        return this.matchesSearchTokens(combined, tokens);
+      });
+
+      this.element.classList.toggle('search-no-matches', filtered.length === 0);
+      if (this.searchBadgeEl) {
+        this.searchBadgeEl.classList.remove('hidden');
+        this.searchBadgeEl.textContent = this.isolatedNewsLink
+          ? 'ISOLATED'
+          : `${filtered.length}/${totalClusters}`;
+      }
+
+      if (filtered.length === 0) {
+        this.setCount(0);
+        this.relatedAssetContext.clear();
+        this.setContent(`<div class="panel-empty news-search-empty">No matching headlines</div>`);
+      } else {
+        this.renderClustersInternal(filtered, true);
+      }
+      return filtered.length;
+    }
+
+    const totalItems = this.allNewsItems.length;
+    const filteredItems = this.allNewsItems.filter((item) => {
+      if (this.isolatedNewsLink) {
+        return item.link === this.isolatedNewsLink;
+      }
+      const combined = `${item.title} ${item.source} ${item.locationName || ''} ${item.threat?.category || ''}`;
+      return this.matchesSearchTokens(combined, tokens);
+    });
+
+    this.element.classList.toggle('search-no-matches', filteredItems.length === 0);
+    if (this.searchBadgeEl) {
+      this.searchBadgeEl.classList.remove('hidden');
+      this.searchBadgeEl.textContent = this.isolatedNewsLink
+        ? 'ISOLATED'
+        : `${filteredItems.length}/${totalItems}`;
+    }
+
+    if (filteredItems.length === 0) {
+      this.setCount(0);
+      this.relatedAssetContext.clear();
+      this.setContent(`<div class="panel-empty news-search-empty">No matching headlines</div>`);
+    } else {
+      this.renderFlat(filteredItems);
+    }
+    return filteredItems.length;
+  }
+
 
   private async handleTranslate(element: HTMLElement, text: string): Promise<void> {
     const currentLang = getCurrentLanguage();
@@ -304,7 +488,9 @@ export class NewsPanel extends Panel {
   }
 
   public renderNews(items: NewsItem[], options?: { skipCluster?: boolean }): void {
+    this.allNewsItems = items;
     if (items.length === 0) {
+      this.allClusters = null;
       this.renderRequestId += 1; // Cancel in-flight clustering from previous renders.
       this.setDataBadge('unavailable');
       this.showError(t('common.noNewsAvailable'));
@@ -315,7 +501,12 @@ export class NewsPanel extends Panel {
 
     // Always show flat items immediately for instant visual feedback,
     // then upgrade to clustered view in the background when ready.
-    this.renderFlat(items);
+    if (this.activeSearchQuery || this.isolatedNewsLink) {
+      this.allClusters = null;
+      this.applyActiveSearchFilter();
+    } else {
+      this.renderFlat(items);
+    }
 
     if (this.clusteredMode && !options?.skipCluster) {
       void this.renderClustersAsync(items);
@@ -323,6 +514,8 @@ export class NewsPanel extends Panel {
   }
 
   public renderFilteredEmpty(message: string): void {
+    this.allNewsItems = [];
+    this.allClusters = null;
     this.renderRequestId += 1; // Cancel in-flight clustering from previous renders.
     this.setDataBadge('live');
     this.setCount(0);
@@ -351,7 +544,7 @@ export class NewsPanel extends Panel {
     const html = items
       .map(
         (item) => `
-      <div class="item ${item.isAlert ? 'alert' : ''}" ${item.monitorColor ? `style="border-inline-start-color: ${escapeHtml(item.monitorColor)}"` : ''}>
+      <div class="item ${item.isAlert ? 'alert' : ''}" data-news-id="${escapeHtml(item.link)}" ${item.monitorColor ? `style="border-inline-start-color: ${escapeHtml(item.monitorColor)}"` : ''}>
         <div class="item-source">
           ${escapeHtml(item.source)}
           ${item.lang && item.lang !== getCurrentLanguage() ? `<span class="lang-badge">${item.lang.toUpperCase()}</span>` : ''}
@@ -373,6 +566,15 @@ export class NewsPanel extends Panel {
   }
 
   private renderClusters(clusters: ClusteredEvent[]): void {
+    this.allClusters = clusters;
+    if (this.activeSearchQuery || this.isolatedNewsLink) {
+      this.applyActiveSearchFilter();
+      return;
+    }
+    this.renderClustersInternal(clusters, false);
+  }
+
+  private renderClustersInternal(clusters: ClusteredEvent[], disableVirtual: boolean): void {
     // Sort by threat priority, then by time within same level
     const sorted = [...clusters].sort((a, b) => {
       const pa = THREAT_PRIORITY[a.threat?.level ?? 'info'];
@@ -415,11 +617,11 @@ export class NewsPanel extends Panel {
       };
     });
 
-    // Use windowed rendering for large lists, direct render for small
-    if (this.useVirtualScroll && sorted.length > VIRTUAL_SCROLL_THRESHOLD && this.windowedList) {
+    // Use windowed rendering for large lists, direct render for small or filtered lists
+    if (!disableVirtual && this.useVirtualScroll && sorted.length > VIRTUAL_SCROLL_THRESHOLD && this.windowedList) {
       this.windowedList.setItems(prepared);
     } else {
-      // Direct render for small lists
+      // Direct render for small lists or active search filter so isolated items are always in DOM
       const html = prepared
         .map(p => this.renderClusterHtmlSafely(p.cluster, p.isNew, p.shouldHighlight, p.showNewTag))
         .join('');

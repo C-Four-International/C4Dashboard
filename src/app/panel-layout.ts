@@ -167,6 +167,42 @@ export class PanelLayoutManager implements AppModule {
             </div>
             <span class="header-clock" id="headerClock" style="margin-right: auto; padding-left: 12px;"></span>
             <div style="display: flex; gap: 8px; align-items: center;">
+              <div class="header-search-wrap" id="headerSearchWrap">
+                <div class="header-search-bar" id="headerSearchBar">
+                  <button
+                    type="button"
+                    class="header-action-btn icon-circle header-search-btn"
+                    id="headerSearchBtn"
+                    title="Search &amp; isolate map, layers, locations, and news (Ctrl+K)"
+                    aria-label="Search map, layers, locations, and news"
+                    aria-expanded="false"
+                    aria-controls="headerSearchResults"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="11" cy="11" r="7"/>
+                      <line x1="20" y1="20" x2="16.65" y2="16.65"/>
+                    </svg>
+                  </button>
+                  <input
+                    type="text"
+                    class="header-search-input"
+                    id="headerSearchInput"
+                    placeholder="Search map, layers, locations, news…"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Search map, layers, locations, and news"
+                  />
+                  <span class="header-search-count hidden" id="headerSearchCount"></span>
+                  <button
+                    type="button"
+                    class="header-search-clear hidden"
+                    id="headerSearchClear"
+                    title="Clear search &amp; restore all"
+                    aria-label="Clear search and restore all"
+                  >&times;</button>
+                </div>
+                <div class="header-search-results hidden" id="headerSearchResults" role="listbox" aria-label="Search results"></div>
+              </div>
               <div class="header-settings-wrap">
                 <button
                   type="button"

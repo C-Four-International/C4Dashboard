@@ -153,6 +153,37 @@ export interface CountryClickPayload {
   name?: string;
 }
 
+export interface MapSearchableItem {
+  id: string;
+  layerKey: keyof MapLayers;
+  category: string;
+  icon: string;
+  title: string;
+  subtitle: string;
+  lat: number;
+  lon: number;
+  zoom?: number;
+  popupType?: PopupType;
+  popupData?: unknown;
+  keywords?: string;
+}
+
+export interface MapLayerDefinition {
+  key: keyof MapLayers;
+  label: string;
+  icon: string;
+  enabled: boolean;
+}
+
+export interface MapLocationTarget {
+  label: string;
+  lat: number;
+  lon: number;
+  zoom?: number;
+  countryCode?: string;
+  bbox?: [number, number, number, number];
+}
+
 interface DeckMapState {
   zoom: number;
   pan: { x: number; y: number };
@@ -481,6 +512,16 @@ export class DeckGLMap {
   private mapStyleChangeHandler: ((e: Event) => void) | null = null;
   private pendingStyleLoadHandler: (() => void) | null = null;
   private attributionEl: HTMLElement | null = null;
+  private searchIsolation: {
+    mode: 'item' | 'items' | 'layer' | 'location';
+    label: string;
+    items: MapSearchableItem[];
+    countryCode?: string;
+    savedLayers: MapLayers;
+  } | null = null;
+  private isolationBannerEl: HTMLElement | null = null;
+  private isolationPopupTimer: ReturnType<typeof setTimeout> | null = null;
+  private onSearchIsolationClear?: () => void;
 
   // Country highlight state
   private countryGeoJsonLoaded = false;
@@ -2001,13 +2042,17 @@ export class DeckGLMap {
       layers.push(...this.createMeasureLayers());
     }
 
+    if (this.searchIsolation && this.searchIsolation.items.length > 0) {
+      layers.push(...this.createSearchIsolationLayers());
+    }
+
     const result = layers.filter(Boolean) as LayersList;
 
     const collisionExt = new CollisionFilterExtension();
     const collidableResult = result.map((layer: any) => {
       const type = layer?.constructor?.layerName;
       if (type === 'IconLayer' || type === 'TextLayer') {
-        const isExempt = layer.id === 'military-flights-layer' || layer.id === 'military-vessels-layer' || layer.id === 'threat-score-layer' || layer.id === 'military-clusters-badge' || layer.id.startsWith('aqi-') || layer.id.startsWith('measure-');
+        const isExempt = layer.id === 'military-flights-layer' || layer.id === 'military-vessels-layer' || layer.id === 'threat-score-layer' || layer.id === 'military-clusters-badge' || layer.id.startsWith('aqi-') || layer.id.startsWith('measure-') || layer.id.startsWith('search-isolation-');
         if (isExempt) return layer;
         return layer.clone({
           extensions: [...(layer.props.extensions || []), collisionExt],
@@ -5149,6 +5194,12 @@ export class DeckGLMap {
           </div>`,
         };
       }
+      case 'search-isolation-points': {
+        const item = info.object as MapSearchableItem;
+        return {
+          html: `<div class="deckgl-tooltip"><strong>${text(item.title)}</strong><br/><span>${text(item.category)}${item.subtitle ? ` · ${text(item.subtitle)}` : ''}</span></div>`,
+        };
+      }
       default:
         return null;
     }
@@ -5176,6 +5227,22 @@ export class DeckGLMap {
 
     const rawClickLayerId = info.layer?.id || '';
     const layerId = rawClickLayerId.endsWith('-ghost') ? rawClickLayerId.slice(0, -6) : rawClickLayerId;
+
+    if (layerId === 'search-isolation-points') {
+      const item = info.object as MapSearchableItem;
+      if (item?.popupType && item.popupData) {
+        this.popup.show({
+          type: item.popupType,
+          data: item.popupData as any,
+          ...(item.popupType === 'hotspot' ? { relatedNews: this.getRelatedNews(item.popupData as Hotspot) } : {}),
+          x: info.x ?? 0,
+          y: info.y ?? 0,
+        });
+      } else if (item) {
+        this.setCenter(item.lat, item.lon, Math.max(this.maplibreMap?.getZoom() || 4, item.zoom ?? 5.5));
+      }
+      return;
+    }
 
     // Threat Score beacons show score breakdown & top contributing intelligence reports
     if (layerId === 'threat-score-layer') {
@@ -8449,7 +8516,1172 @@ export class DeckGLMap {
     } catch { /* layers may not be ready */ }
   }
 
+  private createSearchIsolationLayers(): Layer[] {
+    const items = this.searchIsolation?.items ?? [];
+    if (items.length === 0) return [];
+    const isLight = this.currentMapTheme === 'light' && this.mapBasemapStyle !== 'satellite';
+    const ringColor: [number, number, number, number] = [34, 211, 238, 220];
+    const fillColor: [number, number, number, number] = [6, 182, 212, 55];
+    const dotColor: [number, number, number, number] = [34, 211, 238, 255];
+
+    const layers: Layer[] = [
+      new ScatterplotLayer<MapSearchableItem>({
+        id: 'search-isolation-rings',
+        data: items,
+        getPosition: (d) => [d.lon, d.lat],
+        getRadius: 20,
+        radiusUnits: 'pixels',
+        radiusMinPixels: 16,
+        radiusMaxPixels: 28,
+        stroked: true,
+        filled: true,
+        getFillColor: fillColor,
+        getLineColor: ringColor,
+        lineWidthMinPixels: 2.5,
+        pickable: false,
+        parameters: { depthCompare: 'always' },
+      }),
+      new ScatterplotLayer<MapSearchableItem>({
+        id: 'search-isolation-points',
+        data: items,
+        getPosition: (d) => [d.lon, d.lat],
+        getRadius: 7,
+        radiusUnits: 'pixels',
+        radiusMinPixels: 6,
+        radiusMaxPixels: 11,
+        stroked: true,
+        filled: true,
+        getFillColor: dotColor,
+        getLineColor: [255, 255, 255, 255],
+        lineWidthMinPixels: 2,
+        pickable: true,
+        parameters: { depthCompare: 'always' },
+      }),
+    ];
+
+    if (items.length <= 25) {
+      layers.push(
+        new TextLayer<MapSearchableItem>({
+          id: 'search-isolation-labels',
+          data: items,
+          getPosition: (d) => [d.lon, d.lat],
+          getText: (d) => d.title.length > 32 ? `${d.title.slice(0, 31)}…` : d.title,
+          getSize: 12,
+          sizeUnits: 'pixels',
+          fontFamily: 'Montserrat, system-ui, -apple-system, sans-serif',
+          fontWeight: 700,
+          characterSet: 'auto',
+          getColor: isLight ? [15, 23, 42, 255] : [248, 250, 252, 255],
+          background: true,
+          getBackgroundColor: isLight ? [255, 255, 255, 238] : [15, 23, 42, 232],
+          getBorderColor: [34, 211, 238, 200],
+          getBorderWidth: 1,
+          backgroundPadding: [6, 3, 6, 3],
+          getPixelOffset: [0, -24],
+          getTextAnchor: 'middle',
+          getAlignmentBaseline: 'bottom',
+          pickable: false,
+          parameters: { depthCompare: 'always' },
+        }),
+      );
+    }
+
+    return layers;
+  }
+
+  public getLayerDefinitions(): MapLayerDefinition[] {
+    const defs: MapLayerDefinition[] = [];
+    const seen = new Set<string>();
+    const toggles = this.container.querySelectorAll<HTMLElement>('.layer-toggle[data-layer]');
+    toggles.forEach((el) => {
+      const key = el.getAttribute('data-layer') as keyof MapLayers | null;
+      if (!key || seen.has(key) || !(key in this.state.layers)) return;
+      seen.add(key);
+      const label = el.querySelector('.toggle-label')?.textContent?.trim() || key;
+      const icon = el.querySelector('.toggle-icon')?.textContent?.trim() || '◈';
+      defs.push({
+        key,
+        label,
+        icon,
+        enabled: Boolean(this.state.layers[key]),
+      });
+    });
+    return defs;
+  }
+
+  public getSearchableItems(): MapSearchableItem[] {
+    const items: MapSearchableItem[] = [];
+    const isValidCoord = (lat: unknown, lon: unknown): lat is number =>
+      typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon);
+
+    // 1. Static / Configured map items
+    for (const h of this.hotspots) {
+      if (!isValidCoord(h.lat, h.lon)) continue;
+      items.push({
+        id: `hotspot:${h.id}`,
+        layerKey: 'hotspots',
+        category: 'Intel Hotspot',
+        icon: '📍',
+        title: h.name,
+        subtitle: h.location || h.subtext || 'Geopolitical hotspot',
+        lat: h.lat,
+        lon: h.lon,
+        zoom: 5.2,
+        popupType: 'hotspot',
+        popupData: h,
+        keywords: `${h.subtext || ''} ${h.location || ''} ${h.keywords?.join(' ') || ''} ${h.description || ''}`,
+      });
+    }
+
+    for (const c of CONFLICT_ZONES) {
+      if (!c.center || !isValidCoord(c.center[1], c.center[0])) continue;
+      items.push({
+        id: `conflict:${c.id}`,
+        layerKey: 'conflicts',
+        category: 'Conflict Zone',
+        icon: '⚔',
+        title: c.name,
+        subtitle: c.parties?.join(' vs ') || c.location || 'Active conflict zone',
+        lat: c.center[1],
+        lon: c.center[0],
+        zoom: 4.8,
+        popupType: 'conflict',
+        popupData: c,
+        keywords: `${c.parties?.join(' ') || ''} ${c.keywords?.join(' ') || ''} ${c.location || ''} ${c.description || ''}`,
+      });
+    }
+
+    for (const b of MILITARY_BASES) {
+      if (!isValidCoord(b.lat, b.lon)) continue;
+      items.push({
+        id: `base:${b.id}`,
+        layerKey: 'bases',
+        category: 'Military Base',
+        icon: '🏛',
+        title: b.name,
+        subtitle: `${b.type.toUpperCase()}${b.country ? ` · ${b.country}` : ''}${b.arm ? ` · ${b.arm}` : ''}`,
+        lat: b.lat,
+        lon: b.lon,
+        zoom: 6.2,
+        popupType: 'base',
+        popupData: b,
+        keywords: `${b.type} ${b.country || ''} ${b.arm || ''} ${b.description || ''}`,
+      });
+    }
+
+    for (const p of PIPELINES) {
+      if (!p.points || p.points.length === 0) continue;
+      const mid = p.points[Math.floor(p.points.length / 2)];
+      if (!mid || !isValidCoord(mid[1], mid[0])) continue;
+      items.push({
+        id: `pipeline:${p.id}`,
+        layerKey: 'pipelines',
+        category: 'Pipeline',
+        icon: '🛢',
+        title: p.name,
+        subtitle: `${p.type.toUpperCase()}${p.operator ? ` · ${p.operator}` : ''}${p.countries?.length ? ` · ${p.countries.join(', ')}` : ''}`,
+        lat: mid[1],
+        lon: mid[0],
+        zoom: 4.6,
+        popupType: 'pipeline',
+        popupData: p,
+        keywords: `${p.type} ${p.operator || ''} ${p.countries?.join(' ') || ''} ${p.status}`,
+      });
+    }
+
+    for (const c of UNDERSEA_CABLES) {
+      if (!c.points || c.points.length === 0) continue;
+      const mid = c.points[Math.floor(c.points.length / 2)];
+      if (!mid || !isValidCoord(mid[1], mid[0])) continue;
+      items.push({
+        id: `cable:${c.id}`,
+        layerKey: 'cables',
+        category: 'Undersea Cable',
+        icon: '🌐',
+        title: c.name,
+        subtitle: c.owners?.slice(0, 2).join(', ') || (c.major ? 'Major subsea cable' : 'Subsea cable'),
+        lat: mid[1],
+        lon: mid[0],
+        zoom: 4.2,
+        popupType: 'cable',
+        popupData: c,
+        keywords: `${c.owners?.join(' ') || ''} ${c.landingPoints?.map((lp) => `${lp.city || ''} ${lp.countryName}`).join(' ') || ''}`,
+      });
+    }
+
+    for (const d of AI_DATA_CENTERS) {
+      if (!isValidCoord(d.lat, d.lon)) continue;
+      items.push({
+        id: `datacenter:${d.id}`,
+        layerKey: 'datacenters',
+        category: 'AI Data Center',
+        icon: '🖥',
+        title: d.name,
+        subtitle: `${d.owner} · ${d.country}${d.chipType ? ` · ${d.chipType}` : ''}`,
+        lat: d.lat,
+        lon: d.lon,
+        zoom: 6.2,
+        popupType: 'datacenter',
+        popupData: d,
+        keywords: `${d.owner} ${d.country} ${d.chipType || ''} ${d.sector || ''}`,
+      });
+    }
+
+    for (const n of NUCLEAR_FACILITIES) {
+      if (n.status === 'decommissioned' || !isValidCoord(n.lat, n.lon)) continue;
+      items.push({
+        id: `nuclear:${n.id}`,
+        layerKey: 'nuclear',
+        category: 'Nuclear Facility',
+        icon: '☢',
+        title: n.name,
+        subtitle: `${n.type}${n.operator ? ` · ${n.operator}` : ''} · ${n.status}`,
+        lat: n.lat,
+        lon: n.lon,
+        zoom: 6.0,
+        popupType: 'nuclear',
+        popupData: n,
+        keywords: `${n.type} ${n.operator || ''} ${n.status}`,
+      });
+    }
+
+    for (const g of GAMMA_IRRADIATORS) {
+      if (!isValidCoord(g.lat, g.lon)) continue;
+      items.push({
+        id: `irradiator:${g.id}`,
+        layerKey: 'irradiators',
+        category: 'Gamma Irradiator',
+        icon: '☢',
+        title: `${g.city}, ${g.country}`,
+        subtitle: g.organization || 'Gamma irradiator facility',
+        lat: g.lat,
+        lon: g.lon,
+        zoom: 6.0,
+        popupType: 'irradiator',
+        popupData: g,
+        keywords: `${g.city} ${g.country} ${g.organization || ''}`,
+      });
+    }
+
+    for (const w of STRATEGIC_WATERWAYS) {
+      if (!isValidCoord(w.lat, w.lon)) continue;
+      items.push({
+        id: `waterway:${w.id}`,
+        layerKey: 'waterways',
+        category: 'Strategic Waterway',
+        icon: '⚓',
+        title: w.name,
+        subtitle: w.description || 'Maritime chokepoint',
+        lat: w.lat,
+        lon: w.lon,
+        zoom: 5.5,
+        popupType: 'waterway',
+        popupData: w,
+        keywords: w.description || '',
+      });
+    }
+
+    for (const s of SPACEPORTS) {
+      if (!isValidCoord(s.lat, s.lon)) continue;
+      items.push({
+        id: `spaceport:${s.id}`,
+        layerKey: 'spaceports',
+        category: 'Spaceport',
+        icon: '🚀',
+        title: s.name,
+        subtitle: `${s.operator} · ${s.country}`,
+        lat: s.lat,
+        lon: s.lon,
+        zoom: 6.0,
+        popupType: 'spaceport',
+        popupData: s,
+        keywords: `${s.operator} ${s.country} ${s.status}`,
+      });
+    }
+
+    for (const m of CRITICAL_MINERALS) {
+      if (!isValidCoord(m.lat, m.lon)) continue;
+      items.push({
+        id: `mineral:${m.id}`,
+        layerKey: 'minerals',
+        category: 'Critical Mineral',
+        icon: '⛏',
+        title: m.name,
+        subtitle: `${m.mineral} · ${m.country} · ${m.operator}`,
+        lat: m.lat,
+        lon: m.lon,
+        zoom: 5.8,
+        popupType: 'mineral',
+        popupData: m,
+        keywords: `${m.mineral} ${m.country} ${m.operator} ${m.significance}`,
+      });
+    }
+
+    for (const e of ECONOMIC_CENTERS) {
+      if (!isValidCoord(e.lat, e.lon)) continue;
+      items.push({
+        id: `economic:${e.id}`,
+        layerKey: 'economic',
+        category: 'Economic Center',
+        icon: '🏛',
+        title: e.name,
+        subtitle: `${e.type} · ${e.country}`,
+        lat: e.lat,
+        lon: e.lon,
+        zoom: 5.8,
+        popupType: 'economic',
+        popupData: e,
+        keywords: `${e.type} ${e.country} ${e.description || ''}`,
+      });
+    }
+
+    for (const port of PORTS) {
+      if (!isValidCoord(port.lat, port.lon)) continue;
+      items.push({
+        id: `port:${port.id}`,
+        layerKey: 'ais',
+        category: 'Strategic Port',
+        icon: '⚓',
+        title: port.name,
+        subtitle: `${port.country} · ${port.type}`,
+        lat: port.lat,
+        lon: port.lon,
+        zoom: 6.2,
+        popupType: 'port',
+        popupData: port,
+        keywords: `${port.country} ${port.type} ${port.note || ''}`,
+      });
+    }
+
+    for (const inv of GULF_INVESTMENTS) {
+      if (!isValidCoord(inv.lat, inv.lon)) continue;
+      items.push({
+        id: `gulf:${inv.id}`,
+        layerKey: 'gulfInvestments',
+        category: 'Gulf FDI',
+        icon: '💼',
+        title: inv.assetName,
+        subtitle: `${inv.investingEntity} · ${inv.targetCountry} · ${inv.sector}`,
+        lat: inv.lat,
+        lon: inv.lon,
+        zoom: 5.6,
+        keywords: `${inv.investingEntity} ${inv.targetCountry} ${inv.sector} ${inv.description} ${inv.tags?.join(' ') || ''}`,
+      });
+    }
+
+    for (const ap of getLoadedInternationalAirports()) {
+      if (!isValidCoord(ap.lat, ap.lon)) continue;
+      items.push({
+        id: `airport:${ap.icao || ap.iata}`,
+        layerKey: 'flights',
+        category: 'Airport',
+        icon: '✈',
+        title: `${ap.name} (${ap.iata || ap.icao})`,
+        subtitle: `${ap.city}, ${ap.country}`,
+        lat: ap.lat,
+        lon: ap.lon,
+        zoom: 7.0,
+        popupType: 'airport',
+        popupData: ap,
+        keywords: `${ap.iata} ${ap.icao} ${ap.city} ${ap.country}`,
+      });
+    }
+
+    if (SITE_VARIANT === 'tech') {
+      for (const hq of TECH_HQS) {
+        if (!isValidCoord(hq.lat, hq.lon)) continue;
+        items.push({
+          id: `techhq:${hq.id}`,
+          layerKey: 'techHQs',
+          category: 'Tech HQ',
+          icon: '💻',
+          title: hq.company,
+          subtitle: `${hq.city}, ${hq.country}`,
+          lat: hq.lat,
+          lon: hq.lon,
+          zoom: 6.0,
+          popupType: 'techHQ',
+          popupData: hq,
+          keywords: `${hq.city} ${hq.country} ${hq.type}`,
+        });
+      }
+      for (const hub of STARTUP_HUBS) {
+        if (!isValidCoord(hub.lat, hub.lon)) continue;
+        items.push({
+          id: `startuphub:${hub.id}`,
+          layerKey: 'startupHubs',
+          category: 'Startup Hub',
+          icon: '🚀',
+          title: hub.name,
+          subtitle: `${hub.city}, ${hub.country}`,
+          lat: hub.lat,
+          lon: hub.lon,
+          zoom: 5.8,
+          popupType: 'startupHub',
+          popupData: hub,
+          keywords: `${hub.city} ${hub.country}`,
+        });
+      }
+      for (const acc of ACCELERATORS) {
+        if (!isValidCoord(acc.lat, acc.lon)) continue;
+        items.push({
+          id: `accelerator:${acc.id}`,
+          layerKey: 'accelerators',
+          category: 'Accelerator',
+          icon: '⚡',
+          title: acc.name,
+          subtitle: `${acc.city}, ${acc.country}`,
+          lat: acc.lat,
+          lon: acc.lon,
+          zoom: 6.0,
+          popupType: 'accelerator',
+          popupData: acc,
+          keywords: `${acc.city} ${acc.country} ${acc.type}`,
+        });
+      }
+      for (const cr of CLOUD_REGIONS) {
+        if (!isValidCoord(cr.lat, cr.lon)) continue;
+        items.push({
+          id: `cloud:${cr.id}`,
+          layerKey: 'cloudRegions',
+          category: 'Cloud Region',
+          icon: '☁',
+          title: cr.name,
+          subtitle: `${cr.provider} · ${cr.city}, ${cr.country}`,
+          lat: cr.lat,
+          lon: cr.lon,
+          zoom: 5.8,
+          popupType: 'cloudRegion',
+          popupData: cr,
+          keywords: `${cr.provider} ${cr.city} ${cr.country}`,
+        });
+      }
+    }
+
+    if (SITE_VARIANT === 'finance') {
+      for (const ex of STOCK_EXCHANGES) {
+        if (!isValidCoord(ex.lat, ex.lon)) continue;
+        items.push({
+          id: `exchange:${ex.id}`,
+          layerKey: 'stockExchanges',
+          category: 'Stock Exchange',
+          icon: '📈',
+          title: `${ex.shortName} — ${ex.name}`,
+          subtitle: `${ex.city}, ${ex.country}`,
+          lat: ex.lat,
+          lon: ex.lon,
+          zoom: 6.0,
+          popupType: 'stockExchange',
+          popupData: ex,
+          keywords: `${ex.shortName} ${ex.city} ${ex.country} ${ex.tier}`,
+        });
+      }
+      for (const fc of FINANCIAL_CENTERS) {
+        if (!isValidCoord(fc.lat, fc.lon)) continue;
+        items.push({
+          id: `fin:${fc.id}`,
+          layerKey: 'financialCenters',
+          category: 'Financial Center',
+          icon: '🏦',
+          title: fc.name,
+          subtitle: `${fc.city}, ${fc.country}`,
+          lat: fc.lat,
+          lon: fc.lon,
+          zoom: 6.0,
+          popupType: 'financialCenter',
+          popupData: fc,
+          keywords: `${fc.city} ${fc.country} ${fc.type}`,
+        });
+      }
+      for (const cb of CENTRAL_BANKS) {
+        if (!isValidCoord(cb.lat, cb.lon)) continue;
+        items.push({
+          id: `cb:${cb.id}`,
+          layerKey: 'centralBanks',
+          category: 'Central Bank',
+          icon: '🏛',
+          title: `${cb.shortName} — ${cb.name}`,
+          subtitle: `${cb.city}, ${cb.country}`,
+          lat: cb.lat,
+          lon: cb.lon,
+          zoom: 6.0,
+          popupType: 'centralBank',
+          popupData: cb,
+          keywords: `${cb.shortName} ${cb.currency || ''} ${cb.city} ${cb.country}`,
+        });
+      }
+      for (const ch of COMMODITY_HUBS) {
+        if (!isValidCoord(ch.lat, ch.lon)) continue;
+        items.push({
+          id: `commodity:${ch.id}`,
+          layerKey: 'commodityHubs',
+          category: 'Commodity Hub',
+          icon: '📦',
+          title: ch.name,
+          subtitle: `${ch.city}, ${ch.country}`,
+          lat: ch.lat,
+          lon: ch.lon,
+          zoom: 6.0,
+          popupType: 'commodityHub',
+          popupData: ch,
+          keywords: `${ch.city} ${ch.country} ${ch.commodities?.join(' ') || ''}`,
+        });
+      }
+    }
+
+    // 2. Live / Dynamic layer items currently loaded on the map
+    for (const f of this.militaryFlights) {
+      if (shouldFilterOutAircraft(f) || !isValidCoord(f.lat, f.lon)) continue;
+      items.push({
+        id: `milflight:${f.id}`,
+        layerKey: 'military',
+        category: 'Military Flight',
+        icon: '✈',
+        title: f.callsign || f.hexCode || 'Military Aircraft',
+        subtitle: `${f.aircraftModel || f.aircraftType} · ${f.operatorCountry || f.operator.toUpperCase()}${f.altitude ? ` · ${Math.round(f.altitude).toLocaleString()} ft` : ''}`,
+        lat: f.lat,
+        lon: f.lon,
+        zoom: 6.5,
+        popupType: 'militaryFlight',
+        popupData: f,
+        keywords: `${f.callsign} ${f.hexCode} ${f.registration || ''} ${f.aircraftType} ${f.aircraftModel || ''} ${f.operator} ${f.operatorCountry} ${f.squawk || ''} ${f.note || ''} ${f.enriched?.operatorName || ''}`,
+      });
+    }
+
+    for (const v of this.militaryVessels) {
+      if (shouldFilterOutShip(v) || !isValidCoord(v.lat, v.lon)) continue;
+      items.push({
+        id: `milvessel:${v.id}`,
+        layerKey: 'military',
+        category: 'Military Vessel',
+        icon: '⚓',
+        title: v.name || v.hullNumber || v.mmsi,
+        subtitle: `${v.hullNumber ? `${v.hullNumber} · ` : ''}${v.vesselType} · ${v.operatorCountry || String(v.operator).toUpperCase()}`,
+        lat: v.lat,
+        lon: v.lon,
+        zoom: 6.5,
+        popupType: 'militaryVessel',
+        popupData: v,
+        keywords: `${v.name} ${v.hullNumber || ''} ${v.mmsi} ${v.vesselType} ${v.operatorCountry} ${v.usniStrikeGroup || ''} ${v.usniRegion || ''} ${v.note || ''}`,
+      });
+    }
+
+    for (const eq of this.earthquakes) {
+      const lat = eq.location?.latitude;
+      const lon = eq.location?.longitude;
+      if (!isValidCoord(lat, lon)) continue;
+      items.push({
+        id: `eq:${eq.id}`,
+        layerKey: 'natural',
+        category: 'Earthquake',
+        icon: '🌋',
+        title: `M${eq.magnitude.toFixed(1)} — ${eq.place}`,
+        subtitle: `Depth ${eq.depthKm.toFixed(0)} km`,
+        lat,
+        lon,
+        zoom: 6.0,
+        popupType: 'earthquake',
+        popupData: eq,
+        keywords: `${eq.place} earthquake seismic m${eq.magnitude.toFixed(1)}`,
+      });
+    }
+
+    for (const ev of this.naturalEvents) {
+      if (!isValidCoord(ev.lat, ev.lon)) continue;
+      items.push({
+        id: `natevent:${ev.id}`,
+        layerKey: 'natural',
+        category: 'Natural Event',
+        icon: '🌪',
+        title: ev.title,
+        subtitle: ev.categoryTitle || ev.category,
+        lat: ev.lat,
+        lon: ev.lon,
+        zoom: 5.5,
+        popupType: 'natEvent',
+        popupData: ev,
+        keywords: `${ev.categoryTitle} ${ev.category} ${ev.description || ''}`,
+      });
+    }
+
+    for (const w of this.weatherAlerts) {
+      const lat = w.centroid?.[1];
+      const lon = w.centroid?.[0];
+      if (!isValidCoord(lat, lon)) continue;
+      items.push({
+        id: `weather:${w.id}`,
+        layerKey: 'weather',
+        category: 'Weather Alert',
+        icon: '⛈',
+        title: w.event,
+        subtitle: `${w.severity} · ${w.areaDesc}`,
+        lat,
+        lon,
+        zoom: 5.8,
+        popupType: 'weather',
+        popupData: w,
+        keywords: `${w.headline} ${w.areaDesc} ${w.severity}`,
+      });
+    }
+
+    for (const o of this.outages) {
+      if (!isValidCoord(o.lat, o.lon)) continue;
+      items.push({
+        id: `outage:${o.id}`,
+        layerKey: 'outages',
+        category: 'Internet Outage',
+        icon: '📡',
+        title: o.title,
+        subtitle: `${o.country}${o.region ? ` · ${o.region}` : ''} · ${o.severity}`,
+        lat: o.lat,
+        lon: o.lon,
+        zoom: 5.5,
+        popupType: 'outage',
+        popupData: o,
+        keywords: `${o.country} ${o.region || ''} ${o.cause || ''} ${o.description || ''}`,
+      });
+    }
+
+    for (const ct of this.cyberThreats) {
+      if (!isValidCoord(ct.lat, ct.lon)) continue;
+      items.push({
+        id: `cyber:${ct.id}`,
+        layerKey: 'cyberThreats',
+        category: 'Cyber Threat',
+        icon: '🛡',
+        title: ct.indicator,
+        subtitle: `${ct.type}${ct.malwareFamily ? ` · ${ct.malwareFamily}` : ''}${ct.country ? ` · ${ct.country}` : ''}`,
+        lat: ct.lat,
+        lon: ct.lon,
+        zoom: 5.8,
+        popupType: 'cyberThreat',
+        popupData: ct,
+        keywords: `${ct.type} ${ct.malwareFamily || ''} ${ct.country || ''} ${ct.source} ${ct.tags?.join(' ') || ''}`,
+      });
+    }
+
+    for (const bgp of this.bgpAnomalies) {
+      if (!isValidCoord(bgp.lat, bgp.lon)) continue;
+      items.push({
+        id: `bgp:${bgp.id}`,
+        layerKey: 'bgpAnomalies',
+        category: 'BGP Anomaly',
+        icon: '🔀',
+        title: `AS${bgp.originAsn} ${bgp.originOrg || bgp.type.toUpperCase()}`,
+        subtitle: `${bgp.type} · ${bgp.originCountry || bgp.countryCode || ''} · ${bgp.prefixes.slice(0, 2).join(', ')}`,
+        lat: bgp.lat,
+        lon: bgp.lon,
+        zoom: 5.5,
+        popupType: 'bgpAnomaly',
+        popupData: bgp,
+        keywords: `as${bgp.originAsn} ${bgp.originOrg || ''} ${bgp.originCountry || ''} ${bgp.prefixes.join(' ')} ${bgp.description || ''}`,
+      });
+    }
+
+    for (const pr of this.protests) {
+      if (!isValidCoord(pr.lat, pr.lon)) continue;
+      items.push({
+        id: `protest:${pr.id}`,
+        layerKey: 'protests',
+        category: 'Protest / Unrest',
+        icon: '📢',
+        title: pr.title,
+        subtitle: `${pr.city ? `${pr.city}, ` : ''}${pr.country} · ${pr.eventType}`,
+        lat: pr.lat,
+        lon: pr.lon,
+        zoom: 6.0,
+        popupType: 'protest',
+        popupData: pr,
+        keywords: `${pr.city || ''} ${pr.country} ${pr.eventType} ${pr.summary || ''} ${pr.actors?.join(' ') || ''}`,
+      });
+    }
+
+    for (const hc of this.humanConflictEvents) {
+      const lat = Number(hc.lat);
+      const lon = Number(hc.lon);
+      if (!isValidCoord(lat, lon)) continue;
+      items.push({
+        id: `hconflict:${hc.id}`,
+        layerKey: 'humanConflict',
+        category: 'Armed Conflict',
+        icon: '💥',
+        title: hc.title,
+        subtitle: `${hc.location ? `${hc.location}, ` : ''}${hc.country} · ${hc.category}`,
+        lat,
+        lon,
+        zoom: 6.0,
+        popupType: 'humanConflict',
+        popupData: hc,
+        keywords: `${hc.country} ${hc.location || ''} ${hc.category} ${hc.actors?.join(' ') || ''} ${hc.notes || ''}`,
+      });
+    }
+
+    for (const u of this.ucdpEvents) {
+      if (!isValidCoord(u.latitude, u.longitude)) continue;
+      items.push({
+        id: `ucdp:${u.id}`,
+        layerKey: 'ucdpEvents',
+        category: 'UCDP Event',
+        icon: '⚔',
+        title: `${u.side_a} vs ${u.side_b}`,
+        subtitle: `${u.country} · ${u.type_of_violence} · ${u.date_start}`,
+        lat: u.latitude,
+        lon: u.longitude,
+        zoom: 6.0,
+        keywords: `${u.country} ${u.side_a} ${u.side_b} ${u.type_of_violence}`,
+      });
+    }
+
+    for (const rad of this.radiationData) {
+      if (!isValidCoord(rad.lat, rad.lon)) continue;
+      items.push({
+        id: `rad:${rad.id}`,
+        layerKey: 'radiation',
+        category: 'Radiation Station',
+        icon: '☢',
+        title: rad.name,
+        subtitle: `${rad.cpm} ${rad.unit} (${rad.status}) · ${rad.country}`,
+        lat: rad.lat,
+        lon: rad.lon,
+        zoom: 6.2,
+        popupType: 'radiation',
+        popupData: rad,
+        keywords: `${rad.city} ${rad.state || ''} ${rad.country} ${rad.source} ${rad.status}`,
+      });
+    }
+
+    for (const ob of this.outbreaksData) {
+      if (!isValidCoord(ob.lat, ob.lon)) continue;
+      items.push({
+        id: `outbreak:${ob.id}`,
+        layerKey: 'outbreaks',
+        category: 'Disease Outbreak',
+        icon: '🦠',
+        title: ob.title,
+        subtitle: `${ob.disease} · ${ob.country} · ${ob.source}`,
+        lat: ob.lat,
+        lon: ob.lon,
+        zoom: 5.6,
+        popupType: 'outbreak',
+        popupData: ob,
+        keywords: `${ob.disease} ${ob.country} ${ob.location} ${ob.source} ${ob.summary || ''}`,
+      });
+    }
+
+    for (const delay of this.flightDelays) {
+      if (!isValidCoord(delay.lat, delay.lon)) continue;
+      items.push({
+        id: `delay:${delay.id}`,
+        layerKey: 'flights',
+        category: 'Flight Delay',
+        icon: '🛫',
+        title: `${delay.iata} — ${delay.name}`,
+        subtitle: `${delay.severity} (${delay.avgDelayMinutes}m)${delay.reason ? ` · ${delay.reason}` : ''}`,
+        lat: delay.lat,
+        lon: delay.lon,
+        zoom: 6.5,
+        popupType: 'flight',
+        popupData: delay,
+        keywords: `${delay.iata} ${delay.icao} ${delay.city} ${delay.country} ${delay.reason || ''}`,
+      });
+    }
+
+    for (const notam of filterActiveNotams(this.notams)) {
+      if (!isValidCoord(notam.lat, notam.lon)) continue;
+      items.push({
+        id: `notam:${notam.id}`,
+        layerKey: 'flights',
+        category: 'Airspace NOTAM',
+        icon: '🚫',
+        title: `${notam.notamNumber} — ${notam.name}`,
+        subtitle: `${notam.typeLabel} · ${notam.locationName}`,
+        lat: notam.lat,
+        lon: notam.lon,
+        zoom: 6.2,
+        popupType: 'notam',
+        popupData: notam,
+        keywords: `${notam.notamNumber} ${notam.typeLabel} ${notam.locationName} ${notam.reason}`,
+      });
+    }
+
+    for (const ais of this.aisDisruptions) {
+      if (!isValidCoord(ais.lat, ais.lon)) continue;
+      items.push({
+        id: `ais:${ais.id}`,
+        layerKey: 'ais',
+        category: 'AIS Disruption',
+        icon: '🚢',
+        title: ais.name,
+        subtitle: `${ais.severity} · ${ais.region || ais.type}`,
+        lat: ais.lat,
+        lon: ais.lon,
+        zoom: 5.8,
+        popupType: 'ais',
+        popupData: ais,
+        keywords: `${ais.region || ''} ${ais.type} ${ais.description}`,
+      });
+    }
+
+    for (const ship of this.repairShips) {
+      if (!isValidCoord(ship.lat, ship.lon)) continue;
+      items.push({
+        id: `repair:${ship.id}`,
+        layerKey: 'cables',
+        category: 'Cable Repair Ship',
+        icon: '🚢',
+        title: ship.name,
+        subtitle: `${ship.status}${ship.operator ? ` · ${ship.operator}` : ''}`,
+        lat: ship.lat,
+        lon: ship.lon,
+        zoom: 5.8,
+        popupType: 'repair-ship',
+        popupData: ship,
+        keywords: `${ship.operator || ''} ${ship.cableId} ${ship.note || ''}`,
+      });
+    }
+
+    for (const adv of this.cableAdvisories) {
+      if (!isValidCoord(adv.lat, adv.lon)) continue;
+      items.push({
+        id: `cableadv:${adv.id}`,
+        layerKey: 'cables',
+        category: 'Cable Advisory',
+        icon: '⚠',
+        title: adv.title,
+        subtitle: `${adv.severity} · ${adv.impact}`,
+        lat: adv.lat,
+        lon: adv.lon,
+        zoom: 5.5,
+        popupType: 'cable-advisory',
+        popupData: adv,
+        keywords: `${adv.cableId} ${adv.description} ${adv.impact}`,
+      });
+    }
+
+    for (const st of this.aqiData) {
+      if (!isValidCoord(st.lat, st.lon)) continue;
+      items.push({
+        id: `aqi:${st.uid}`,
+        layerKey: 'aqi',
+        category: 'Air Quality',
+        icon: '🌫',
+        title: st.station.name,
+        subtitle: `AQI ${st.aqi}`,
+        lat: st.lat,
+        lon: st.lon,
+        zoom: 6.5,
+        popupType: 'aqiStation',
+        popupData: st,
+        keywords: `aqi air quality ${st.station.name}`,
+      });
+    }
+
+    for (const cl of this.climateAnomalies) {
+      if (!isValidCoord(cl.lat, cl.lon)) continue;
+      items.push({
+        id: `climate:${cl.zone}`,
+        layerKey: 'climate',
+        category: 'Climate Anomaly',
+        icon: '🌡',
+        title: cl.zone,
+        subtitle: `${cl.type} (${cl.severity}) · ${cl.period}`,
+        lat: cl.lat,
+        lon: cl.lon,
+        zoom: 5.2,
+        popupType: 'climate',
+        popupData: cl,
+        keywords: `${cl.zone} ${cl.type} ${cl.severity}`,
+      });
+    }
+
+    for (const df of this.displacementFlows) {
+      if (!isValidCoord(df.originLat, df.originLon)) continue;
+      items.push({
+        id: `disp:${df.originCode}-${df.asylumCode}`,
+        layerKey: 'displacement',
+        category: 'Displacement Flow',
+        icon: '🚶',
+        title: `${df.originName} → ${df.asylumName}`,
+        subtitle: `${df.refugees.toLocaleString()} displaced`,
+        lat: df.originLat,
+        lon: df.originLon,
+        zoom: 4.8,
+        keywords: `${df.originName} ${df.asylumName} ${df.originCode} ${df.asylumCode}`,
+      });
+    }
+
+    for (let i = 0; i < this.firmsFireData.length && i < 200; i++) {
+      const f = this.firmsFireData[i]!;
+      if (!isValidCoord(f.lat, f.lon)) continue;
+      items.push({
+        id: `fire:${i}:${f.region}`,
+        layerKey: 'fires',
+        category: 'Satellite Fire',
+        icon: '🔥',
+        title: `${f.region} Thermal Anomaly`,
+        subtitle: `FRP ${Math.round(f.frp)} MW · ${f.acq_date}`,
+        lat: f.lat,
+        lon: f.lon,
+        zoom: 6.2,
+        keywords: `${f.region} fire wildfire thermal firms ${f.acq_date}`,
+      });
+    }
+
+    for (let i = 0; i < this.newsLocations.length; i++) {
+      const nl = this.newsLocations[i]!;
+      if (!isValidCoord(nl.lat, nl.lon)) continue;
+      items.push({
+        id: `newsloc:${i}:${nl.lat.toFixed(2)},${nl.lon.toFixed(2)}`,
+        layerKey: 'hotspots',
+        category: 'Map News Event',
+        icon: '📰',
+        title: nl.title,
+        subtitle: `Geo-tagged news · ${nl.threatLevel}`,
+        lat: nl.lat,
+        lon: nl.lon,
+        zoom: 5.5,
+        keywords: `${nl.title} ${nl.threatLevel} ${nl.items?.map((n) => `${n.title} ${n.source}`).join(' ') || ''}`,
+      });
+    }
+
+    return items;
+  }
+
+  public setOnSearchIsolationClear(cb: () => void): void {
+    this.onSearchIsolationClear = cb;
+  }
+
+  public hasSearchIsolation(): boolean {
+    return this.searchIsolation !== null;
+  }
+
+  private createIsolatedLayersMask(keepLayer?: keyof MapLayers): MapLayers {
+    const next = { ...this.state.layers };
+    for (const k of Object.keys(next) as (keyof MapLayers)[]) {
+      next[k] = k === 'dayNight' ? Boolean(this.state.layers.dayNight) : false;
+    }
+    if (keepLayer) {
+      next[keepLayer] = true;
+    }
+    return next;
+  }
+
+  private renderIsolationBanner(label: string, badge: string): void {
+    if (!this.isolationBannerEl) {
+      const el = document.createElement('div');
+      el.className = 'map-isolation-banner';
+      el.id = 'mapIsolationBanner';
+      this.container.appendChild(el);
+      this.isolationBannerEl = el;
+    }
+    this.isolationBannerEl.innerHTML = `
+      <span class="map-isolation-dot" aria-hidden="true"></span>
+      <span class="map-isolation-badge">${escapeHtml(badge)}</span>
+      <span class="map-isolation-label">${escapeHtml(label)}</span>
+      <button type="button" class="map-isolation-clear-btn" title="Restore all map layers &amp; items">Restore &times;</button>
+    `;
+    const clearBtn = this.isolationBannerEl.querySelector('.map-isolation-clear-btn');
+    clearBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.clearSearchIsolation();
+      this.onSearchIsolationClear?.();
+    });
+  }
+
+  private removeIsolationBanner(): void {
+    if (this.isolationBannerEl) {
+      this.isolationBannerEl.remove();
+      this.isolationBannerEl = null;
+    }
+  }
+
+  public isolateSearchItem(item: MapSearchableItem): void {
+    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
+    const wasEnabled = Boolean(this.state.layers[item.layerKey]);
+
+    this.searchIsolation = {
+      mode: 'item',
+      label: item.title,
+      items: [item],
+      savedLayers,
+    };
+
+    this.clearCountryHighlight();
+    const isolatedLayers = this.createIsolatedLayersMask(item.layerKey);
+    this.setLayers(isolatedLayers);
+    if (!wasEnabled) {
+      this.onLayerChange?.(item.layerKey, true, 'programmatic');
+    }
+
+    const minLayerZoom = LAYER_ZOOM_THRESHOLDS[item.layerKey]?.minZoom ?? 3;
+    const targetZoom = Math.max(item.zoom ?? 5.8, minLayerZoom + 1.2);
+    this.setCenter(item.lat, item.lon, targetZoom);
+    this.renderIsolationBanner(item.title, item.category);
+    this.render();
+
+    if (this.isolationPopupTimer) {
+      clearTimeout(this.isolationPopupTimer);
+      this.isolationPopupTimer = null;
+    }
+    if (item.popupType && item.popupData) {
+      this.isolationPopupTimer = setTimeout(() => {
+        this.isolationPopupTimer = null;
+        if (!this.maplibreMap || this.searchIsolation?.items[0]?.id !== item.id) return;
+        const pos = this.projectToScreen(item.lat, item.lon) || this.getContainerCenter();
+        this.popup.show({
+          type: item.popupType!,
+          data: item.popupData as any,
+          ...(item.popupType === 'hotspot' ? { relatedNews: this.getRelatedNews(item.popupData as Hotspot) } : {}),
+          x: pos.x,
+          y: pos.y,
+        });
+      }, 650);
+    }
+  }
+
+  public isolateSearchMatches(label: string, items: MapSearchableItem[]): void {
+    if (items.length === 0) return;
+    if (items.length === 1) {
+      this.isolateSearchItem(items[0]!);
+      return;
+    }
+
+    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
+    this.searchIsolation = {
+      mode: 'items',
+      label,
+      items: items.slice(0, 150),
+      savedLayers,
+    };
+
+    this.clearCountryHighlight();
+    this.popup.hide();
+    // Hide unrelated clutter layers so ONLY the isolated search matches stand out cleanly
+    this.setLayers(this.createIsolatedLayersMask());
+    this.renderIsolationBanner(`"${label}" (${items.length} matches)`, 'ISOLATED');
+    this.render();
+
+    if (this.maplibreMap) {
+      let minLon = Infinity;
+      let maxLon = -Infinity;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      for (const item of items) {
+        if (item.lon < minLon) minLon = item.lon;
+        if (item.lon > maxLon) maxLon = item.lon;
+        if (item.lat < minLat) minLat = item.lat;
+        if (item.lat > maxLat) maxLat = item.lat;
+      }
+      if (Number.isFinite(minLon) && Number.isFinite(minLat)) {
+        if (Math.abs(maxLon - minLon) < 0.5 && Math.abs(maxLat - minLat) < 0.5) {
+          this.setCenter((minLat + maxLat) / 2, (minLon + maxLon) / 2, 5.5);
+        } else {
+          try {
+            this.maplibreMap.fitBounds(
+              [[minLon, minLat], [maxLon, maxLat]],
+              { padding: 64, maxZoom: 6.5, duration: 850 },
+            );
+          } catch {
+            this.setCenter((minLat + maxLat) / 2, (minLon + maxLon) / 2, 3.2);
+          }
+        }
+      }
+    }
+  }
+
+  public isolateLayer(layerKey: keyof MapLayers, label: string): void {
+    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
+    const wasEnabled = Boolean(this.state.layers[layerKey]);
+
+    this.searchIsolation = {
+      mode: 'layer',
+      label,
+      items: [],
+      savedLayers,
+    };
+
+    this.clearCountryHighlight();
+    this.popup.hide();
+    const isolatedLayers = this.createIsolatedLayersMask(layerKey);
+    this.setLayers(isolatedLayers);
+    if (!wasEnabled) {
+      this.onLayerChange?.(layerKey, true, 'user');
+    }
+    this.renderIsolationBanner(label, 'LAYER');
+    this.render();
+  }
+
+  public isolateLocation(target: MapLocationTarget): void {
+    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
+    const pinItem: MapSearchableItem = {
+      id: `location:${target.countryCode || `${target.lat.toFixed(3)},${target.lon.toFixed(3)}`}`,
+      layerKey: 'hotspots',
+      category: target.countryCode ? 'Country' : 'Location',
+      icon: '📍',
+      title: target.label,
+      subtitle: `${target.lat.toFixed(2)}°, ${target.lon.toFixed(2)}°`,
+      lat: target.lat,
+      lon: target.lon,
+      zoom: target.zoom ?? 5,
+    };
+
+    this.searchIsolation = {
+      mode: 'location',
+      label: target.label,
+      items: [pinItem],
+      countryCode: target.countryCode,
+      savedLayers,
+    };
+
+    this.popup.hide();
+    if (target.countryCode) {
+      this.highlightCountry(target.countryCode);
+    } else {
+      this.clearCountryHighlight();
+    }
+
+    if (this.maplibreMap && target.bbox) {
+      const [minLon, minLat, maxLon, maxLat] = target.bbox;
+      try {
+        this.maplibreMap.fitBounds(
+          [[minLon, minLat], [maxLon, maxLat]],
+          { padding: 56, maxZoom: 6.5, duration: 850 },
+        );
+      } catch {
+        this.setCenter(target.lat, target.lon, target.zoom ?? 4.8);
+      }
+    } else {
+      this.setCenter(target.lat, target.lon, target.zoom ?? 5.2);
+    }
+
+    this.renderIsolationBanner(target.label, target.countryCode ? 'COUNTRY' : 'LOCATION');
+    this.render();
+  }
+
+  public clearSearchIsolation(): void {
+    if (this.isolationPopupTimer) {
+      clearTimeout(this.isolationPopupTimer);
+      this.isolationPopupTimer = null;
+    }
+    if (!this.searchIsolation) return;
+    const { savedLayers, countryCode } = this.searchIsolation;
+    this.searchIsolation = null;
+    this.removeIsolationBanner();
+    if (countryCode) {
+      this.clearCountryHighlight();
+    }
+    this.popup.hide();
+    this.setLayers({ ...savedLayers });
+    this.render();
+  }
+
   public destroy(): void {
+    if (this.isolationPopupTimer) {
+      clearTimeout(this.isolationPopupTimer);
+      this.isolationPopupTimer = null;
+    }
+    this.removeIsolationBanner();
+    this.searchIsolation = null;
     if (this.moveTimeoutId) {
       clearTimeout(this.moveTimeoutId);
       this.moveTimeoutId = null;

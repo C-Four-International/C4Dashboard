@@ -13,6 +13,7 @@ export * from './PlaybackControl';
 export * from './StatusPanel';
 export * from './EconomicPanel';
 export * from './SearchModal';
+export * from './HeaderSearchBar';
 export * from './MobileWarningModal';
 export * from './MobileLayerPicker';
 export * from './PizzIntIndicator';

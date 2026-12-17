@@ -4,6 +4,7 @@ import type { NewsItem, MapLayers } from '@/types';
 import type { MapView } from '@/components';
 import type { Command } from '@/config/commands';
 import { SearchModal } from '@/components/SearchModal';
+import { HeaderSearchBar } from '@/components/HeaderSearchBar';
 import type { CIIPanel } from '@/components/CIIPanel';
 import { SITE_VARIANT, STORAGE_KEYS } from '@/config';
 import { LAYER_PRESETS, LAYER_KEY_MAP } from '@/config/commands';
@@ -30,6 +31,7 @@ export interface SearchManagerCallbacks {
 export class SearchManager implements AppModule {
   private ctx: AppContext;
   private callbacks: SearchManagerCallbacks;
+  private headerSearchBar: HeaderSearchBar | null = null;
   private boundKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
 
   constructor(ctx: AppContext, callbacks: SearchManagerCallbacks) {
@@ -39,9 +41,13 @@ export class SearchManager implements AppModule {
 
   init(): void {
     this.setupSearchModal();
+    this.headerSearchBar = new HeaderSearchBar(this.ctx, this.callbacks);
+    this.headerSearchBar.init();
   }
 
   destroy(): void {
+    this.headerSearchBar?.destroy();
+    this.headerSearchBar = null;
     if (this.boundKeydownHandler) {
       document.removeEventListener('keydown', this.boundKeydownHandler);
       this.boundKeydownHandler = null;
@@ -216,8 +222,12 @@ export class SearchManager implements AppModule {
     this.ctx.searchModal.setOnCommand((cmd) => this.handleCommand(cmd));
 
     this.boundKeydownHandler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (this.headerSearchBar && document.getElementById('headerSearchWrap')) {
+          this.headerSearchBar.toggleFromShortcut();
+          return;
+        }
         if (this.ctx.searchModal?.isOpen()) {
           this.ctx.searchModal.close();
         } else {

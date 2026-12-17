@@ -444,6 +444,8 @@ export class EventHandlerManager implements AppModule {
     const toggleMenu = () => {
       const willOpen = menu.classList.contains('hidden');
       if (willOpen) {
+        const searchResults = document.getElementById('headerSearchResults');
+        searchResults?.classList.add('hidden');
         this.syncHeaderDisplaySettingsMenu();
         menu.classList.remove('hidden');
         btn.setAttribute('aria-expanded', 'true');
