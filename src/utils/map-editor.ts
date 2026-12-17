@@ -604,7 +604,7 @@ export function formatAoiSitrepMarkdown(
 ): string {
   const iso = new Date(result.generatedAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const lines: string[] = [];
-  lines.push(`# WorldMonitor AOI Sitrep — ${aoi.label}`);
+  lines.push(`# C⁴ Monitoring Dashboard — AOI Sitrep: ${aoi.label}`);
   lines.push('');
   lines.push(`- **Generated:** ${iso}`);
   lines.push(`- **Geometry:** ${aoi.kind === 'radius' ? 'Radius Circle' : `Polygon (${aoi.vertices.length} vertices)`}`);
@@ -659,14 +659,37 @@ export interface MapBriefPdfMetadata {
 }
 
 function escapePdfText(text: string): string {
-  // PDF Type1 Helvetica uses WinAnsi / ASCII; strip non-printable chars and escape delimiters
+  // PDF Type1 Helvetica uses WinAnsi / ASCII; map superscripts/symbols and escape delimiters
   const ascii = text
     .replace(/[°]/g, ' deg ')
     .replace(/[·•]/g, ' - ')
     .replace(/[²]/g, '2')
+    .replace(/[⁴]/g, '4')
     .replace(/[—–]/g, '-')
     .replace(/[^\x20-\x7E]/g, ' ');
   return ascii.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+}
+
+/**
+ * Emits PDF Tj operators with true typographic superscript (Ts text-rise) for '⁴'.
+ */
+function buildPdfSuperscriptTj(text: string, fontRef: '/F1' | '/F2', fontSize: number): string {
+  if (!text.includes('⁴')) {
+    return `${fontRef} ${fontSize} Tf (${escapePdfText(text)}) Tj`;
+  }
+  const supSize = +(fontSize * 0.65).toFixed(2);
+  const rise = +(fontSize * 0.36).toFixed(2);
+  const segments = text.split('⁴');
+  const ops: string[] = [];
+  segments.forEach((seg, idx) => {
+    if (seg.length > 0) {
+      ops.push(`${fontRef} ${fontSize} Tf (${escapePdfText(seg)}) Tj`);
+    }
+    if (idx < segments.length - 1) {
+      ops.push(`${rise} Ts ${fontRef} ${supSize} Tf (4) Tj 0 Ts`);
+    }
+  });
+  return ops.join(' ');
 }
 
 function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
@@ -716,16 +739,14 @@ export function buildMapBriefPdf(
     `${MARGIN} ${(PAGE_H - MARGIN - HEADER_H + 6).toFixed(2)} ${availW.toFixed(2)} ${(HEADER_H - 6).toFixed(2)} re f`,
     // Header title & subtitle
     'BT',
-    '/F2 12 Tf',
     '0.95 0.97 0.99 rg',
     `${(MARGIN + 10).toFixed(2)} ${(PAGE_H - MARGIN - 14).toFixed(2)} Td`,
-    `(${escapePdfText(metadata.title)}) Tj`,
+    buildPdfSuperscriptTj(metadata.title, '/F2', 12),
     'ET',
     'BT',
-    '/F1 8.5 Tf',
     '0.68 0.75 0.84 rg',
     `${(MARGIN + 10).toFixed(2)} ${(PAGE_H - MARGIN - 27).toFixed(2)} Td`,
-    `(${escapePdfText(metadata.subtitle)}) Tj`,
+    buildPdfSuperscriptTj(metadata.subtitle, '/F1', 8.5),
     'ET',
     'BT',
     '/F1 8 Tf',
@@ -743,10 +764,9 @@ export function buildMapBriefPdf(
     'Q',
     // Footer attribution
     'BT',
-    '/F1 7.5 Tf',
     '0.42 0.46 0.52 rg',
     `${MARGIN} ${(MARGIN + 6).toFixed(2)} Td`,
-    '(WorldMonitor Map Editor Export  -  Basemap: CARTO / OpenStreetMap) Tj',
+    buildPdfSuperscriptTj('C⁴ Monitoring Dashboard - Map Editor Export  |  Basemap: CARTO / OpenStreetMap', '/F1', 7.5),
     'ET',
   ].join('\n');
 

@@ -151,7 +151,7 @@ describe('What Changed (Change-Since-Last-Visit Diff) engine', () => {
     assert.ok(report.totalChanges >= 10);
 
     const md = formatWhatChangedMarkdown(report);
-    assert.ok(md.includes('# WorldMonitor — What Changed Digest'));
+    assert.ok(md.includes('# C⁴ Monitoring Dashboard — What Changed Digest'));
     assert.ok(md.includes('**Iran** (IR): 62 → 76 (+14, high)'));
     assert.ok(md.includes('AAE-1 Submarine Cable'));
     assert.ok(md.includes('M6.2 Earthquake'));

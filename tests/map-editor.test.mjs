@@ -169,7 +169,7 @@ describe('Map Editor store sanitization, Sitrep Markdown & PDF export', () => {
     };
 
     const md = formatAoiSitrepMarkdown(aoi, result, 'metric');
-    assert.ok(md.includes('# WorldMonitor AOI Sitrep — Strait of Hormuz'));
+    assert.ok(md.includes('# C⁴ Monitoring Dashboard — AOI Sitrep: Strait of Hormuz'));
     assert.ok(md.includes('## Maritime / AIS Activity (2)'));
     assert.ok(md.includes('Hormuz Chokepoint'));
 
@@ -187,7 +187,7 @@ describe('Map Editor store sanitization, Sitrep Markdown & PDF export', () => {
 
     const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
     const pdf2 = buildMapBriefPdf(fakeJpeg, 1280, 720, {
-      title: 'WORLDMONITOR — EDITED MAP BRIEF',
+      title: 'C⁴ Monitoring Dashboard — Edited Map Brief',
       subtitle: 'Test Export',
       timestampIso: '2026-12-16T18:00:00Z',
       summaryLines,
@@ -195,11 +195,12 @@ describe('Map Editor store sanitization, Sitrep Markdown & PDF export', () => {
     const pdfText = new TextDecoder('latin1').decode(pdf2);
     assert.ok(pdfText.startsWith('%PDF-1.4\n'), 'PDF must start with %PDF-1.4 header');
     assert.ok(pdfText.includes('/Filter /DCTDecode'), 'PDF must embed JPEG image stream');
+    assert.ok(pdfText.includes('Ts /F2') && pdfText.includes('( Monitoring Dashboard'), 'PDF title must render superscript C⁴ Monitoring Dashboard');
     assert.ok(pdfText.includes('/Count 2'), 'PDF with summary lines must have 2 pages');
     assert.ok(pdfText.includes('xref\n') && pdfText.includes('%%EOF\n'), 'PDF must contain xref table and %%EOF');
 
     const pdf1 = buildMapBriefPdf(fakeJpeg, 1280, 720, {
-      title: 'WORLDMONITOR — EDITED MAP BRIEF',
+      title: 'C⁴ Monitoring Dashboard — Edited Map Brief',
       subtitle: 'Single Page',
       timestampIso: '2026-12-16T18:00:00Z',
       summaryLines: [],
@@ -235,8 +236,10 @@ describe('Unified Map Editor UI wiring in DeckGLMap & CSS', () => {
       assert.ok(deckSrc.includes(action), `Map Editor menu must include ${action}`);
     }
 
-    // Canvas capture buffer preserved on MapLibre + Deck.gl
+    // Canvas capture buffer preserved & C⁴ Monitoring Dashboard export branding
     assert.ok(deckSrc.includes('preserveDrawingBuffer: true'), 'MapLibre/Deck.gl must preserveDrawingBuffer for PNG/PDF capture');
+    assert.ok(deckSrc.includes('C⁴ MONITORING DASHBOARD — EDITED MAP'), 'PNG canvas footer must be labeled C⁴ Monitoring Dashboard');
+    assert.ok(deckSrc.includes('c4-monitoring-dashboard-map-'), 'Exported PNG/PDF filenames must use c4-monitoring-dashboard-map- prefix');
 
     // CSS styling wired
     assert.ok(css.includes('.deckgl-controls .map-editor-anchor'));

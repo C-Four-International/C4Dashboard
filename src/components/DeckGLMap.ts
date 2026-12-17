@@ -8437,10 +8437,10 @@ export class DeckGLMap {
         if (navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(md).then(
             () => this.setEditorToast('Sitrep copied to clipboard'),
-            () => this.downloadTextFile(md, `worldmonitor-sitrep-${Date.now()}.md`, 'text/markdown'),
+            () => this.downloadTextFile(md, `c4-monitoring-dashboard-sitrep-${Date.now()}.md`, 'text/markdown'),
           );
         } else {
-          this.downloadTextFile(md, `worldmonitor-sitrep-${Date.now()}.md`, 'text/markdown');
+          this.downloadTextFile(md, `c4-monitoring-dashboard-sitrep-${Date.now()}.md`, 'text/markdown');
           this.setEditorToast('Sitrep downloaded (.md)');
         }
         break;
@@ -8625,7 +8625,7 @@ export class DeckGLMap {
   private exportEditorJson(): void {
     const json = JSON.stringify(this.editorStore, null, 2);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
-    this.downloadTextFile(json, `worldmonitor-edits-${stamp}.json`, 'application/json');
+    this.downloadTextFile(json, `c4-monitoring-dashboard-edits-${stamp}.json`, 'application/json');
     this.editorShowManager = true;
     this.setEditorToast('Exported edits JSON');
   }
@@ -8756,7 +8756,7 @@ export class DeckGLMap {
 
     ctx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
     ctx.font = '700 13px Montserrat, system-ui, -apple-system, sans-serif';
-    ctx.fillText('WORLDMONITOR — EDITED MAP', 16, height + 19);
+    ctx.fillText('C⁴ MONITORING DASHBOARD — EDITED MAP', 16, height + 19);
 
     ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
     ctx.font = '500 11px Montserrat, system-ui, -apple-system, sans-serif';
@@ -8814,7 +8814,7 @@ export class DeckGLMap {
       if (format === 'png') {
         const blob = await new Promise<Blob | null>((resolve) => composite.toBlob(resolve, 'image/png'));
         if (!blob) throw new Error('PNG encoding failed');
-        this.downloadBlob(blob, `worldmonitor-map-${fileStamp}.png`);
+        this.downloadBlob(blob, `c4-monitoring-dashboard-map-${fileStamp}.png`);
         this.setEditorToast('Saved PNG image');
         return;
       }
@@ -8825,15 +8825,15 @@ export class DeckGLMap {
         const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
         const subtitle = center
           ? `Center ${formatMeasureCoord(center.lng, center.lat)}  |  Zoom ${zoom.toFixed(1)}  |  ${getEditorTotalCount(this.editorStore)} Edits`
-          : `WorldMonitor Map Export (${getEditorTotalCount(this.editorStore)} Edits)`;
+          : `C⁴ Monitoring Dashboard Map Export (${getEditorTotalCount(this.editorStore)} Edits)`;
         const pdfBytes = buildMapBriefPdf(jpegBytes, composite.width, composite.height, {
-          title: 'WORLDMONITOR — EDITED MAP BRIEF',
+          title: 'C⁴ Monitoring Dashboard — Edited Map Brief',
           subtitle,
           timestampIso: iso,
           summaryLines,
         });
         const pdfArrayBuffer = pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength) as ArrayBuffer;
-        this.downloadBlob(new Blob([pdfArrayBuffer], { type: 'application/pdf' }), `worldmonitor-map-${fileStamp}.pdf`);
+        this.downloadBlob(new Blob([pdfArrayBuffer], { type: 'application/pdf' }), `c4-monitoring-dashboard-map-${fileStamp}.pdf`);
         this.setEditorToast('Saved PDF document');
         return;
       }
@@ -8854,7 +8854,7 @@ export class DeckGLMap {
       const doc = iframe.contentDocument;
       if (doc) {
         doc.open();
-        doc.write(`<!doctype html><html><head><title>WorldMonitor Map Print</title><style>
+        doc.write(`<!doctype html><html><head><title>C⁴ Monitoring Dashboard — Map Print</title><style>
           @page { size: landscape; margin: 10mm; }
           body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #0f172a; }
           img { width: 100%; height: auto; display: block; border: 1px solid #cbd5e1; border-radius: 4px; }
@@ -8863,7 +8863,7 @@ export class DeckGLMap {
           .summary ul { margin: 0; padding-left: 16px; font-size: 11px; line-height: 1.5; }
           .summary li.heading { list-style: none; margin: 8px 0 2px -16px; font-weight: 700; font-size: 11.5px; }
         </style></head><body>
-          <img src="${dataUrl}" alt="WorldMonitor Edited Map" />
+          <img src="${dataUrl}" alt="C⁴ Monitoring Dashboard Edited Map" />
           ${summaryHtml}
         </body></html>`);
         doc.close();

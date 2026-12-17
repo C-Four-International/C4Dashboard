@@ -400,7 +400,7 @@ export function computeWhatChangedDiff(
 export function formatWhatChangedMarkdown(report: WhatChangedReport): string {
   const lines: string[] = [];
   const nowIso = new Date(report.currentAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  lines.push('# WorldMonitor — What Changed Digest');
+  lines.push('# C⁴ Monitoring Dashboard — What Changed Digest');
   lines.push('');
   if (report.previousVisitAt) {
     const prevIso = new Date(report.previousVisitAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
