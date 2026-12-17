@@ -1688,12 +1688,37 @@ export class MapPopup {
       'operating': t('popups.pipeline.status.operating'),
       'construction': t('popups.pipeline.status.construction'),
     };
+    const badgeLabels: Record<string, string> = {
+      'flowing': 'FLOWING',
+      'reduced': 'REDUCED',
+      'offline': 'OFFLINE',
+      'disputed': 'DISPUTED',
+      'cancelled': 'CANCELLED',
+      'closed': 'CLOSED',
+    };
+    const badgeClasses: Record<string, string> = {
+      'flowing': 'low',
+      'reduced': 'elevated',
+      'offline': 'high',
+      'disputed': 'elevated',
+      'cancelled': 'info',
+      'closed': 'info',
+    };
+    const displayStatus = pipeline.badge
+      ? (badgeLabels[pipeline.badge] || pipeline.badge.toUpperCase())
+      : (statusLabels[pipeline.status] || pipeline.status.toUpperCase());
+    const headerBadgeClass = pipeline.badge
+      ? (badgeClasses[pipeline.badge] || 'low')
+      : (typeColors[pipeline.type] || 'low');
+    const headerBadgeText = pipeline.badge
+      ? displayStatus
+      : pipeline.type.toUpperCase();
     const typeIcon = pipeline.type === 'oil' ? '🛢' : pipeline.type === 'gas' ? '🔥' : '⛽';
 
     return `
       <div class="popup-header pipeline ${pipeline.type}">
         <span class="popup-title">${typeIcon} ${escapeHtml(pipeline.name.toUpperCase())}</span>
-        <span class="popup-badge ${typeColors[pipeline.type] || 'low'}">${escapeHtml(pipeline.type.toUpperCase())}</span>
+        <span class="popup-badge ${headerBadgeClass}">${escapeHtml(headerBadgeText)}</span>
         <button class="popup-close">×</button>
       </div>
       <div class="popup-body">
@@ -1701,7 +1726,7 @@ export class MapPopup {
         <div class="popup-stats">
           <div class="popup-stat">
             <span class="stat-label">${t('popups.status')}</span>
-            <span class="stat-value">${escapeHtml(statusLabels[pipeline.status] || pipeline.status.toUpperCase())}</span>
+            <span class="stat-value">${escapeHtml(displayStatus)}</span>
           </div>
           ${pipeline.capacity ? `
           <div class="popup-stat">
@@ -1730,7 +1755,7 @@ export class MapPopup {
             </div>
           </div>
         ` : ''}
-        <p class="popup-description">${t('popups.pipeline.description', { type: pipeline.type, status: pipeline.status === 'operating' ? t('popups.pipelineStatusDesc.operating') : t('popups.pipelineStatusDesc.construction') })}</p>
+        ${pipeline.evidenceNote ? `<p class="popup-description">${escapeHtml(pipeline.evidenceNote)}</p>` : `<p class="popup-description">${t('popups.pipeline.description', { type: pipeline.type, status: pipeline.status === 'operating' ? t('popups.pipelineStatusDesc.operating') : t('popups.pipelineStatusDesc.construction') })}</p>`}
       </div>
     `;
   }

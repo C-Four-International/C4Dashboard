@@ -29,6 +29,7 @@ import {
   CONFLICT_ZONES,
   MILITARY_BASES,
   UNDERSEA_CABLES,
+  getCableSegments,
   NUCLEAR_FACILITIES,
   GAMMA_IRRADIATORS,
   PIPELINES,
@@ -53,6 +54,13 @@ import {
   COMMODITY_HUBS,
 } from '@/config';
 import { MapPopup } from './MapPopup';
+import { excludeWholePipelineDuplicates } from '@/shared/pipeline-duplicates';
+import {
+  ensurePipelineRoutes,
+  getCachedPipelineRoutes,
+  resolveStaticPipelineRoutes,
+  STATIC_PIPELINE_ROUTE_IDS,
+} from '@/services/pipeline-routes';
 import { shouldFilterOutAircraft, shouldFilterOutShip } from '@/config/military';
 import {
   updateHotspotEscalation,
@@ -253,6 +261,9 @@ export class MapComponent {
   }
 
   public destroy(): void {
+    this.destroyed = true;
+    this.unsubscribePipelineRoutes?.();
+    this.unsubscribePipelineRoutes = null;
     document.removeEventListener('visibilitychange', this.boundVisibilityHandler);
     this.stopDayNightTimer();
     if (this.healthCheckIntervalId) {
@@ -1277,6 +1288,12 @@ export class MapComponent {
     }
   }
 
+  private destroyed = false;
+  private unsubscribePipelineRoutes: (() => void) | null = null;
+  private readonly onPipelineRoutesLoaded = (): void => {
+    if (!this.destroyed) this.render();
+  };
+
   private renderCables(projection: d3.GeoProjection): void {
     if (!this.dynamicLayerGroup) return;
     const cableGroup = this.dynamicLayerGroup.append('g').attr('class', 'cables');
@@ -1285,8 +1302,7 @@ export class MapComponent {
       const lineGenerator = d3
         .line<[number, number]>()
         .x((d) => projection(d)?.[0] ?? 0)
-        .y((d) => projection(d)?.[1] ?? 0)
-        .curve(d3.curveCardinal);
+        .y((d) => projection(d)?.[1] ?? 0);
 
       const isHighlighted = this.highlightedAssets.cable.has(cable.id);
       const cableAdvisory = this.getCableAdvisory(cable.id);
@@ -1295,10 +1311,16 @@ export class MapComponent {
       const healthClass = healthRecord?.status === 'fault' ? 'cable-health-fault' : healthRecord?.status === 'degraded' ? 'cable-health-degraded' : '';
       const highlightClass = isHighlighted ? 'asset-highlight asset-highlight-cable' : '';
 
+      const pathData = getCableSegments(cable)
+        .map((segment) => lineGenerator(segment))
+        .filter((d): d is string => Boolean(d))
+        .join(' ');
+      if (!pathData) return;
+
       const path = cableGroup
         .append('path')
         .attr('class', `cable-path ${advisoryClass} ${healthClass} ${highlightClass}`.trim())
-        .attr('d', lineGenerator(cable.points));
+        .attr('d', pathData);
 
       path.append('title').text(cable.name);
 
@@ -1318,8 +1340,22 @@ export class MapComponent {
   private renderPipelines(projection: d3.GeoProjection): void {
     if (!this.dynamicLayerGroup) return;
     const pipelineGroup = this.dynamicLayerGroup.append('g').attr('class', 'pipelines');
+    if (!this.destroyed) {
+      this.unsubscribePipelineRoutes?.();
+      this.unsubscribePipelineRoutes = ensurePipelineRoutes(this.onPipelineRoutesLoaded);
+    }
 
-    PIPELINES.forEach((pipeline) => {
+    const deduped = excludeWholePipelineDuplicates(PIPELINES);
+    const presentIds = new Set(deduped.map((p) => p.id));
+    const hasDruzhbaBranches = presentIds.has('druzhba-north') || presentIds.has('druzhba-south');
+    const filtered = deduped.filter((p) => {
+      if (p.id === 'druzhba' && hasDruzhbaBranches) return false;
+      const canonicalId = STATIC_PIPELINE_ROUTE_IDS[p.id];
+      if (canonicalId && canonicalId !== p.id && presentIds.has(canonicalId)) return false;
+      return true;
+    });
+
+    resolveStaticPipelineRoutes(filtered, getCachedPipelineRoutes()).forEach((pipeline) => {
       const lineGenerator = d3
         .line<[number, number]>()
         .x((d) => projection(d)?.[0] ?? 0)
@@ -1327,7 +1363,7 @@ export class MapComponent {
         .curve(d3.curveCardinal.tension(0.5));
 
       const color = PIPELINE_COLORS[pipeline.type] || getCSSColor('--text-dim');
-      const opacity = 0.85;
+      const opacity = pipeline.approximate ? 0.45 : 0.85;
       const dashArray = pipeline.status === 'construction' ? '4,2' : 'none';
 
       const isHighlighted = this.highlightedAssets.pipeline.has(pipeline.id);

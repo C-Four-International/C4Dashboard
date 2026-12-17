@@ -353,6 +353,8 @@ export interface UnderseaCable {
   id: string;
   name: string;
   points: [number, number][];
+  /** MultiLineString marine route segments so disconnected branches never bridge across land. */
+  segments?: [number, number][][];
   major?: boolean;
   // Enhanced fields for cascade analysis
   landingPoints?: CableLandingPoint[];
@@ -486,6 +488,10 @@ export interface Pipeline {
   capacityMbpd?: number;         // Million barrels per day (oil)
   capacityBcmY?: number;         // Billion cubic meters/year (gas)
   alternatives?: string[];       // Pipeline IDs that could substitute
+  /** Derived operational status badge matching worldmonitor.app (flowing/reduced/offline/disputed/cancelled/closed). */
+  badge?: 'flowing' | 'reduced' | 'offline' | 'disputed' | 'cancelled' | 'closed';
+  /** Optional cited operator or press evidence note for popup display. */
+  evidenceNote?: string;
 }
 
 export interface Earthquake {

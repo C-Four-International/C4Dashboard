@@ -1,0 +1,273 @@
+{
+  "druzhba-north": {
+    "badge": "offline",
+    "note": "Germany ended Druzhba imports Jan 2023; PCK Schwedt now sourced via Rostock/Gdansk."
+  },
+  "druzhba-south": {
+    "badge": "reduced"
+  },
+  "kirkuk-ceyhan": {
+    "badge": "offline"
+  },
+  "trans-mountain": {
+    "badge": "flowing",
+    "note": "TMX expansion commissioned May 2024, tripling capacity to 890 kbpd."
+  },
+  "ipsa-2": {
+    "badge": "offline",
+    "note": "Pipeline closed since Iraqi invasion of Kuwait 1990; Saudi Arabia nationalised the line 2001 and converted the western section 2017 to carry natural gas."
+  },
+  "enbridge-line-5": {
+    "badge": "flowing",
+    "note": "Line 5 continues to operate; ongoing litigation with the State of Michigan over easement under Straits of Mackinac. Tunnel replacement project in permitting."
+  },
+  "keystone-xl-cancelled": {
+    "badge": "disputed",
+    "note": "Biden administration revoked presidential permit 20 Jan 2021. TC Energy terminated the project 9 Jun 2021. Not constructed; listed for historical / geopolitical completeness."
+  },
+  "brent-pipeline": {
+    "badge": "reduced",
+    "note": "Brent field in decommissioning phase; pipeline continues to serve residual Shetland North Sea production, throughput reduced from peak."
+  },
+  "khafji-neutral-zone": {
+    "badge": "reduced",
+    "note": "Operations suspended 2014 over Saudi-Kuwait Neutral Zone operational dispute; partial restart late 2019 but throughput below nameplate per KJO operator statements + Reuters coverage."
+  },
+  "greater-nile-petroleum": {
+    "badge": "reduced",
+    "note": "Repeated conflict-driven shutdowns since 2011 South Sudan independence; most recent halt April 2023 per Sudan Ministry of Energy + Reuters coverage."
+  },
+  "trans-andino": {
+    "badge": "offline",
+    "note": "Crude exports through the Transandino halted 2006 amid Argentine export restrictions; pipeline intermittent since. Some natural-gas liquids traffic continues."
+  },
+  "odesa-brody": {
+    "badge": "offline"
+  },
+  "nigeria-forcados-export": {
+    "badge": "reduced",
+    "note": "Recurring force majeure declarations due to crude theft + pipeline vandalism in the Niger Delta; throughput significantly below nameplate."
+  },
+  "nigeria-bonny-export": {
+    "badge": "reduced",
+    "note": "Trans Niger Pipeline (TNP) chronically disrupted by tap-ins; Shell has declared force majeure multiple times in recent years. Bonny terminal exports intermittent."
+  },
+  "kirkuk-haifa-idle": {
+    "badge": "offline",
+    "note": "Pipeline was closed by newly-independent Iraq in 1948 and abandoned; sections dismantled or repurposed. Listed for historical / geopolitical completeness; periodically floated as a reopening proposal."
+  },
+  "uganda-tanzania-eacop-planned": {
+    "badge": "disputed",
+    "note": "Under construction; first oil targeted 2025 (subject to continued schedule slips). Project faces financing challenges after Western bank withdrawals citing climate / human-rights concerns."
+  },
+  "baku-novorossiysk-northern": {
+    "badge": "reduced"
+  },
+  "colombia-cano-limon-covenas": {
+    "badge": "reduced",
+    "note": "Chronic ELN insurgent sabotage attacks interrupt throughput multiple times annually; 2024 attacks again forced force-majeure declarations."
+  },
+  "peru-norperuano": {
+    "badge": "reduced",
+    "note": "Recurring spill incidents + indigenous community protests have forced intermittent shutdowns across the jungle sections since 2016."
+  },
+  "venezuela-anzoategui-puerto-la-cruz": {
+    "badge": "reduced",
+    "note": "PDVSA infrastructure degraded post-2017; throughput reported well below nameplate per S&P Global Platts + Bloomberg PDVSA coverage."
+  },
+  "iran-neka-tehran": {
+    "badge": "reduced"
+  },
+  "south-sudan-kenya-lamu-planned": {
+    "badge": "disputed",
+    "note": "LAPSSET programme (Lamu Port South-Sudan Ethiopia Transport) includes a crude pipeline to reduce South Sudan dependence on Sudan transit. Financing + alignment remain unresolved. Construction not commenced on main trunk."
+  },
+  "mexico-gulf-coast-pipeline": {
+    "badge": "reduced",
+    "note": "Pemex Gulf pipelines face recurring leaks and clandestine tap theft (huachicol); throughput reduced since 2017 per Pemex annual reports + Reuters Mexico coverage."
+  },
+  "basra-aqaba-oil-pipeline-pipeline-2-iq": {
+    "badge": "disputed"
+  },
+  "daytona-ngl-pipeline-us": {
+    "badge": "disputed"
+  },
+  "mehraran-shiraz-oil-pipeline-ir": {
+    "badge": "disputed"
+  },
+  "oldelval-oil-pipeline-proyecto-duplicar-ar": {
+    "badge": "disputed"
+  },
+  "rizhao-yizheng-parallel-oil-pipeline-network-system-route-cn": {
+    "badge": "disputed"
+  },
+  "rizhao-zhanhua-oil-pipeline-rizhao-zhonghai-fine-chemical-oi-cn": {
+    "badge": "disputed"
+  },
+  "vostok-oil-pipeline-vankor-payakha-sever-bay-i-oil-pipeline-ru": {
+    "badge": "disputed"
+  },
+  "nord-stream-1": {
+    "badge": "offline",
+    "note": "Pipelines damaged by underwater explosions in Swedish/Danish EEZ (Sep 2022); operator filed for insolvency."
+  },
+  "nord-stream-2": {
+    "badge": "offline",
+    "note": "One of two lines damaged in Sep 2022 sabotage; commissioning halted by Germany in Feb 2022."
+  },
+  "yamal-europe": {
+    "badge": "offline"
+  },
+  "brotherhood-soyuz": {
+    "badge": "offline",
+    "note": "Ukraine transit contract expired 2024-12-31; Naftogaz did not renew."
+  },
+  "greenstream": {
+    "badge": "reduced",
+    "note": "Libya supply constrained since 2011 civil conflict; Eni/Mellitah flows reportedly well below 8 Bcm/yr nameplate per Reuters and Eni operator statements (2020-2024)."
+  },
+  "meg-maghreb-europe": {
+    "badge": "offline",
+    "note": "Contract not renewed Oct 2021; pipeline closed between Algeria and Morocco amid diplomatic dispute."
+  },
+  "arab-gas-pipeline": {
+    "badge": "offline"
+  },
+  "wagp": {
+    "badge": "reduced",
+    "note": "Chronic feedgas shortages from Nigerian domestic demand + recurring vandalism of Escravos-Lagos feeder have kept WAGP throughput intermittent since 2012 per GhanaWeb / Reuters coverage and operator WAPCo status notices."
+  },
+  "iran-iraq-basra-gas": {
+    "badge": "reduced"
+  },
+  "central-asia-center": {
+    "badge": "reduced",
+    "note": "Gazprom terminated Turkmen imports in 2016 over price dispute; limited 2019+ reactivation at well below nameplate per Reuters and TASS coverage."
+  },
+  "bolivia-argentina-yacuiba": {
+    "badge": "reduced",
+    "note": "Bolivian upstream output declining since 2018; YPFB-CIESA exports fell from 22 MMcm/d to <14 MMcm/d by 2023 per IEA Gas Market Report + BNamericas coverage."
+  },
+  "antonio-ricaurte": {
+    "badge": "offline",
+    "note": "Exports halted 2015; both sides have floated restarts but no flows recorded in recent GIE / industry data."
+  },
+  "galsi-planned": {
+    "badge": "disputed",
+    "note": "Proposed Algeria–Sardinia–Italy gas pipeline; construction not commenced. Project paused but periodically revived in policy commentary around EU gas diversification."
+  },
+  "eastmed-planned": {
+    "badge": "disputed",
+    "note": "Proposed East Mediterranean gas pipeline. US withdrew prior political support Jan 2022; EU funding for Greece–Cyprus segment ongoing as an electrical interconnector pivot. Gas pipeline construction not commenced."
+  },
+  "trans-saharan-planned": {
+    "badge": "disputed",
+    "note": "MoU signed 2022, revived after MEG closure. Route crosses high-insurgency areas; security and financing unresolved. Construction not commenced on main trunk."
+  },
+  "turkmenistan-iran-korpeje": {
+    "badge": "reduced",
+    "note": "Flows suspended Jan 2017 over NIGC/Turkmenistan payment dispute; intermittent partial restart reported by NIGC press office + Reuters."
+  },
+  "morocco-nigeria-offshore-planned": {
+    "badge": "disputed",
+    "note": "FID not reached; FEED phase complete 2024. Seen as competing vision to the Trans-Saharan overland route. Construction not commenced."
+  },
+  "power-of-siberia-2-planned": {
+    "badge": "disputed",
+    "note": "Mongolia route announced; CNPC has not signed binding capacity contract as of reference date. Project remains a talking point between Gazprom and CNPC without construction on the China-segment trunk."
+  },
+  "kirkuk-dohuk-turkey-gas-planned": {
+    "badge": "disputed",
+    "note": "Proposed northern Iraq gas corridor into Turkey; subject to Baghdad–Erbil revenue dispute and Turkey's existing IGAT/SCP capacity. Construction not commenced."
+  },
+  "escravos-lagos-gas": {
+    "badge": "reduced",
+    "note": "Regular pipeline vandalism and NNPC/Chevron force-majeure declarations (2020-2024) per NNPC press releases + Reuters Lagos coverage."
+  },
+  "nel-pipeline-germany": {
+    "badge": "reduced",
+    "note": "Direct Nord Stream 1 continuation; flows reduced to zero post-Sep-2022 sabotage per Gasunie Deutschland operator notice + BBC coverage."
+  },
+  "opal-pipeline-germany": {
+    "badge": "reduced",
+    "note": "Direct Nord Stream 1 continuation; flows reduced to zero post-Sep-2022 sabotage per OPAL operator notice + BBC coverage."
+  },
+  "eugal-pipeline-germany": {
+    "badge": "offline",
+    "note": "Built to carry Nord Stream 2 volumes into Central/Southern Europe; never reached commercial operation after NS2 certification was halted (Feb 2022) and NS2 was damaged (Sep 2022). Pipeline physically complete but dormant."
+  },
+  "trans-austria-gas": {
+    "badge": "reduced"
+  },
+  "progress-urengoy-uzhhorod": {
+    "badge": "offline",
+    "note": "Ukraine did not renew the 2019 transit agreement; transit via Sudzha halted 1 Jan 2025. Pipeline physically intact; flow zero."
+  },
+  "iran-pakistan-gas-planned": {
+    "badge": "disputed",
+    "note": "Iranian segment completed to border 2013. Pakistani segment stalled since 2014 amid US sanction risk on completion; NIOC served arbitration notice 2023. Pipeline not operational end-to-end."
+  },
+  "belogorsk-khabarovsk-gas-pipeline-ru": {
+    "badge": "disputed"
+  },
+  "china-russia-far-east-gas-pipeline-hulin-changchun-trunk-lin-cn": {
+    "badge": "disputed"
+  },
+  "ennore-tuticorn-bengalaru-gas-pipeline-in": {
+    "badge": "disputed"
+  },
+  "igat-11-gas-pipeline-ir": {
+    "badge": "disputed"
+  },
+  "igat-9-gas-pipeline-ir": {
+    "badge": "disputed"
+  },
+  "iran-oman-gas-pipeline-ir": {
+    "badge": "disputed"
+  },
+  "iran-pakistan-pipeline-ir": {
+    "badge": "disputed"
+  },
+  "jagdishpur-haldia-bokaro-dhamra-natural-gas-pipeline-jhbdpl-in": {
+    "badge": "disputed"
+  },
+  "kochi-koottanad-bangalore-mangalore-gas-pipeline-phase-ii-in": {
+    "badge": "disputed"
+  },
+  "mallavaram-bhopal-bhilwara-vijaipur-gas-pipeline-phase-ii-in": {
+    "badge": "disputed"
+  },
+  "mumbai-nagpur-jharsuguda-gas-pipeline-in": {
+    "badge": "disputed"
+  },
+  "north-east-natural-gas-pipeline-grid-project-in": {
+    "badge": "disputed"
+  },
+  "pochinki-anapa-gas-pipeline-ru": {
+    "badge": "disputed"
+  },
+  "prince-rupert-gas-transmission-pipeline-ca": {
+    "badge": "disputed"
+  },
+  "russia-iran-gas-pipeline-ru": {
+    "badge": "disputed"
+  },
+  "sawan-lahore-gas-pipeline-pk": {
+    "badge": "disputed"
+  },
+  "sichuan-shanghai-parallel-gas-pipeline-xiantao-wenzhou-trunk-cn": {
+    "badge": "disputed"
+  },
+  "sichuan-shanghai-parallel-gas-pipeline-zaoyang-xuancheng-con-cn": {
+    "badge": "disputed"
+  },
+  "trans-nigeria-gas-pipeline-phase-1-ajaokuta-kaduna-kano-pipe-ng": {
+    "badge": "disputed"
+  },
+  "turkmenistan-afghanistan-pakistan-india-gas-pipeline-tm": {
+    "badge": "disputed"
+  },
+  "xinjiang-coal-to-gas-pipeline-cn": {
+    "badge": "disputed"
+  }
+}
