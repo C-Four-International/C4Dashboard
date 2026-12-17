@@ -566,64 +566,29 @@ function youtubeLivePlugin(): Plugin {
           return next();
         }
 
-        const url = new URL(req.url, 'http://localhost');
-        const channel = url.searchParams.get('channel');
-        const force = url.searchParams.get('force') === 'true' || url.searchParams.get('refresh') === 'true';
-
-        if (!channel) {
-          res.statusCode = 400;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: 'Missing channel parameter' }));
-          return;
-        }
-
         try {
-          const channelHandle = channel.startsWith('@') ? channel : `@${channel}`;
-          const liveUrl = `https://www.youtube.com/${channelHandle}/live`;
-
-          const ytRes = await fetch(liveUrl, {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            },
-            redirect: 'follow',
+          const modPath = pathToFileURL(resolve(process.cwd(), 'api/youtube/live.js')).href;
+          const mod = await import(modPath);
+          const port = server.config.server.port || 3000;
+          const url = new URL(req.url, `http://localhost:${port}`);
+          const webReq = new Request(url.href, {
+            method: req.method,
+            headers: req.headers as any,
           });
 
-          if (!ytRes.ok) {
-            res.setHeader('Content-Type', 'application/json');
-            res.setHeader('Cache-Control', 'public, max-age=300');
-            res.end(JSON.stringify({ videoId: null, channel }));
-            return;
-          }
-
-          const html = await ytRes.text();
-
-          // Scope both fields to the same videoDetails block so we don't
-          // combine a videoId from one object with isLive from another.
-          let videoId: string | null = null;
-          const detailsIdx = html.indexOf('"videoDetails"');
-          if (detailsIdx !== -1) {
-            const block = html.substring(detailsIdx, detailsIdx + 5000);
-            const vidMatch = block.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
-            const liveMatch = block.match(/"isLive"\s*:\s*true/);
-            if (vidMatch && liveMatch) {
-              videoId = vidMatch[1];
-            }
-          }
-          if (!videoId) {
-            const canonicalMatch = html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})"/);
-            if (canonicalMatch && (html.includes('"isLive":true') || html.includes('"isLiveContent":true'))) {
-              videoId = canonicalMatch[1];
-            }
-          }
-
-          res.setHeader('Content-Type', 'application/json');
-          res.setHeader('Cache-Control', 'public, max-age=300');
-          res.end(JSON.stringify({ videoId, isLive: videoId !== null, channel }));
-        } catch (error) {
-          console.error(`[YouTube Live] Error:`, error);
+          const webRes = await mod.default(webReq);
+          res.statusCode = webRes.status;
+          webRes.headers.forEach((val: string, key: string) => {
+            res.setHeader(key, val);
+          });
+          const text = await webRes.text();
+          res.end(text);
+        } catch (error: any) {
+          console.error('[YouTube Live Dev]', error);
           res.statusCode = 500;
           res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: 'Failed to fetch', videoId: null }));
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(JSON.stringify({ error: 'Failed to fetch', videoId: null, details: error?.message }));
         }
       });
     },

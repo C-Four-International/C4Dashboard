@@ -61,7 +61,7 @@ export interface LiveChannel {
 // Full variant: World news channels (24/7 live streams)
 const FULL_LIVE_CHANNELS: LiveChannel[] = [
   { id: 'bloomberg', name: 'Bloomberg', handle: '@markets', fallbackVideoId: 'QB5BNdBFujE' },
-  { id: 'sky', name: 'SkyNews', handle: '@SkyNews', fallbackVideoId: '8xJlCGML1sE' },
+  { id: 'sky', name: 'SkyNews', handle: '@SkyNews', fallbackVideoId: '53SxFKpbKDE' },
   { id: 'euronews', name: 'Euronews', handle: '@euronews', fallbackVideoId: 'pykpO5kQJ98' },
   { id: 'dw', name: 'DW', handle: '@DWNews', fallbackVideoId: 'LuKwFajn37U' },
   { id: 'cnbc', name: 'CNBC', handle: '@CNBC', fallbackVideoId: '9NyxcX3rhQs' },
@@ -217,6 +217,10 @@ export function saveChannelsToStorage(channels: LiveChannel[]): void {
 export class LiveNewsPanel extends Panel {
   private failedVideoIdsByChannel = new Map<string, Set<string>>();
   private isRecoveringStream = false;
+  private isCheckingForStream = false;
+  private streamAutoCheckInterval: ReturnType<typeof setInterval> | null = null;
+  private autoCheckChannelId: string | null = null;
+  private static readonly STREAM_AUTO_CHECK_MS = 15_000;
   private static apiPromise: Promise<void> | null = null;
   private channels: LiveChannel[] = [];
   private activeChannel!: LiveChannel;
@@ -352,12 +356,17 @@ export class LiveNewsPanel extends Panel {
       if (!msg || typeof msg !== 'object' || !msg.type) return;
       if (msg.type === 'yt-ready') {
         this.clearBotCheckTimeout();
+        this.stopStreamAutoCheck();
         this.isPlayerReady = true;
         this.syncDesktopEmbedState();
       } else if (msg.type === 'yt-error') {
         this.clearBotCheckTimeout();
         const code = Number(msg.code ?? 0);
         void this.handleStreamPlaybackFailure(this.activeChannel, code);
+      } else if (msg.type === 'yt-state' && msg.state === 1) {
+        this.failedVideoIdsByChannel.delete(this.activeChannel.id);
+      } else if (msg.type === 'yt-state' && msg.state === 0) {
+        void this.handleStreamPlaybackFailure(this.activeChannel, 0);
       } else if (msg.type === 'yt-mute-state') {
         const muted = msg.muted === true;
         if (this.isMuted !== muted) {
@@ -402,6 +411,9 @@ export class LiveNewsPanel extends Panel {
       } else {
         this.resumeFromIdle();
         this.boundIdleResetHandler();
+        if (this.autoCheckChannelId === this.activeChannel.id && this.isPlaying) {
+          void this.checkForNewStream(this.activeChannel, { manual: false });
+        }
       }
     };
     document.addEventListener('visibilitychange', this.boundVisibilityHandler);
@@ -422,6 +434,7 @@ export class LiveNewsPanel extends Panel {
   }
 
   private pauseForIdle(): void {
+    this.stopStreamAutoCheck();
     if (this.isPlaying) {
       this.wasPlayingBeforeIdle = true;
       this.isPlaying = false;
@@ -718,6 +731,7 @@ export class LiveNewsPanel extends Panel {
   private async switchChannel(channel: LiveChannel): Promise<void> {
     if (channel.id === this.activeChannel.id) return;
 
+    this.stopStreamAutoCheck();
     this.activeChannel = channel;
 
     this.channelSwitcher?.querySelectorAll('.live-channel-btn').forEach(btn => {
@@ -757,112 +771,214 @@ export class LiveNewsPanel extends Panel {
     this.syncPlayerState();
   }
 
+  /** Starts periodic polling while offline so the stream loads as soon as it becomes available. */
+  private startStreamAutoCheck(channel: LiveChannel): void {
+    this.stopStreamAutoCheck();
+    this.autoCheckChannelId = channel.id;
+    this.streamAutoCheckInterval = setInterval(() => {
+      if (this.activeChannel.id !== channel.id) {
+        this.stopStreamAutoCheck();
+        return;
+      }
+      if (document.hidden || !this.isPlaying) return;
+      void this.checkForNewStream(channel, { manual: false });
+    }, LiveNewsPanel.STREAM_AUTO_CHECK_MS);
+  }
+
+  private stopStreamAutoCheck(): void {
+    if (this.streamAutoCheckInterval !== null) {
+      clearInterval(this.streamAutoCheckInterval);
+      this.streamAutoCheckInterval = null;
+    }
+    this.autoCheckChannelId = null;
+  }
+
+  /**
+   * Actively queries YouTube for a live stream on the channel (bypassing caches).
+   * Used both by the manual "Check for New Stream" button and automatic polling.
+   */
+  private async checkForNewStream(channel: LiveChannel, options: { manual?: boolean } = {}): Promise<boolean> {
+    const manual = options.manual === true;
+    if (this.isCheckingForStream || this.isRecoveringStream || channel.id !== this.activeChannel.id) {
+      return false;
+    }
+
+    this.isCheckingForStream = true;
+    const btn = this.content.querySelector<HTMLButtonElement>('.btn-check-stream');
+    const statusEl = this.content.querySelector<HTMLElement>('.stream-offline-status');
+    const originalBtnText = btn?.dataset.defaultLabel || btn?.textContent || 'Check for New Stream';
+
+    if (btn) {
+      if (!btn.dataset.defaultLabel) btn.dataset.defaultLabel = originalBtnText;
+      btn.disabled = true;
+      btn.textContent = manual ? 'Searching...' : 'Checking...';
+    }
+    if (statusEl) {
+      statusEl.textContent = `Checking ${channel.handle} for an active live stream...`;
+    }
+
+    try {
+      clearLiveVideoCache(channel.handle);
+      const failedSet = this.failedVideoIdsByChannel.get(channel.id) ?? new Set<string>();
+      const excludeIds = Array.from(failedSet);
+
+      // Prefer a brand-new stream ID not in the failed set
+      let freshLiveId = await fetchLiveVideoId(channel.handle, true, excludeIds);
+      if (channel.id !== this.activeChannel.id) return false;
+
+      // On manual click, if no alternate ID was found, also check without exclusions
+      // in case the stream came back live on the same video ID or recovered from a transient error.
+      if (!freshLiveId && manual && excludeIds.length > 0) {
+        freshLiveId = await fetchLiveVideoId(channel.handle, true);
+        if (channel.id !== this.activeChannel.id) return false;
+        if (freshLiveId) {
+          failedSet.delete(freshLiveId);
+        }
+      }
+
+      if (freshLiveId && (manual || !failedSet.has(freshLiveId))) {
+        console.log(`[LiveNews] Discovered active live stream for ${channel.name}: ${freshLiveId}`);
+        this.stopStreamAutoCheck();
+        channel.videoId = freshLiveId;
+        channel.isLive = true;
+        this.destroyPlayer();
+        this.ensurePlayerContainer();
+        if (this.useDesktopEmbedProxy) {
+          this.renderDesktopEmbed(true);
+        } else {
+          void this.initializePlayer(true);
+        }
+        return true;
+      }
+
+      if (statusEl && channel.id === this.activeChannel.id) {
+        const checkedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        statusEl.textContent = `No active live stream yet (${checkedAt}) — auto-checking every 15s`;
+      }
+      if (manual && channel.id === this.activeChannel.id) {
+        this.startStreamAutoCheck(channel);
+      }
+      return false;
+    } finally {
+      this.isCheckingForStream = false;
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = btn.dataset.defaultLabel || 'Check for New Stream';
+      }
+    }
+  }
+
   /** Automatically checks for a new active stream link when current stream fails to display. */
   private async handleStreamPlaybackFailure(channel: LiveChannel, errorCode: number): Promise<void> {
-    if (this.isRecoveringStream) return;
+    if (this.isRecoveringStream || channel.id !== this.activeChannel.id) return;
     this.isRecoveringStream = true;
 
-    const failedId = channel.videoId || channel.fallbackVideoId;
-    if (failedId) {
-      if (!this.failedVideoIdsByChannel.has(channel.id)) {
-        this.failedVideoIdsByChannel.set(channel.id, new Set());
+    try {
+      const failedId = channel.videoId || channel.fallbackVideoId;
+      if (failedId) {
+        if (!this.failedVideoIdsByChannel.has(channel.id)) {
+          this.failedVideoIdsByChannel.set(channel.id, new Set());
+        }
+        this.failedVideoIdsByChannel.get(channel.id)!.add(failedId);
       }
-      this.failedVideoIdsByChannel.get(channel.id)!.add(failedId);
-    }
 
-    console.warn(`[LiveNews] Stream failure on ${channel.name} (${failedId}, error ${errorCode}). Checking for new stream link...`);
+      console.warn(`[LiveNews] Stream failure on ${channel.name} (${failedId}, error ${errorCode}). Checking for new stream link...`);
 
-    // 1. Desktop embed proxy fallback on error 153
-    if (errorCode === 153 && isDesktopRuntime() && !this.useDesktopEmbedProxy) {
-      this.useDesktopEmbedProxy = true;
-      this.destroyPlayer();
-      this.ensurePlayerContainer();
-      this.renderDesktopEmbed(true);
-      this.isRecoveringStream = false;
-      return;
-    }
-
-    // 2. Query YouTube directly for a new/active live stream link
-    clearLiveVideoCache(channel.handle);
-    const freshLiveId = await fetchLiveVideoId(channel.handle, true);
-    const failedSet = this.failedVideoIdsByChannel.get(channel.id) ?? new Set();
-
-    if (freshLiveId && !failedSet.has(freshLiveId)) {
-      console.log(`[LiveNews] Successfully discovered new live stream for ${channel.name}: ${freshLiveId}`);
-      channel.videoId = freshLiveId;
-      channel.isLive = true;
-      this.destroyPlayer();
-      this.ensurePlayerContainer();
-      if (this.useDesktopEmbedProxy) {
+      // 1. Desktop embed proxy fallback on error 153
+      if (errorCode === 153 && isDesktopRuntime() && !this.useDesktopEmbedProxy) {
+        this.useDesktopEmbedProxy = true;
+        this.destroyPlayer();
+        this.ensurePlayerContainer();
         this.renderDesktopEmbed(true);
-      } else {
-        void this.initializePlayer();
+        return;
       }
-      this.isRecoveringStream = false;
-      return;
-    }
 
-    // 3. Try primary fallback if not yet failed
-    if (channel.fallbackVideoId && !failedSet.has(channel.fallbackVideoId)) {
-      console.log(`[LiveNews] Falling back to known fallback stream for ${channel.name}: ${channel.fallbackVideoId}`);
-      channel.videoId = channel.fallbackVideoId;
-      channel.isLive = false;
-      this.destroyPlayer();
-      this.ensurePlayerContainer();
-      if (this.useDesktopEmbedProxy) {
-        this.renderDesktopEmbed(true);
-      } else {
-        void this.initializePlayer();
+      // 2. Query YouTube directly for a new/active live stream link (bypassing caches and failed IDs)
+      clearLiveVideoCache(channel.handle);
+      const failedSet = this.failedVideoIdsByChannel.get(channel.id) ?? new Set<string>();
+      const freshLiveId = await fetchLiveVideoId(channel.handle, true, Array.from(failedSet));
+      if (channel.id !== this.activeChannel.id) return;
+
+      if (freshLiveId && !failedSet.has(freshLiveId)) {
+        console.log(`[LiveNews] Successfully discovered new live stream for ${channel.name}: ${freshLiveId}`);
+        this.stopStreamAutoCheck();
+        channel.videoId = freshLiveId;
+        channel.isLive = true;
+        this.destroyPlayer();
+        this.ensurePlayerContainer();
+        if (this.useDesktopEmbedProxy) {
+          this.renderDesktopEmbed(true);
+        } else {
+          void this.initializePlayer(true);
+        }
+        return;
       }
-      this.isRecoveringStream = false;
-      return;
-    }
 
-    // 4. Try any alternative fallback stream IDs
-    if (channel.fallbackVideoIds && channel.fallbackVideoIds.length > 0) {
-      const nextFallback = channel.fallbackVideoIds.find((id) => !failedSet.has(id));
-      if (nextFallback) {
-        console.log(`[LiveNews] Falling back to alternative stream for ${channel.name}: ${nextFallback}`);
-        channel.videoId = nextFallback;
+      // 3. Try primary fallback if not yet failed
+      if (channel.fallbackVideoId && !failedSet.has(channel.fallbackVideoId)) {
+        console.log(`[LiveNews] Falling back to known fallback stream for ${channel.name}: ${channel.fallbackVideoId}`);
+        this.stopStreamAutoCheck();
+        channel.videoId = channel.fallbackVideoId;
         channel.isLive = false;
         this.destroyPlayer();
         this.ensurePlayerContainer();
         if (this.useDesktopEmbedProxy) {
           this.renderDesktopEmbed(true);
         } else {
-          void this.initializePlayer();
+          void this.initializePlayer(true);
         }
-        this.isRecoveringStream = false;
         return;
       }
-    }
 
-    // 5. All stream links exhausted for now; display error with auto-recheck button
-    this.isRecoveringStream = false;
-    this.destroyPlayer();
-    this.showEmbedError(channel, errorCode);
+      // 4. Try any alternative fallback stream IDs
+      if (channel.fallbackVideoIds && channel.fallbackVideoIds.length > 0) {
+        const nextFallback = channel.fallbackVideoIds.find((id) => !failedSet.has(id));
+        if (nextFallback) {
+          console.log(`[LiveNews] Falling back to alternative stream for ${channel.name}: ${nextFallback}`);
+          this.stopStreamAutoCheck();
+          channel.videoId = nextFallback;
+          channel.isLive = false;
+          this.destroyPlayer();
+          this.ensurePlayerContainer();
+          if (this.useDesktopEmbedProxy) {
+            this.renderDesktopEmbed(true);
+          } else {
+            void this.initializePlayer(true);
+          }
+          return;
+        }
+      }
+
+      // 5. All stream links exhausted for now; display offline screen and auto-poll for new stream
+      this.destroyPlayer();
+      this.showEmbedError(channel, errorCode);
+    } finally {
+      this.isRecoveringStream = false;
+    }
   }
 
   private showOfflineMessage(channel: LiveChannel): void {
     this.destroyPlayer();
+    const retryLabel = t('common.retry') || 'Check for New Stream';
     this.content.innerHTML = `
       <div class="live-offline">
         <div class="offline-icon">📺</div>
         <div class="offline-text">${t('components.liveNews.notLive', { name: channel.name })}</div>
-        <button class="offline-retry btn-check-stream">${t('common.retry')}</button>
+        <div class="stream-offline-status" style="font-size:11px;opacity:0.7;margin-top:4px;">Auto-checking ${escapeHtml(channel.handle)} every 15s...</div>
+        <button class="offline-retry btn-check-stream" data-default-label="${escapeHtml(retryLabel)}">${retryLabel}</button>
       </div>
     `;
     this.content.querySelector('.btn-check-stream')?.addEventListener('click', () => {
-      this.failedVideoIdsByChannel.delete(channel.id);
-      void this.handleStreamPlaybackFailure(channel, 0);
+      void this.checkForNewStream(channel, { manual: true });
     });
+    this.startStreamAutoCheck(channel);
   }
 
   private showEmbedError(channel: LiveChannel, errorCode: number): void {
     this.destroyPlayer();
-    const watchUrl = channel.videoId
-      ? `https://www.youtube.com/watch?v=${encodeURIComponent(channel.videoId)}`
-      : `https://www.youtube.com/${channel.handle}`;
+    const channelHandle = channel.handle.startsWith('@') ? channel.handle : `@${channel.handle}`;
+    const safeHandle = channelHandle.replace(/[^@A-Za-z0-9._%-]/g, '');
+    const watchUrl = `https://www.youtube.com/${safeHandle}/live`;
 
     this.content.innerHTML = `
       <div class="stream-offline-screen">
@@ -876,19 +992,17 @@ export class LiveNewsPanel extends Panel {
         </div>
         <div class="stream-offline-title">Stream Offline - No Fallbacks Available</div>
         <div class="stream-offline-subtitle">${escapeHtml(channel.name.toUpperCase())} &bull; ${t('components.liveNews.cannotEmbed', { name: channel.name, code: String(errorCode) })}</div>
+        <div class="stream-offline-status" style="font-size:11px;opacity:0.75;margin-top:6px;">Auto-checking ${escapeHtml(channelHandle)} every 15s...</div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:10px;">
-          <button class="stream-offline-retry-btn btn-check-stream">Check for New Stream</button>
+          <button class="stream-offline-retry-btn btn-check-stream" data-default-label="Check for New Stream">Check for New Stream</button>
           <a class="stream-offline-retry-btn" href="${watchUrl}" target="_blank" rel="noopener noreferrer">${t('components.liveNews.openOnYouTube')}</a>
         </div>
       </div>
     `;
-    this.content.querySelector('.btn-check-stream')?.addEventListener('click', (e) => {
-      const target = e.currentTarget as HTMLButtonElement;
-      target.textContent = 'Searching...';
-      target.disabled = true;
-      this.failedVideoIdsByChannel.delete(channel.id);
-      void this.handleStreamPlaybackFailure(channel, 0);
+    this.content.querySelector('.btn-check-stream')?.addEventListener('click', () => {
+      void this.checkForNewStream(channel, { manual: true });
     });
+    this.startStreamAutoCheck(channel);
   }
 
   private renderPlayer(): void {
@@ -897,6 +1011,7 @@ export class LiveNewsPanel extends Panel {
   }
 
   private ensurePlayerContainer(): void {
+    this.stopStreamAutoCheck();
     this.deferredInit = true;
     this.content.innerHTML = '';
     this.playerContainer = document.createElement('div');
@@ -1058,12 +1173,14 @@ export class LiveNewsPanel extends Panel {
     return LiveNewsPanel.apiPromise;
   }
 
-  private async initializePlayer(): Promise<void> {
+  private async initializePlayer(skipResolve = false): Promise<void> {
     if (!this.useDesktopEmbedProxy && this.player) return;
 
     const useFallbackVideo = this.activeChannel.useFallbackOnly || this.forceFallbackVideoForNextInit;
     this.forceFallbackVideoForNextInit = false;
-    await this.resolveChannelVideo(this.activeChannel, useFallbackVideo);
+    if (!skipResolve || !this.activeChannel.videoId) {
+      await this.resolveChannelVideo(this.activeChannel, useFallbackVideo);
+    }
 
     if (!this.activeChannel.videoId || !/^[\w-]{10,12}$/.test(this.activeChannel.videoId)) {
       this.showOfflineMessage(this.activeChannel);
@@ -1097,6 +1214,7 @@ export class LiveNewsPanel extends Panel {
       events: {
         onReady: () => {
           this.clearBotCheckTimeout();
+          this.stopStreamAutoCheck();
           this.isPlayerReady = true;
           this.currentVideoId = this.activeChannel.videoId || null;
           const iframe = this.player?.getIframe?.();
@@ -1112,6 +1230,10 @@ export class LiveNewsPanel extends Panel {
           void this.handleStreamPlaybackFailure(this.activeChannel, errorCode);
         },
         onStateChange: (event: { data: number }) => {
+          // 1 = YT.PlayerState.PLAYING (playback confirmed healthy)
+          if (event?.data === 1) {
+            this.failedVideoIdsByChannel.delete(this.activeChannel.id);
+          }
           // 0 = YT.PlayerState.ENDED (stream ended, check for new stream)
           if (event?.data === 0) {
             void this.handleStreamPlaybackFailure(this.activeChannel, 0);
@@ -1283,6 +1405,7 @@ export class LiveNewsPanel extends Panel {
   }
 
   public destroy(): void {
+    this.stopStreamAutoCheck();
     this.destroyPlayer();
 
     if (this.lazyObserver) { this.lazyObserver.disconnect(); this.lazyObserver = null; }

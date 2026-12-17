@@ -49,7 +49,7 @@ export async function verifyVideoPlayable(videoId) {
     const isPlayable = status === 'OK';
     const isEmbeddable = playability.playableInEmbed !== false;
     const title = data.videoDetails?.title || '';
-    const isLive = data.videoDetails?.isLive || false;
+    const isLive = data.videoDetails?.isLive === true && data.videoDetails?.isUpcoming !== true;
 
     if (!isPlayable) {
       return { playable: false, reason: playability.reason || status || 'Unplayable' };
@@ -184,17 +184,20 @@ async function main() {
 
     if (ch.fallbackVideoId) {
       fallbackInfo = await verifyVideoPlayable(ch.fallbackVideoId);
-      isFallbackOk = fallbackInfo.playable;
+      isFallbackOk = fallbackInfo.playable && fallbackInfo.isLive;
     }
 
     if (isFallbackOk) {
-      console.log(`OK (Fallback ${ch.fallbackVideoId} is active: "${fallbackInfo.title}")`);
+      console.log(`OK (Fallback ${ch.fallbackVideoId} is active live: "${fallbackInfo.title}")`);
       continue;
     }
 
-    // Fallback is broken or missing
+    // Fallback is broken, ended (VOD), or missing
     brokenCount++;
-    console.log(`BROKEN (Fallback ${ch.fallbackVideoId || 'none'} failed: ${fallbackInfo?.reason || 'missing'})`);
+    const reason = fallbackInfo?.playable && !fallbackInfo?.isLive
+      ? `Stream ended (VOD: "${fallbackInfo.title}")`
+      : (fallbackInfo?.reason || 'missing');
+    console.log(`BROKEN (Fallback ${ch.fallbackVideoId || 'none'} failed: ${reason})`);
     console.log(`  -> Searching for new active stream for ${ch.handle}...`);
 
     const newLive = await findChannelLiveStream(ch.handle);

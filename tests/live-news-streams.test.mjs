@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import liveHandler, {
+  extractLiveVideoFromLivePage,
+  extractLiveVideosFromStreamsPage,
+} from '../api/youtube/live.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const panelTs = readFileSync(resolve(__dirname, '../src/components/LiveNewsPanel.ts'), 'utf-8');
@@ -11,11 +15,10 @@ const checkerScript = readFileSync(resolve(__dirname, '../scripts/check-news-str
 
 describe('Live News Streams Configuration', () => {
   it('configures active Sky News stream as fallback in FULL_LIVE_CHANNELS', () => {
-    // Must have 8xJlCGML1sE as Sky News fallback
     assert.match(
       panelTs,
-      /id:\s*'sky',\s*name:\s*'SkyNews',\s*handle:\s*'@SkyNews',\s*fallbackVideoId:\s*'8xJlCGML1sE'/,
-      'Sky News fallbackVideoId must be the verified active live stream 8xJlCGML1sE'
+      /id:\s*'sky',\s*name:\s*'SkyNews',\s*handle:\s*'@SkyNews',\s*fallbackVideoId:\s*'53SxFKpbKDE'/,
+      'Sky News fallbackVideoId must be the verified active live stream 53SxFKpbKDE'
     );
   });
 
@@ -45,17 +48,25 @@ describe('Live News Stream Auto-Recovery and Failure Handling', () => {
       panelTs.includes('void this.handleStreamPlaybackFailure(this.activeChannel, 0);'),
       'onStateChange must trigger handleStreamPlaybackFailure when live stream ends (0)'
     );
+    assert.ok(
+      panelTs.includes("msg.type === 'yt-state' && msg.state === 0"),
+      'Desktop embed bridge must trigger recovery when live stream ends (state 0)'
+    );
   });
 
   it('checks for new live stream links directly from YouTube when playback fails', () => {
     assert.ok(
       panelTs.includes('clearLiveVideoCache(channel.handle);') &&
-      panelTs.includes('const freshLiveId = await fetchLiveVideoId(channel.handle, true);'),
-      'handleStreamPlaybackFailure must force-refresh and query YouTube for new stream link'
+      panelTs.includes('const freshLiveId = await fetchLiveVideoId(channel.handle, true, Array.from(failedSet));'),
+      'handleStreamPlaybackFailure must force-refresh and query YouTube for a new non-failed stream link'
     );
     assert.ok(
       panelTs.includes('this.failedVideoIdsByChannel'),
       'Must track failed video IDs per channel to avoid loops'
+    );
+    assert.ok(
+      panelTs.includes('void this.initializePlayer(true);'),
+      'Recovery must skip re-resolving channel video so freshly discovered or fallback ID is not overwritten'
     );
   });
 
@@ -67,23 +78,216 @@ describe('Live News Stream Auto-Recovery and Failure Handling', () => {
     );
   });
 
-  it('provides manual Check for New Stream action button in error screen', () => {
+  it('provides manual Check for New Stream action and automatic polling on error screen', () => {
     assert.ok(
       panelTs.includes('Check for New Stream') &&
       panelTs.includes('.btn-check-stream'),
       'Error screen must offer an interactive button to re-check stream links'
     );
+    assert.ok(
+      panelTs.includes('private async checkForNewStream(') &&
+      panelTs.includes('this.startStreamAutoCheck(channel);') &&
+      panelTs.includes('private stopStreamAutoCheck(): void'),
+      'Panel must support checkForNewStream and periodic auto-checking while offline'
+    );
   });
 
-  it('service supports forceRefresh and cache clearing', () => {
+  it('service supports forceRefresh, cache busting, excludeVideoIds, and cache clearing', () => {
     assert.ok(
-      liveNewsTs.includes('export async function fetchLiveVideoId(channelHandle: string, forceRefresh = false)'),
-      'fetchLiveVideoId must support forceRefresh flag'
+      liveNewsTs.includes('export async function fetchLiveVideoId(') &&
+      liveNewsTs.includes('forceRefresh = false') &&
+      liveNewsTs.includes('excludeVideoIds?: string[]'),
+      'fetchLiveVideoId must support forceRefresh and excludeVideoIds'
+    );
+    assert.ok(
+      liveNewsTs.includes("cache: bypassCache ? 'no-store' : 'default'") &&
+      liveNewsTs.includes("params.set('_t', String(Date.now()))"),
+      'fetchLiveVideoId must bypass HTTP/CDN caches on forceRefresh'
     );
     assert.ok(
       liveNewsTs.includes('export function clearLiveVideoCache'),
       'Service must export clearLiveVideoCache'
     );
+  });
+});
+
+describe('YouTube Live Stream Detection API Parsing', () => {
+  it('extracts active embeddable live stream from /live HTML', () => {
+    const html = `<html><script>var ytInitialPlayerResponse = ${JSON.stringify({
+      playabilityStatus: { status: 'OK', playableInEmbed: true },
+      videoDetails: { videoId: '53SxFKpbKDE', isLive: true, isLiveContent: true, author: 'Sky News' },
+    })};</script></html>`;
+
+    const result = extractLiveVideoFromLivePage(html);
+    assert.equal(result.videoId, '53SxFKpbKDE');
+    assert.equal(result.channelName, 'Sky News');
+    assert.equal(result.channelExists, true);
+  });
+
+  it('rejects ended VOD broadcasts even when isLiveContent is true', () => {
+    const html = `<html><link rel="canonical" href="https://www.youtube.com/watch?v=8xJlCGML1sE"><script>var ytInitialPlayerResponse = ${JSON.stringify({
+      playabilityStatus: { status: 'OK', playableInEmbed: true },
+      videoDetails: { videoId: '8xJlCGML1sE', isLiveContent: true, author: 'Sky News' },
+    })};</script></html>`;
+
+    const result = extractLiveVideoFromLivePage(html);
+    assert.equal(result.videoId, null);
+  });
+
+  it('rejects upcoming scheduled streams with LIVE_STREAM_OFFLINE status', () => {
+    const html = `<html><script>var ytInitialPlayerResponse = ${JSON.stringify({
+      playabilityStatus: { status: 'LIVE_STREAM_OFFLINE', playableInEmbed: true },
+      videoDetails: { videoId: '7q3wIbcaXL4', isLiveContent: true, isUpcoming: true, author: 'Sky News' },
+    })};</script></html>`;
+
+    const result = extractLiveVideoFromLivePage(html);
+    assert.equal(result.videoId, null);
+  });
+
+  it('rejects non-embeddable live streams', () => {
+    const html = `<html><script>var ytInitialPlayerResponse = ${JSON.stringify({
+      playabilityStatus: { status: 'OK', playableInEmbed: false },
+      videoDetails: { videoId: 'abcDEF12345', isLive: true, isLiveContent: true, author: 'Sky News' },
+    })};</script></html>`;
+
+    const result = extractLiveVideoFromLivePage(html);
+    assert.equal(result.videoId, null);
+  });
+
+  it('extracts only LIVE broadcasts from /streams lockupViewModel HTML and ignores Upcoming and VODs', () => {
+    const initData = {
+      contents: {
+        twoColumnBrowseResultsRenderer: {
+          tabs: [
+            {
+              tabRenderer: {
+                title: 'Live',
+                selected: true,
+                content: {
+                  richGridRenderer: {
+                    contents: [
+                      {
+                        richItemRenderer: {
+                          content: {
+                            lockupViewModel: {
+                              contentId: '7q3wIbcaXL4',
+                              contentImage: {
+                                thumbnailViewModel: {
+                                  overlays: [{
+                                    thumbnailBottomOverlayViewModel: {
+                                      badges: [{ thumbnailBadgeViewModel: { text: 'Upcoming', badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT' } }],
+                                    },
+                                  }],
+                                },
+                              },
+                              metadata: {
+                                lockupMetadataViewModel: {
+                                  title: { content: 'Mornings with Ridge and Frost' },
+                                  metadata: {
+                                    contentMetadataViewModel: {
+                                      metadataRows: [{ metadataParts: [{ text: { content: 'Scheduled for 12/16/26, 10:00 PM' } }] }],
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                      {
+                        richItemRenderer: {
+                          content: {
+                            lockupViewModel: {
+                              contentId: '53SxFKpbKDE',
+                              contentImage: {
+                                thumbnailViewModel: {
+                                  overlays: [{
+                                    thumbnailBottomOverlayViewModel: {
+                                      badges: [{ thumbnailBadgeViewModel: { text: 'LIVE', badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' } }],
+                                    },
+                                  }],
+                                },
+                              },
+                              metadata: {
+                                lockupMetadataViewModel: {
+                                  title: { content: 'Watch Sky News live' },
+                                  metadata: {
+                                    contentMetadataViewModel: {
+                                      metadataRows: [{ metadataParts: [{ text: { content: '2.3K watching' } }] }],
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                      {
+                        richItemRenderer: {
+                          content: {
+                            lockupViewModel: {
+                              contentId: 'Z6Ox3znVGik',
+                              contentImage: {
+                                thumbnailViewModel: {
+                                  overlays: [{
+                                    thumbnailBottomOverlayViewModel: {
+                                      badges: [{ thumbnailBadgeViewModel: { text: '2:02:35', badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT' } }],
+                                    },
+                                  }],
+                                },
+                              },
+                              metadata: {
+                                lockupMetadataViewModel: {
+                                  title: { content: 'The Wrap with Anna Botting' },
+                                  metadata: {
+                                    contentMetadataViewModel: {
+                                      metadataRows: [{ metadataParts: [{ text: { content: 'Streamed 1h ago' } }] }],
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const html = `<html><script>var ytInitialData = ${JSON.stringify(initData)};</script></html>`;
+    const candidates = extractLiveVideosFromStreamsPage(html);
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].videoId, '53SxFKpbKDE');
+    assert.equal(candidates[0].title, 'Watch Sky News live');
+  });
+
+  it('sets no-store Cache-Control when force=true is requested', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(
+      `<html><script>var ytInitialPlayerResponse = ${JSON.stringify({
+        playabilityStatus: { status: 'OK', playableInEmbed: true },
+        videoDetails: { videoId: '53SxFKpbKDE', isLive: true, author: 'Sky News' },
+      })};</script></html>`,
+      { status: 200 },
+    );
+    try {
+      const req = new Request('http://localhost:5173/api/youtube/live?channel=@SkyNews&force=true');
+      const res = await liveHandler(req);
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get('Cache-Control') || '', /no-store/);
+      assert.equal(res.headers.get('X-Cache'), 'BYPASS');
+      const body = await res.json();
+      assert.equal(body.videoId, '53SxFKpbKDE');
+      assert.equal(body.isLive, true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 
