@@ -3105,17 +3105,17 @@ export class DeckGLMap {
       // Replace straight endpoint lines with real GEM multi-polyline routes where known
       const augmentedRouteSet: PipelineRouteSet | null = routeSet
         ? {
-            duplicates: routeSet.duplicates,
-            routes: (() => {
-              const merged = { ...routeSet.routes };
-              for (const [staticId, registryId] of Object.entries(STATIC_PIPELINE_ROUTE_IDS)) {
-                if (!merged[staticId] && merged[registryId]) {
-                  merged[staticId] = merged[registryId]!;
-                }
+          duplicates: routeSet.duplicates,
+          routes: (() => {
+            const merged = { ...routeSet.routes };
+            for (const [staticId, registryId] of Object.entries(STATIC_PIPELINE_ROUTE_IDS)) {
+              if (!merged[staticId] && merged[registryId]) {
+                merged[staticId] = merged[registryId]!;
               }
-              return merged;
-            })(),
-          }
+            }
+            return merged;
+          })(),
+        }
         : null;
 
       const routed = resolvePipelineRoutes(enriched, augmentedRouteSet);
