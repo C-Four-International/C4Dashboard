@@ -227,12 +227,32 @@ export function loadVisitBaseline(): VisitBaselineSnapshot | null {
   }
 }
 
-export function saveVisitBaseline(snapshot: VisitBaselineSnapshot): void {
+export function hasMeaningfulSnapshotData(snapshot: VisitBaselineSnapshot | null | undefined): boolean {
+  if (!snapshot) return false;
+  return (
+    Object.keys(snapshot.ciiScores).length > 0 ||
+    Object.keys(snapshot.hotspotLevels).length > 0 ||
+    Object.keys(snapshot.cableHealth).length > 0 ||
+    snapshot.outageIds.length > 0 ||
+    snapshot.earthquakeIds.length > 0 ||
+    snapshot.conflictIds.length > 0 ||
+    snapshot.protestIds.length > 0 ||
+    snapshot.cyberThreatIds.length > 0 ||
+    snapshot.headlineKeys.length > 0 ||
+    snapshot.fireCount > 0 ||
+    snapshot.militaryFlightCount > 0 ||
+    snapshot.militaryVesselCount > 0
+  );
+}
+
+export function saveVisitBaseline(snapshot: VisitBaselineSnapshot): boolean {
   try {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined') return false;
     localStorage.setItem(WHAT_CHANGED_STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore storage quota or private mode restrictions
+    return true;
+  } catch (err) {
+    console.warn('[WhatChanged] Failed to save baseline snapshot to localStorage:', err);
+    return false;
   }
 }
 

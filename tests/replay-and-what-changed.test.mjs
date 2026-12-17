@@ -7,6 +7,7 @@ import {
   computeWhatChangedDiff,
   formatElapsedSince,
   formatWhatChangedMarkdown,
+  hasMeaningfulSnapshotData,
   sanitizeVisitBaseline,
 } from '../src/services/what-changed.ts';
 
@@ -189,6 +190,12 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
     assert.ok(handlersSrc.includes("querySelector('#mapHeaderActions')"), 'Replay and What Changed must mount into visible #mapHeaderActions');
     assert.ok(handlersSrc.includes('setupWhatChanged(): void'));
     assert.ok(handlersSrc.includes('refreshWhatChanged('));
+    assert.ok(handlersSrc.includes('persistExitVisitBaseline()'));
+    assert.ok(handlersSrc.includes("document.addEventListener('visibilitychange', this.boundWhatChangedVisibilityHandler)"));
+    assert.ok(handlersSrc.includes("window.addEventListener('pagehide', this.boundBeforeUnloadHandler)"));
+    assert.ok(handlersSrc.includes("window.addEventListener('beforeunload', this.boundBeforeUnloadHandler)"));
+    assert.equal(hasMeaningfulSnapshotData(sanitizeVisitBaseline({ savedAt: Date.now() })), false);
+    assert.equal(hasMeaningfulSnapshotData(sanitizeVisitBaseline({ savedAt: Date.now(), fireCount: 5 })), true);
     assert.ok(handlersSrc.includes('filterNewsPanelsForReplay('));
     assert.ok(appSrc.includes('this.eventHandlers.setupWhatChanged()'));
     assert.ok(appSrc.includes('this.eventHandlers.refreshWhatChanged(true)'));

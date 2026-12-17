@@ -62,6 +62,7 @@ import { calculateCII } from '@/services/country-instability';
 import { getCableHealthMap } from '@/services/cable-health';
 import {
   computeWhatChangedDiff,
+  hasMeaningfulSnapshotData,
   loadVisitBaseline,
   saveVisitBaseline,
   type CurrentVisitDetails,
@@ -97,7 +98,9 @@ export class EventHandlerManager implements AppModule {
   private boundDisplaySettingsKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private boundPageTranslationStatusHandler: (() => void) | null = null;
   private boundBeforeUnloadHandler: (() => void) | null = null;
+  private boundWhatChangedVisibilityHandler: (() => void) | null = null;
   private previousVisitBaseline: VisitBaselineSnapshot | null = null;
+  private latestCapturedSnapshot: VisitBaselineSnapshot | null = null;
   private readonly IDLE_PAUSE_MS = 2 * 60 * 1000;
 
   constructor(ctx: AppContext, callbacks: EventHandlerCallbacks) {
@@ -200,9 +203,14 @@ export class EventHandlerManager implements AppModule {
       this.boundPageTranslationStatusHandler = null;
     }
     if (this.boundBeforeUnloadHandler) {
+      this.persistExitVisitBaseline();
       window.removeEventListener('beforeunload', this.boundBeforeUnloadHandler);
       window.removeEventListener('pagehide', this.boundBeforeUnloadHandler);
       this.boundBeforeUnloadHandler = null;
+    }
+    if (this.boundWhatChangedVisibilityHandler) {
+      document.removeEventListener('visibilitychange', this.boundWhatChangedVisibilityHandler);
+      this.boundWhatChangedVisibilityHandler = null;
     }
     this.ctx.playbackControl?.destroy();
     this.ctx.whatChangedModal?.destroy();
@@ -793,6 +801,7 @@ export class EventHandlerManager implements AppModule {
       onAcknowledge: () => {
         const current = this.captureCurrentVisitSnapshot().snapshot;
         this.previousVisitBaseline = current;
+        this.latestCapturedSnapshot = current;
         saveVisitBaseline(current);
         this.refreshWhatChanged(false);
       },
@@ -813,14 +822,35 @@ export class EventHandlerManager implements AppModule {
       }
     }
 
-    // Persist current state as baseline when the user leaves so next session gets an accurate diff
+    // Persist current state as baseline when the user leaves/hides the tab so the next session gets an accurate diff
     this.boundBeforeUnloadHandler = () => {
-      if (this.ctx.isPlaybackMode || !this.ctx.initialLoadComplete) return;
-      const { snapshot } = this.captureCurrentVisitSnapshot();
-      saveVisitBaseline(snapshot);
+      this.persistExitVisitBaseline();
+    };
+    this.boundWhatChangedVisibilityHandler = () => {
+      if (document.visibilityState === 'hidden') {
+        this.persistExitVisitBaseline();
+      }
     };
     window.addEventListener('beforeunload', this.boundBeforeUnloadHandler);
     window.addEventListener('pagehide', this.boundBeforeUnloadHandler);
+    document.addEventListener('visibilitychange', this.boundWhatChangedVisibilityHandler);
+  }
+
+  private persistExitVisitBaseline(): void {
+    if (this.ctx.isPlaybackMode) return;
+    try {
+      const { snapshot } = this.captureCurrentVisitSnapshot();
+      if (hasMeaningfulSnapshotData(snapshot)) {
+        this.latestCapturedSnapshot = snapshot;
+        saveVisitBaseline(snapshot);
+        return;
+      }
+    } catch (err) {
+      console.warn('[WhatChanged] Exit snapshot capture failed, falling back to cached snapshot:', err);
+    }
+    if (this.latestCapturedSnapshot && hasMeaningfulSnapshotData(this.latestCapturedSnapshot)) {
+      saveVisitBaseline({ ...this.latestCapturedSnapshot, savedAt: Date.now() });
+    }
   }
 
   private captureCurrentVisitSnapshot(): { snapshot: VisitBaselineSnapshot; details: CurrentVisitDetails } {
@@ -941,8 +971,11 @@ export class EventHandlerManager implements AppModule {
   public refreshWhatChanged(showReturningBanner = false): void {
     if (!this.ctx.whatChangedModal || this.ctx.isPlaybackMode) return;
     const { snapshot, details } = this.captureCurrentVisitSnapshot();
+    if (hasMeaningfulSnapshotData(snapshot)) {
+      this.latestCapturedSnapshot = snapshot;
+    }
 
-    if (!this.previousVisitBaseline) {
+    if (!this.previousVisitBaseline && hasMeaningfulSnapshotData(snapshot)) {
       saveVisitBaseline(snapshot);
     }
 
