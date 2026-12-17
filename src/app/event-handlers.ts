@@ -707,6 +707,7 @@ export class EventHandlerManager implements AppModule {
   }
 
   setupPlaybackControl(): void {
+    if (this.ctx.isMobile) return;
     this.ctx.playbackControl = new PlaybackControl();
     this.ctx.playbackControl.setTimelineSummaryProvider((windowMs, cursorMs) =>
       this.ctx.map?.getReplayTimelineSummary(windowMs, cursorMs) ?? null,
@@ -777,6 +778,7 @@ export class EventHandlerManager implements AppModule {
   }
 
   setupWhatChanged(): void {
+    if (this.ctx.isMobile) return;
     this.previousVisitBaseline = loadVisitBaseline();
     this.ctx.whatChangedModal = new WhatChangedModal({
       onFlyTo: (lat, lon) => {

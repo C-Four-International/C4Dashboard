@@ -42,7 +42,7 @@ export class PlaybackControl {
     this.element.className = 'playback-control';
     this.element.innerHTML = `
       <button type="button" class="playback-toggle" title="${t('components.playback.toggleMode')} (24h–7d Multi-Layer Replay)">
-        <span class="playback-icon">⏪</span>
+        <span class="playback-icon">«</span>
         <span class="playback-toggle-label">Replay</span>
       </button>
       <div class="playback-panel hidden">

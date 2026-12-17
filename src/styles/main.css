@@ -4622,6 +4622,7 @@ canvas,
   padding: 12px 14px;
   background: var(--overlay-subtle);
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .wc-header-left {
@@ -4668,6 +4669,7 @@ canvas,
   gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .wc-kpi {
@@ -4697,17 +4699,25 @@ canvas,
 
 .wc-tabs {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  overflow-y: hidden;
+  flex-shrink: 0;
+  min-height: 44px;
+  box-sizing: border-box;
 }
 
 .wc-tab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
+  flex: 0 0 auto;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
   background: transparent;
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -4715,8 +4725,10 @@ canvas,
   font-family: inherit;
   font-size: 10.5px;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .wc-tab span {
@@ -4738,6 +4750,7 @@ canvas,
 
 .wc-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 10px 14px;
   display: flex;
@@ -4878,6 +4891,7 @@ canvas,
   padding: 10px 14px;
   border-top: 1px solid var(--border);
   background: var(--overlay-subtle);
+  flex-shrink: 0;
 }
 
 .wc-btn-sm {
@@ -4909,10 +4923,11 @@ canvas,
   color: #04120a;
 }
 
-@media (max-width: 720px) {
-  .playback-toggle-label,
-  .what-changed-btn-label {
-    display: none;
+@media (max-width: 768px) {
+  .playback-control,
+  .what-changed-btn,
+  .what-changed-banner {
+    display: none !important;
   }
   .wc-kpis {
     grid-template-columns: repeat(2, 1fr);
