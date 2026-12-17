@@ -8,11 +8,13 @@ import {
   DeckGLMap,
   type DeckMapView,
   type CountryClickPayload,
+  type MapReplayState,
+  type ReplayTimelineSummary,
   type MapSearchableItem,
   type MapLayerDefinition,
   type MapLocationTarget,
 } from './DeckGLMap';
-export type { MapSearchableItem, MapLayerDefinition, MapLocationTarget };
+export type { MapReplayState, ReplayTimelineSummary, MapSearchableItem, MapLayerDefinition, MapLocationTarget };
 import { MobileLayerPicker } from './MobileLayerPicker';
 import type {
   MapLayers,
@@ -557,6 +559,32 @@ export class MapContainer {
     } else {
       this.svgMap?.setHotspotLevels(levels);
     }
+  }
+
+  public setReplayState(state: MapReplayState | null): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.setReplayState(state);
+    }
+  }
+
+  public setOnExitReplay(cb: (() => void) | null): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.setOnExitReplay(cb);
+    }
+  }
+
+  public getReplayTimelineSummary(windowMs: number, cursorMs?: number): ReplayTimelineSummary | null {
+    if (this.useDeckGL) {
+      return this.deckGLMap?.getReplayTimelineSummary(windowMs, cursorMs) ?? null;
+    }
+    return null;
+  }
+
+  public getFireDataSnapshot(): { total: number; byRegion: Record<string, number> } {
+    if (this.useDeckGL) {
+      return this.deckGLMap?.getFireDataSnapshot() ?? { total: 0, byRegion: {} };
+    }
+    return { total: 0, byRegion: {} };
   }
 
   public initEscalationGetters(): void {

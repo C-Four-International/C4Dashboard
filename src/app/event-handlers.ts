@@ -5,6 +5,7 @@ import type { ClusteredEvent } from '@/types';
 import type { DashboardSnapshot } from '@/services/storage';
 import {
   PlaybackControl } from '@/components/PlaybackControl';
+import { WhatChangedModal } from '@/components/WhatChangedModal';
 import { StatusPanel } from '@/components/StatusPanel';
 import { PizzIntIndicator } from '@/components/PizzIntIndicator';
 import type { CIIPanel } from '@/components/CIIPanel';
@@ -35,6 +36,7 @@ import {
   FEEDS,
   INTEL_SOURCES,
   DEFAULT_PANELS,
+  UNDERSEA_CABLES,
 } from '@/config';
 import {
   saveSnapshot,
@@ -56,6 +58,16 @@ import { mlWorker } from '@/services/ml-worker';
 import { UnifiedSettings } from '@/components/UnifiedSettings';
 import { changeLanguage, getCurrentLanguage, getPageTranslationStatus, t } from '@/services/i18n';
 import { TvModeController } from '@/services/tv-mode';
+import { calculateCII } from '@/services/country-instability';
+import { getCableHealthMap } from '@/services/cable-health';
+import {
+  computeWhatChangedDiff,
+  loadVisitBaseline,
+  saveVisitBaseline,
+  type CurrentVisitDetails,
+  type VisitBaselineSnapshot,
+  type VisitEventItem,
+} from '@/services/what-changed';
 
 export interface EventHandlerCallbacks {
   updateSearchIndex: () => void;
@@ -66,6 +78,7 @@ export interface EventHandlerCallbacks {
   waitForAisData: () => void;
   syncDataFreshnessWithLayers: () => void;
   ensurePanel?: (key: string) => Promise<void>;
+  openCountryBrief?: (code: string, name: string) => void;
 }
 
 export class EventHandlerManager implements AppModule {
@@ -83,6 +96,8 @@ export class EventHandlerManager implements AppModule {
   private boundDisplaySettingsOutsideHandler: ((e: MouseEvent) => void) | null = null;
   private boundDisplaySettingsKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private boundPageTranslationStatusHandler: (() => void) | null = null;
+  private boundBeforeUnloadHandler: (() => void) | null = null;
+  private previousVisitBaseline: VisitBaselineSnapshot | null = null;
   private readonly IDLE_PAUSE_MS = 2 * 60 * 1000;
 
   constructor(ctx: AppContext, callbacks: EventHandlerCallbacks) {
@@ -184,6 +199,14 @@ export class EventHandlerManager implements AppModule {
       window.removeEventListener('page-translation-status', this.boundPageTranslationStatusHandler);
       this.boundPageTranslationStatusHandler = null;
     }
+    if (this.boundBeforeUnloadHandler) {
+      window.removeEventListener('beforeunload', this.boundBeforeUnloadHandler);
+      window.removeEventListener('pagehide', this.boundBeforeUnloadHandler);
+      this.boundBeforeUnloadHandler = null;
+    }
+    this.ctx.playbackControl?.destroy();
+    this.ctx.whatChangedModal?.destroy();
+    this.ctx.whatChangedModal = null;
     this.ctx.tvMode?.destroy();
     this.ctx.tvMode = null;
     this.ctx.unifiedSettings?.destroy();
@@ -685,20 +708,234 @@ export class EventHandlerManager implements AppModule {
 
   setupPlaybackControl(): void {
     this.ctx.playbackControl = new PlaybackControl();
+    this.ctx.playbackControl.setTimelineSummaryProvider((windowMs, cursorMs) =>
+      this.ctx.map?.getReplayTimelineSummary(windowMs, cursorMs) ?? null,
+    );
+    this.ctx.playbackControl.onTimelineChange((state) => {
+      if (state?.active) {
+        this.ctx.isPlaybackMode = true;
+        this.ctx.map?.setReplayState({
+          active: true,
+          cursorMs: state.cursorMs,
+          windowMs: state.windowMs,
+        });
+        this.filterNewsPanelsForReplay(state.cursorMs, state.windowMs);
+      } else {
+        this.ctx.isPlaybackMode = false;
+        this.ctx.map?.setReplayState(null);
+        this.restoreNewsPanelsFromReplay();
+      }
+    });
     this.ctx.playbackControl.onSnapshot((snapshot) => {
       if (snapshot) {
         this.ctx.isPlaybackMode = true;
         this.restoreSnapshot(snapshot);
       } else {
         this.ctx.isPlaybackMode = false;
-        this.callbacks.loadAllData();
+        this.ctx.map?.setReplayState(null);
+        this.restoreNewsPanelsFromReplay();
+        void this.callbacks.loadAllData();
       }
+    });
+
+    this.ctx.map?.setOnExitReplay(() => {
+      this.ctx.playbackControl?.exitReplay();
     });
 
     const headerRight = this.ctx.container.querySelector('.header-right');
     if (headerRight) {
       headerRight.insertBefore(this.ctx.playbackControl.getElement(), headerRight.firstChild);
     }
+  }
+
+  private filterNewsPanelsForReplay(cursorMs: number, windowMs: number): void {
+    const startMs = cursorMs - windowMs;
+    for (const [category, panel] of Object.entries(this.ctx.newsPanels)) {
+      const items = this.ctx.newsByCategory[category];
+      if (!items || items.length === 0) continue;
+      const filtered = items.filter((item) => {
+        const ts = item.pubDate instanceof Date ? item.pubDate.getTime() : new Date(item.pubDate).getTime();
+        if (!Number.isFinite(ts)) return false;
+        return ts >= startMs && ts <= cursorMs;
+      });
+      panel.renderNews(filtered);
+    }
+  }
+
+  private restoreNewsPanelsFromReplay(): void {
+    for (const [category, panel] of Object.entries(this.ctx.newsPanels)) {
+      const items = this.ctx.newsByCategory[category];
+      if (items) {
+        panel.renderNews(items);
+      }
+    }
+  }
+
+  setupWhatChanged(): void {
+    this.previousVisitBaseline = loadVisitBaseline();
+    this.ctx.whatChangedModal = new WhatChangedModal({
+      onFlyTo: (lat, lon) => {
+        this.ctx.map?.setCenter(lat, lon, 6);
+      },
+      onSelectCountry: (code, name) => {
+        this.callbacks.openCountryBrief?.(code, name);
+      },
+      onRefresh: () => {
+        this.refreshWhatChanged(false);
+      },
+      onAcknowledge: () => {
+        const current = this.captureCurrentVisitSnapshot().snapshot;
+        this.previousVisitBaseline = current;
+        saveVisitBaseline(current);
+        this.refreshWhatChanged(false);
+      },
+    });
+
+    const headerRight = this.ctx.container.querySelector('.header-right');
+    if (headerRight) {
+      const playbackEl = this.ctx.playbackControl?.getElement();
+      if (playbackEl && playbackEl.parentElement === headerRight) {
+        headerRight.insertBefore(this.ctx.whatChangedModal.getButton(), playbackEl.nextSibling);
+      } else {
+        headerRight.insertBefore(this.ctx.whatChangedModal.getButton(), headerRight.firstChild);
+      }
+    }
+
+    // Persist current state as baseline when the user leaves so next session gets an accurate diff
+    this.boundBeforeUnloadHandler = () => {
+      if (this.ctx.isPlaybackMode || !this.ctx.initialLoadComplete) return;
+      const { snapshot } = this.captureCurrentVisitSnapshot();
+      saveVisitBaseline(snapshot);
+    };
+    window.addEventListener('beforeunload', this.boundBeforeUnloadHandler);
+    window.addEventListener('pagehide', this.boundBeforeUnloadHandler);
+  }
+
+  private captureCurrentVisitSnapshot(): { snapshot: VisitBaselineSnapshot; details: CurrentVisitDetails } {
+    const now = Date.now();
+    const ciiScores: VisitBaselineSnapshot['ciiScores'] = {};
+    try {
+      for (const c of calculateCII()) {
+        ciiScores[c.code] = { code: c.code, name: c.name, score: c.score, level: c.level };
+      }
+    } catch { /* ignore if CII not ready */ }
+
+    const hotspotLevels = this.ctx.map?.getHotspotLevels() ?? {};
+
+    const cableHealth: VisitBaselineSnapshot['cableHealth'] = {};
+    const cableNames: Record<string, string> = {};
+    for (const c of UNDERSEA_CABLES) cableNames[c.id] = c.name;
+    try {
+      for (const [id, rec] of Object.entries(getCableHealthMap())) {
+        cableHealth[id] = { status: rec.status, score: rec.score };
+      }
+    } catch { /* ignore */ }
+
+    const outages: VisitEventItem[] = (this.ctx.intelligenceCache.outages ?? []).map((o) => ({
+      id: o.id,
+      title: o.title || o.country || 'Internet Outage',
+      detail: [o.country, o.severity].filter(Boolean).join(' · '),
+      category: 'outage',
+      severity: o.severity === 'total' ? 'high' : 'medium',
+      lat: (o as any).lat ?? (o as any).location?.latitude,
+      lon: (o as any).lon ?? (o as any).location?.longitude,
+    }));
+
+    const earthquakes: VisitEventItem[] = (this.ctx.intelligenceCache.earthquakes ?? [])
+      .filter((q) => (q.magnitude || 0) >= 4.5)
+      .map((q) => ({
+        id: q.id,
+        title: `M${(q.magnitude || 0).toFixed(1)} Earthquake`,
+        detail: q.place || '',
+        category: 'earthquake',
+        severity: (q.magnitude || 0) >= 5.5 ? 'high' : 'medium',
+        lat: q.location?.latitude,
+        lon: q.location?.longitude,
+      }));
+
+    const conflicts: VisitEventItem[] = (this.ctx.intelligenceCache.humanConflict ?? []).map((ev) => ({
+      id: ev.id,
+      title: ev.title || ev.category || 'Armed Conflict',
+      detail: [ev.country, ev.fatalities ? `${ev.fatalities} fatalities` : ev.category].filter(Boolean).join(' · '),
+      category: 'conflict',
+      severity: 'high',
+      lat: Number(ev.lat),
+      lon: Number(ev.lon),
+    }));
+
+    const protests: VisitEventItem[] = (this.ctx.intelligenceCache.protests?.events ?? []).map((p) => ({
+      id: p.id,
+      title: p.title || p.city || p.country || 'Social Unrest',
+      detail: [p.city, p.country, p.severity].filter(Boolean).join(' · '),
+      category: 'protest',
+      severity: p.severity === 'high' ? 'high' : 'medium',
+      lat: p.lat,
+      lon: p.lon,
+    }));
+
+    const cyberThreats: VisitEventItem[] = (this.ctx.cyberThreatsCache ?? []).map((c) => ({
+      id: c.id,
+      title: c.indicator || c.type || 'Cyber Threat',
+      detail: [c.country, c.severity].filter(Boolean).join(' · '),
+      category: 'cyber',
+      severity: c.severity === 'critical' || c.severity === 'high' ? 'high' : 'medium',
+      lat: c.lat,
+      lon: c.lon,
+    }));
+
+    const headlines: VisitEventItem[] = this.ctx.latestClusters.slice(0, 60).map((cl) => ({
+      id: cl.id || cl.primaryTitle.toLowerCase().slice(0, 80),
+      title: cl.primaryTitle,
+      detail: `${cl.primarySource}${cl.sourceCount > 1 ? ` · ${cl.sourceCount} sources` : ''}`,
+      category: 'headline',
+      severity: cl.threat?.level === 'critical' || cl.threat?.level === 'high' ? 'high' : 'info',
+    }));
+
+    const fireSnap = this.ctx.map?.getFireDataSnapshot() ?? { total: 0, byRegion: {} };
+    const mil = this.ctx.intelligenceCache.military;
+
+    const snapshot: VisitBaselineSnapshot = {
+      version: 1,
+      savedAt: now,
+      ciiScores,
+      hotspotLevels,
+      cableHealth,
+      outageIds: outages.map((o) => o.id).slice(0, 300),
+      earthquakeIds: earthquakes.map((q) => q.id).slice(0, 300),
+      conflictIds: conflicts.map((c) => c.id).slice(0, 500),
+      protestIds: protests.map((p) => p.id).slice(0, 500),
+      cyberThreatIds: cyberThreats.map((c) => c.id).slice(0, 500),
+      headlineKeys: headlines.map((h) => h.id).slice(0, 300),
+      fireCount: fireSnap.total,
+      fireRegions: fireSnap.byRegion,
+      militaryFlightCount: mil?.flights.length ?? 0,
+      militaryVesselCount: mil?.vessels.length ?? 0,
+    };
+
+    return {
+      snapshot,
+      details: {
+        outages,
+        earthquakes,
+        conflicts,
+        protests,
+        cyberThreats,
+        headlines,
+        cableNames,
+      },
+    };
+  }
+
+  public refreshWhatChanged(showReturningBanner = false): void {
+    if (!this.ctx.whatChangedModal || this.ctx.isPlaybackMode) return;
+    const { snapshot, details } = this.captureCurrentVisitSnapshot();
+
+    if (!this.previousVisitBaseline) {
+      saveVisitBaseline(snapshot);
+    }
+
+    const report = computeWhatChangedDiff(this.previousVisitBaseline, snapshot, details);
+    this.ctx.whatChangedModal.updateReport(report, showReturningBanner);
   }
 
   setupSnapshotSaving(): void {

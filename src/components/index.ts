@@ -10,6 +10,7 @@ export * from './PredictionPanel';
 export * from './MonitorPanel';
 export * from './SignalModal';
 export * from './PlaybackControl';
+export * from './WhatChangedModal';
 export * from './StatusPanel';
 export * from './EconomicPanel';
 export * from './SearchModal';

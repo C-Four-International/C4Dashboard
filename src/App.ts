@@ -233,6 +233,7 @@ export class App {
       searchModal: null,
       findingsBadge: null,
       playbackControl: null,
+      whatChangedModal: null,
       exportPanel: null,
       unifiedSettings: null,
       mobileWarningModal: null,
@@ -285,6 +286,7 @@ export class App {
       waitForAisData: () => this.dataLoader.waitForAisData(),
       syncDataFreshnessWithLayers: () => this.dataLoader.syncDataFreshnessWithLayers(),
       ensurePanel: (key) => this.panelLayout.ensurePanel(key),
+      openCountryBrief: (code, name) => this.countryIntel.openCountryBriefByCode(code, name),
     });
 
     // Wire cross-module callback: DataLoader → SearchManager
@@ -360,6 +362,7 @@ export class App {
     // Phase 3: UI setup methods
     this.eventHandlers.startHeaderClock();
     this.eventHandlers.setupPlaybackControl();
+    this.eventHandlers.setupWhatChanged();
     this.eventHandlers.setupStatusPanel();
     this.eventHandlers.setupPizzIntIndicator();
     this.eventHandlers.setupExportPanel();
@@ -381,6 +384,7 @@ export class App {
     this.dataLoader.syncDataFreshnessWithLayers();
     void preloadCountryGeometry();
     await this.dataLoader.loadAllData();
+    this.eventHandlers.refreshWhatChanged(true);
 
     startLearning();
 

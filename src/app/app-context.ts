@@ -6,7 +6,7 @@ import type { PredictionMarket } from '@/services/prediction';
 import type { TimeRange } from '@/components';
 import type { Earthquake } from '@/services/earthquakes';
 import type { CountryBriefPage } from '@/components/CountryBriefPage';
-import type { PlaybackControl } from '@/components';
+import type { PlaybackControl, WhatChangedModal } from '@/components';
 import type { ExportPanel } from '@/utils';
 import type { UnifiedSettings } from '@/components/UnifiedSettings';
 import type { MobileWarningModal, PizzIntIndicator } from '@/components';
@@ -79,6 +79,7 @@ export interface AppContext {
   searchModal: SearchModal | null;
   findingsBadge: IntelligenceGapBadge | null;
   playbackControl: PlaybackControl | null;
+  whatChangedModal: WhatChangedModal | null;
   exportPanel: ExportPanel | null;
   unifiedSettings: UnifiedSettings | null;
   mobileWarningModal: MobileWarningModal | null;
