@@ -768,6 +768,8 @@ canvas,
 /* Header Expanding Search & Isolation Bar */
 .header-search-wrap {
   position: relative;
+  display: inline-flex;
+  align-items: center;
   width: 22px;
   height: 22px;
   flex-shrink: 0;
@@ -783,23 +785,48 @@ canvas,
   display: flex;
   align-items: center;
   border-radius: 999px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   background: transparent;
   overflow: hidden;
   box-sizing: border-box;
   transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.header-search-btn {
+.header-search-bar .header-search-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
   cursor: pointer;
   flex-shrink: 0;
 }
 
-.header-search-wrap.has-active-filter:not(.expanded) .header-search-btn {
+.header-search-bar .header-search-btn:hover {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+}
+
+.header-search-wrap:not(.expanded) .header-search-bar:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  background: var(--overlay-light);
+}
+
+.header-search-wrap:not(.expanded) .header-search-bar:hover .header-search-btn {
+  color: var(--text);
+}
+
+.header-search-wrap.has-active-filter:not(.expanded) .header-search-bar {
+  border-color: var(--accent);
   background: var(--overlay-light);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.header-search-wrap.has-active-filter:not(.expanded) .header-search-btn {
+  color: var(--accent);
 }
 
 .header-search-wrap.expanded .header-search-bar {
@@ -811,11 +838,7 @@ canvas,
 }
 
 .header-search-wrap.expanded .header-search-btn {
-  border-color: transparent;
-  background: transparent;
   color: var(--accent);
-  width: 20px;
-  height: 20px;
 }
 
 .header-search-input {
@@ -830,7 +853,7 @@ canvas,
   color: var(--text);
   font-family: var(--font-body);
   font-size: 11px;
-  padding: 0 4px 0 2px;
+  padding: 0;
   line-height: 1;
   transition: opacity 0.16s ease 0.06s;
 }
@@ -842,10 +865,10 @@ canvas,
 
 .header-search-wrap.expanded .header-search-input {
   width: 100%;
+  padding: 0 4px 0 2px;
   opacity: 1;
   pointer-events: auto;
 }
-
 .header-search-count {
   flex-shrink: 0;
   font-size: 9px;
@@ -1259,22 +1282,24 @@ canvas,
   max-width: min(460px, calc(100% - 140px));
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.88);
-  color: #f8fafc;
-  border: 1px solid rgba(34, 211, 238, 0.5);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 6px 20px var(--shadow-color);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   font-family: var(--font-body);
   font-size: 11px;
   pointer-events: auto;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .map-isolation-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #22d3ee;
-  box-shadow: 0 0 8px #22d3ee;
+  background: var(--green);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--green) 55%, transparent);
   flex-shrink: 0;
 }
 
@@ -1283,12 +1308,13 @@ canvas,
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
-  color: #67e8f9;
+  color: var(--green);
   flex-shrink: 0;
 }
 
 .map-isolation-label {
   font-weight: 600;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1296,21 +1322,22 @@ canvas,
 
 .map-isolation-clear-btn {
   flex-shrink: 0;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  border: 1px solid var(--border);
+  background: var(--overlay-light);
+  color: var(--text-secondary);
   font-family: inherit;
   font-size: 10px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .map-isolation-clear-btn:hover {
-  background: rgba(239, 68, 68, 0.78);
-  border-color: rgba(239, 68, 68, 0.9);
+  background: var(--surface-hover);
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 /* News Aggregator Panel Live Search Filter States */

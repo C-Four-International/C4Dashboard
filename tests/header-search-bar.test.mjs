@@ -21,7 +21,12 @@ describe('Header expanding search & isolation bar', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/styles/main.css'), 'utf8');
     assert.ok(css.includes('.header-search-bar'), 'CSS should define .header-search-bar');
     assert.ok(css.includes('.header-search-wrap.expanded .header-search-bar'), 'CSS should define expanded state for .header-search-bar');
+    assert.ok(css.includes('.header-search-bar .header-search-btn'), 'CSS should fit the search icon button flush inside the 22px circular search bar border');
     assert.ok(css.includes('.map-isolation-banner'), 'CSS should style the floating map isolation banner');
+    assert.ok(
+      css.includes('background: color-mix(in srgb, var(--surface) 92%, transparent);') && css.includes('color: var(--text);'),
+      'Map isolation banner should use dynamic theme CSS variables so it adapts live to Light/Dark/Auto theme changes',
+    );
     assert.ok(css.includes('.panel.search-filtered') && css.includes('.news-search-badge'), 'CSS should style live-filtered news aggregator panels');
   });
 
