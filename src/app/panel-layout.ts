@@ -16,7 +16,7 @@ import {
   SITE_VARIANT,
 } from '@/config';
 import { BETA_MODE } from '@/config/beta';
-import { t } from '@/services/i18n';
+import { LANGUAGES, getCurrentLanguage, t } from '@/services/i18n';
 import { getCurrentTheme } from '@/utils';
 import { trackCriticalBannerAction } from '@/services/analytics';
 import {
@@ -240,6 +240,20 @@ export class PanelLayoutManager implements AppModule {
                       <button type="button" class="header-settings-seg-btn" data-map-style="default" role="menuitemradio" aria-checked="false">Default</button>
                       <button type="button" class="header-settings-seg-btn" data-map-style="satellite" role="menuitemradio" aria-checked="false">Satellite</button>
                     </div>
+                  </div>
+                  <div class="header-settings-divider"></div>
+                  <div class="header-settings-section">
+                    <div class="header-settings-label">
+                      <span>${t('header.languageLabel') || 'Language'}</span>
+                      <span class="header-settings-hint" id="headerLanguageCodeHint">${getCurrentLanguage().toUpperCase()}</span>
+                    </div>
+                    <select
+                      class="header-settings-select"
+                      id="headerLanguageSelect"
+                      aria-label="${t('header.languageLabel') || 'Language'}"
+                    >
+                      ${LANGUAGES.map(lang => `<option value="${lang.code}"${lang.code === getCurrentLanguage() ? ' selected' : ''}>${lang.flag} ${lang.label}</option>`).join('')}
+                    </select>
                   </div>
                 </div>
               </div>

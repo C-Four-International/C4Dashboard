@@ -45,6 +45,7 @@ import {
   trackPanelView,
   trackVariantSwitch,
   trackThemeChanged,
+  trackLanguageChange,
   trackMapViewChange,
   trackMapLayerToggle,
   trackPanelToggled,
@@ -53,7 +54,7 @@ import { invokeTauri } from '@/services/tauri-bridge';
 import { dataFreshness } from '@/services/data-freshness';
 import { mlWorker } from '@/services/ml-worker';
 import { UnifiedSettings } from '@/components/UnifiedSettings';
-import { t } from '@/services/i18n';
+import { changeLanguage, getCurrentLanguage, t } from '@/services/i18n';
 import { TvModeController } from '@/services/tv-mode';
 
 export interface EventHandlerCallbacks {
@@ -487,6 +488,15 @@ export class EventHandlerManager implements AppModule {
       }
     });
 
+    const langSelect = document.getElementById('headerLanguageSelect') as HTMLSelectElement | null;
+    langSelect?.addEventListener('change', () => {
+      const nextLang = langSelect.value;
+      if (nextLang && nextLang !== getCurrentLanguage()) {
+        trackLanguageChange(nextLang);
+        void changeLanguage(nextLang);
+      }
+    });
+
     this.boundDisplaySettingsOutsideHandler = (e: MouseEvent) => {
       if (menu.classList.contains('hidden')) return;
       const target = e.target as Node | null;
@@ -531,6 +541,16 @@ export class EventHandlerManager implements AppModule {
       el.classList.toggle('active', active);
       el.setAttribute('aria-checked', String(active));
     });
+
+    const currentLang = getCurrentLanguage();
+    const langSelect = document.getElementById('headerLanguageSelect') as HTMLSelectElement | null;
+    if (langSelect && langSelect.value !== currentLang) {
+      langSelect.value = currentLang;
+    }
+    const langHint = document.getElementById('headerLanguageCodeHint');
+    if (langHint) {
+      langHint.textContent = currentLang.toUpperCase();
+    }
   }
 
   startHeaderClock(): void {

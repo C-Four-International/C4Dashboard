@@ -15,6 +15,7 @@ describe('Header Display & Map Settings menu', () => {
     assert.ok(layoutSrc.includes('data-theme-pref="auto"'), 'Menu should include Auto color mode');
     assert.ok(layoutSrc.includes('data-map-style="default"'), 'Menu should include Default map design');
     assert.ok(layoutSrc.includes('data-map-style="satellite"'), 'Menu should include Satellite map design');
+    assert.ok(layoutSrc.includes('id="headerLanguageSelect"') && layoutSrc.includes('LANGUAGES.map('), 'Menu should include a language picker populated from internal i18n LANGUAGES');
   });
 
   it('supports Light, Dark, and Auto theme preferences in theme-manager and FOUC-free theme-init.js', () => {
@@ -52,6 +53,11 @@ describe('Header Display & Map Settings menu', () => {
       handlersSrc.includes('menu.contains(styleBtn)'),
       'Map style click delegation must be scoped to buttons inside the menu',
     );
-    assert.ok(css.includes('.header-settings-menu') && css.includes('.header-settings-seg-btn'), 'CSS should style the settings popover and segmented toggles');
+    assert.ok(
+      handlersSrc.includes("document.getElementById('headerLanguageSelect')") &&
+      handlersSrc.includes('void changeLanguage(nextLang)'),
+      'EventHandlerManager should wire #headerLanguageSelect to internal i18n changeLanguage()',
+    );
+    assert.ok(css.includes('.header-settings-menu') && css.includes('.header-settings-seg-btn') && css.includes('.header-settings-select'), 'CSS should style the settings popover, segmented toggles, and language dropdown');
   });
 });

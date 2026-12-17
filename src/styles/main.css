@@ -1466,6 +1466,36 @@ canvas,
   background: var(--border);
 }
 
+.header-settings-select {
+  width: 100%;
+  padding: 5px 24px 5px 8px;
+  background-color: var(--bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='%23888' d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.header-settings-select:hover,
+.header-settings-select:focus {
+  border-color: var(--accent);
+}
+
+.header-settings-select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
 .search-btn kbd {
   background: var(--bg-secondary);
   padding: 2px 5px;
