@@ -166,7 +166,7 @@ export class PanelLayoutManager implements AppModule {
               <span class="panel-title">C⁴ Monitoring Dashboard | OSINT</span>
             </div>
             <span class="header-clock" id="headerClock" translate="no" data-no-translate="true" style="margin-right: auto; padding-left: 12px;"></span>
-            <div style="display: flex; gap: 8px; align-items: center;">
+            <div class="map-header-actions" id="mapHeaderActions" style="display: flex; gap: 8px; align-items: center;">
               <div class="header-search-wrap" id="headerSearchWrap">
                 <div class="header-search-bar" id="headerSearchBar">
                   <button

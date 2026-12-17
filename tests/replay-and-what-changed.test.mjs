@@ -183,7 +183,10 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
     assert.ok(deckSrc.includes('this.replayState?.active ? this.replayState.cursorMs : Date.now()'));
     assert.ok(deckSrc.includes('map-replay-banner'));
 
-    // App & EventHandlers wiring for both Replay & What Changed
+    // App & EventHandlers wiring for both Replay & What Changed into visible #mapHeaderActions bar
+    const layoutSrc = readFileSync(resolve(process.cwd(), 'src/app/panel-layout.ts'), 'utf8');
+    assert.ok(layoutSrc.includes('id="mapHeaderActions"'), 'Visible map header bar must define #mapHeaderActions');
+    assert.ok(handlersSrc.includes("querySelector('#mapHeaderActions')"), 'Replay and What Changed must mount into visible #mapHeaderActions');
     assert.ok(handlersSrc.includes('setupWhatChanged(): void'));
     assert.ok(handlersSrc.includes('refreshWhatChanged('));
     assert.ok(handlersSrc.includes('filterNewsPanelsForReplay('));

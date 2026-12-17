@@ -742,9 +742,14 @@ export class EventHandlerManager implements AppModule {
       this.ctx.playbackControl?.exitReplay();
     });
 
-    const headerRight = this.ctx.container.querySelector('.header-right');
-    if (headerRight) {
-      headerRight.insertBefore(this.ctx.playbackControl.getElement(), headerRight.firstChild);
+    const headerActions = this.ctx.container.querySelector('#mapHeaderActions')
+      ?? this.ctx.container.querySelector('.header-right');
+    if (headerActions) {
+      const searchWrap = headerActions.querySelector('#headerSearchWrap');
+      headerActions.insertBefore(
+        this.ctx.playbackControl.getElement(),
+        searchWrap ?? headerActions.firstChild,
+      );
     }
   }
 
@@ -791,13 +796,18 @@ export class EventHandlerManager implements AppModule {
       },
     });
 
-    const headerRight = this.ctx.container.querySelector('.header-right');
-    if (headerRight) {
+    const headerActions = this.ctx.container.querySelector('#mapHeaderActions')
+      ?? this.ctx.container.querySelector('.header-right');
+    if (headerActions) {
+      const searchWrap = headerActions.querySelector('#headerSearchWrap');
       const playbackEl = this.ctx.playbackControl?.getElement();
-      if (playbackEl && playbackEl.parentElement === headerRight) {
-        headerRight.insertBefore(this.ctx.whatChangedModal.getButton(), playbackEl.nextSibling);
+      if (playbackEl && playbackEl.parentElement === headerActions) {
+        headerActions.insertBefore(this.ctx.whatChangedModal.getButton(), playbackEl.nextSibling);
       } else {
-        headerRight.insertBefore(this.ctx.whatChangedModal.getButton(), headerRight.firstChild);
+        headerActions.insertBefore(
+          this.ctx.whatChangedModal.getButton(),
+          searchWrap ?? headerActions.firstChild,
+        );
       }
     }
 

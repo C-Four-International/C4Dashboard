@@ -1562,6 +1562,7 @@ canvas,
 .map-section .panel-header {
   flex-shrink: 0;
   gap: 6px;
+  z-index: 600;
 }
 
 .map-section .map-container {
@@ -4147,14 +4148,17 @@ canvas,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
+  height: 22px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid var(--border);
   color: var(--text-dim);
-  padding: 4px 8px;
+  font-family: inherit;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: 4px;
+  white-space: nowrap;
   transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -4162,10 +4166,11 @@ canvas,
 .playback-toggle.active {
   color: var(--yellow);
   border-color: var(--yellow);
+  background: var(--overlay-light);
 }
 
 .playback-toggle.active {
-  background: rgba(234, 179, 8, 0.12);
+  background: rgba(234, 179, 8, 0.14);
 }
 
 .playback-panel {
@@ -4173,11 +4178,11 @@ canvas,
   top: 100%;
   right: 0;
   margin-top: 8px;
-  background: var(--panel-bg);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 4px;
   width: 340px;
-  z-index: 600;
+  z-index: 950;
   box-shadow: 0 8px 26px var(--shadow-color);
   font-family: var(--font-body);
 }
@@ -4468,16 +4473,18 @@ canvas,
 .what-changed-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid var(--border);
   color: var(--text-dim);
-  padding: 4px 8px;
   font-family: var(--font-body);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: 4px;
+  white-space: nowrap;
   transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -4485,10 +4492,11 @@ canvas,
 .what-changed-btn.has-changes {
   color: var(--text);
   border-color: var(--green);
+  background: var(--overlay-light);
 }
 
 .what-changed-btn.has-changes {
-  background: rgba(34, 197, 94, 0.1);
+  background: rgba(34, 197, 94, 0.12);
 }
 
 .what-changed-delta-icon {
@@ -4912,7 +4920,8 @@ canvas,
 }
 
 /* Playback mode indicator */
-body.playback-mode .header {
+body.playback-mode .header,
+body.playback-mode .map-section .panel-header {
   border-bottom: 2px solid var(--yellow);
 }
 
