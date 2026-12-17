@@ -8611,8 +8611,8 @@ export class DeckGLMap {
 
   public getSearchableItems(): MapSearchableItem[] {
     const items: MapSearchableItem[] = [];
-    const isValidCoord = (lat: unknown, lon: unknown): lat is number =>
-      typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon);
+    const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+    const isValidCoord = (lat: unknown, lon: unknown): boolean => isFiniteNum(lat) && isFiniteNum(lon);
 
     // 1. Static / Configured map items
     for (const h of this.hotspots) {
@@ -9069,7 +9069,7 @@ export class DeckGLMap {
     for (const eq of this.earthquakes) {
       const lat = eq.location?.latitude;
       const lon = eq.location?.longitude;
-      if (!isValidCoord(lat, lon)) continue;
+      if (!isFiniteNum(lat) || !isFiniteNum(lon)) continue;
       items.push({
         id: `eq:${eq.id}`,
         layerKey: 'natural',
@@ -9107,7 +9107,7 @@ export class DeckGLMap {
     for (const w of this.weatherAlerts) {
       const lat = w.centroid?.[1];
       const lon = w.centroid?.[0];
-      if (!isValidCoord(lat, lon)) continue;
+      if (!isFiniteNum(lat) || !isFiniteNum(lon)) continue;
       items.push({
         id: `weather:${w.id}`,
         layerKey: 'weather',
@@ -9395,7 +9395,7 @@ export class DeckGLMap {
     }
 
     for (const df of this.displacementFlows) {
-      if (!isValidCoord(df.originLat, df.originLon)) continue;
+      if (!isFiniteNum(df.originLat) || !isFiniteNum(df.originLon)) continue;
       items.push({
         id: `disp:${df.originCode}-${df.asylumCode}`,
         layerKey: 'displacement',

@@ -432,7 +432,7 @@ export class HeaderSearchBar {
         zoom: 4.8,
         countryCode: code,
         bbox,
-        keywords: `${name} ${code} ${curated?.keywords?.join(' ') || ''}`,
+        keywords: `${name} ${code} ${curated?.searchAliases?.join(' ') || ''} ${curated?.scoringKeywords?.join(' ') || ''}`,
       });
     }
 

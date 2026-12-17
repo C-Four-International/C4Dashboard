@@ -727,7 +727,8 @@ export class MapContainer {
       this.deckGLMap?.isolateSearchItem(item);
     } else if (this.svgMap) {
       this.svgMap.enableLayer(item.layerKey);
-      this.svgMap.setCenter(item.lat, item.lon, item.zoom ?? 4);
+      this.svgMap.setCenter(item.lat, item.lon);
+      this.svgMap.setZoom(item.zoom ?? 4);
       this.svgMap.flashLocation(item.lat, item.lon, 2500);
     }
   }
@@ -736,7 +737,8 @@ export class MapContainer {
     if (this.useDeckGL) {
       this.deckGLMap?.isolateSearchMatches(label, items);
     } else if (this.svgMap && items[0]) {
-      this.svgMap.setCenter(items[0].lat, items[0].lon, 3);
+      this.svgMap.setCenter(items[0].lat, items[0].lon);
+      this.svgMap.setZoom(3);
       this.svgMap.flashLocation(items[0].lat, items[0].lon, 2500);
     }
   }
@@ -753,7 +755,8 @@ export class MapContainer {
     if (this.useDeckGL) {
       this.deckGLMap?.isolateLocation(target);
     } else if (this.svgMap) {
-      this.svgMap.setCenter(target.lat, target.lon, target.zoom ?? 4);
+      this.svgMap.setCenter(target.lat, target.lon);
+      this.svgMap.setZoom(target.zoom ?? 4);
       this.svgMap.flashLocation(target.lat, target.lon, 2500);
     }
   }
