@@ -33,7 +33,7 @@ export class WhatChangedModal {
     this.buttonEl.title = 'What Changed Since Last Visit';
     this.buttonEl.setAttribute('aria-label', 'What Changed Since Last Visit');
     this.buttonEl.innerHTML = `
-      <span class="what-changed-delta-icon" aria-hidden="true">Δ</span>
+      <span class="what-changed-delta-icon" aria-hidden="true">△</span>
       <span class="what-changed-btn-label">Changes</span>
       <span class="what-changed-btn-badge hidden"></span>
     `;
@@ -178,7 +178,7 @@ export class WhatChangedModal {
       this.overlayEl.innerHTML = `
         <div class="what-changed-modal">
           <div class="wc-header">
-            <span class="wc-title">Δ WHAT CHANGED</span>
+            <span class="wc-title">△ WHAT CHANGED</span>
             <button type="button" class="wc-close" data-wc-act="close">×</button>
           </div>
           <div class="wc-body"><div class="wc-empty">Loading current intelligence baseline...</div></div>
@@ -341,7 +341,7 @@ export class WhatChangedModal {
       <div class="what-changed-modal">
         <div class="wc-header">
           <div class="wc-header-left">
-            <span class="wc-title">Δ WHAT CHANGED</span>
+            <span class="wc-title">△ WHAT CHANGED</span>
             <span class="wc-subtitle">Since ${escapeHtml(sinceStr)}</span>
           </div>
           <div class="wc-header-actions">
