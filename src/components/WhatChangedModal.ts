@@ -433,6 +433,7 @@ export class WhatChangedModal {
   public destroy(): void {
     document.removeEventListener('keydown', this.keydownHandler);
     this.hideBanner();
+    this.buttonEl.remove();
     this.overlayEl.remove();
   }
 }

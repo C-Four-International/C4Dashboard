@@ -6,6 +6,11 @@ import type { DashboardSnapshot } from '@/services/storage';
 import {
   PlaybackControl } from '@/components/PlaybackControl';
 import { WhatChangedModal } from '@/components/WhatChangedModal';
+import {
+  CookieConsent,
+  COOKIE_CONSENT_CHANGE_EVENT,
+  COOKIE_CONSENT_STORAGE_KEY,
+} from '@/components/CookieConsent';
 import { StatusPanel } from '@/components/StatusPanel';
 import { PizzIntIndicator } from '@/components/PizzIntIndicator';
 import type { CIIPanel } from '@/components/CIIPanel';
@@ -61,6 +66,7 @@ import { TvModeController } from '@/services/tv-mode';
 import { calculateCII } from '@/services/country-instability';
 import { getCableHealthMap } from '@/services/cable-health';
 import {
+  clearVisitBaseline,
   computeWhatChangedDiff,
   hasMeaningfulSnapshotData,
   loadVisitBaseline,
@@ -99,6 +105,8 @@ export class EventHandlerManager implements AppModule {
   private boundPageTranslationStatusHandler: (() => void) | null = null;
   private boundBeforeUnloadHandler: (() => void) | null = null;
   private boundWhatChangedVisibilityHandler: (() => void) | null = null;
+  private boundCookieConsentHandler: (() => void) | null = null;
+  private snapshotSavingRequested = false;
   private previousVisitBaseline: VisitBaselineSnapshot | null = null;
   private latestCapturedSnapshot: VisitBaselineSnapshot | null = null;
   private readonly IDLE_PAUSE_MS = 2 * 60 * 1000;
@@ -202,6 +210,10 @@ export class EventHandlerManager implements AppModule {
       window.removeEventListener('page-translation-status', this.boundPageTranslationStatusHandler);
       this.boundPageTranslationStatusHandler = null;
     }
+    if (this.boundCookieConsentHandler) {
+      window.removeEventListener(COOKIE_CONSENT_CHANGE_EVENT, this.boundCookieConsentHandler);
+      this.boundCookieConsentHandler = null;
+    }
     if (this.boundBeforeUnloadHandler) {
       this.persistExitVisitBaseline();
       window.removeEventListener('beforeunload', this.boundBeforeUnloadHandler);
@@ -253,6 +265,9 @@ export class EventHandlerManager implements AppModule {
         if (panel && typeof (panel as unknown as { refreshChannelsFromStorage?: () => void }).refreshChannelsFromStorage === 'function') {
           (panel as unknown as { refreshChannelsFromStorage: () => void }).refreshChannelsFromStorage();
         }
+      }
+      if (e.key === COOKIE_CONSENT_STORAGE_KEY || e.key === null) {
+        this.syncSessionFeaturesWithConsent();
       }
     });
 
@@ -786,7 +801,46 @@ export class EventHandlerManager implements AppModule {
   }
 
   setupWhatChanged(): void {
-    if (this.ctx.isMobile) return;
+    if (!this.boundCookieConsentHandler) {
+      this.boundCookieConsentHandler = () => {
+        this.syncSessionFeaturesWithConsent();
+      };
+      window.addEventListener(COOKIE_CONSENT_CHANGE_EVENT, this.boundCookieConsentHandler);
+    }
+
+    if (!CookieConsent.hasConsent()) {
+      if (CookieConsent.getConsentStatus() === 'rejected') {
+        clearVisitBaseline();
+      }
+      return;
+    }
+
+    this.mountWhatChanged();
+  }
+
+  private syncSessionFeaturesWithConsent(): void {
+    if (this.ctx.isDestroyed) return;
+
+    if (CookieConsent.hasConsent()) {
+      if (!this.ctx.isMobile && !this.ctx.whatChangedModal) {
+        this.mountWhatChanged();
+        this.refreshWhatChanged(true);
+      }
+      if (this.snapshotSavingRequested && !this.snapshotIntervalId) {
+        this.startSnapshotSaving();
+      }
+      return;
+    }
+
+    this.teardownWhatChanged(true);
+    if (this.snapshotIntervalId) {
+      clearInterval(this.snapshotIntervalId);
+      this.snapshotIntervalId = null;
+    }
+  }
+
+  private mountWhatChanged(): void {
+    if (this.ctx.isMobile || this.ctx.whatChangedModal || !CookieConsent.hasConsent()) return;
     this.previousVisitBaseline = loadVisitBaseline();
     this.ctx.whatChangedModal = new WhatChangedModal({
       onFlyTo: (lat, lon) => {
@@ -799,6 +853,7 @@ export class EventHandlerManager implements AppModule {
         this.refreshWhatChanged(false);
       },
       onAcknowledge: () => {
+        if (!CookieConsent.hasConsent()) return;
         const current = this.captureCurrentVisitSnapshot().snapshot;
         this.previousVisitBaseline = current;
         this.latestCapturedSnapshot = current;
@@ -836,8 +891,27 @@ export class EventHandlerManager implements AppModule {
     document.addEventListener('visibilitychange', this.boundWhatChangedVisibilityHandler);
   }
 
+  private teardownWhatChanged(clearStoredBaseline = false): void {
+    if (this.boundBeforeUnloadHandler) {
+      window.removeEventListener('beforeunload', this.boundBeforeUnloadHandler);
+      window.removeEventListener('pagehide', this.boundBeforeUnloadHandler);
+      this.boundBeforeUnloadHandler = null;
+    }
+    if (this.boundWhatChangedVisibilityHandler) {
+      document.removeEventListener('visibilitychange', this.boundWhatChangedVisibilityHandler);
+      this.boundWhatChangedVisibilityHandler = null;
+    }
+    this.ctx.whatChangedModal?.destroy();
+    this.ctx.whatChangedModal = null;
+    this.previousVisitBaseline = null;
+    this.latestCapturedSnapshot = null;
+    if (clearStoredBaseline) {
+      clearVisitBaseline();
+    }
+  }
+
   private persistExitVisitBaseline(): void {
-    if (this.ctx.isPlaybackMode) return;
+    if (this.ctx.isPlaybackMode || !CookieConsent.hasConsent()) return;
     try {
       const { snapshot } = this.captureCurrentVisitSnapshot();
       if (hasMeaningfulSnapshotData(snapshot)) {
@@ -969,7 +1043,7 @@ export class EventHandlerManager implements AppModule {
   }
 
   public refreshWhatChanged(showReturningBanner = false): void {
-    if (!this.ctx.whatChangedModal || this.ctx.isPlaybackMode) return;
+    if (!this.ctx.whatChangedModal || this.ctx.isPlaybackMode || !CookieConsent.hasConsent()) return;
     const { snapshot, details } = this.captureCurrentVisitSnapshot();
     if (hasMeaningfulSnapshotData(snapshot)) {
       this.latestCapturedSnapshot = snapshot;
@@ -984,8 +1058,15 @@ export class EventHandlerManager implements AppModule {
   }
 
   setupSnapshotSaving(): void {
+    this.snapshotSavingRequested = true;
+    if (!CookieConsent.hasConsent()) return;
+    this.startSnapshotSaving();
+  }
+
+  private startSnapshotSaving(): void {
+    if (this.snapshotIntervalId || !CookieConsent.hasConsent()) return;
     const saveCurrentSnapshot = async () => {
-      if (this.ctx.isPlaybackMode || this.ctx.isDestroyed) return;
+      if (this.ctx.isPlaybackMode || this.ctx.isDestroyed || !CookieConsent.hasConsent()) return;
 
       const marketPrices: Record<string, number> = {};
       this.ctx.latestMarkets.forEach(m => {

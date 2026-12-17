@@ -1,3 +1,7 @@
+export const COOKIE_CONSENT_STORAGE_KEY = 'wm-cookie-consent';
+export const COOKIE_CONSENT_CHANGE_EVENT = 'wm-cookie-consent-change';
+export type CookieConsentStatus = 'accepted' | 'rejected' | null;
+
 export class CookieConsent {
   private element: HTMLElement;
   private onAccept: () => void;
@@ -31,13 +35,19 @@ export class CookieConsent {
 
   private setupEventListeners() {
     this.element.querySelector('.cookie-accept-btn')?.addEventListener('click', () => {
-      localStorage.setItem('wm-cookie-consent', 'accepted');
+      try {
+        localStorage.setItem(COOKIE_CONSENT_STORAGE_KEY, 'accepted');
+      } catch { /* ignore storage errors */ }
+      window.dispatchEvent(new CustomEvent(COOKIE_CONSENT_CHANGE_EVENT, { detail: { status: 'accepted' } }));
       this.hide();
       this.onAccept();
     });
 
     this.element.querySelector('.cookie-reject-btn')?.addEventListener('click', () => {
-      localStorage.setItem('wm-cookie-consent', 'rejected');
+      try {
+        localStorage.setItem(COOKIE_CONSENT_STORAGE_KEY, 'rejected');
+      } catch { /* ignore storage errors */ }
+      window.dispatchEvent(new CustomEvent(COOKIE_CONSENT_CHANGE_EVENT, { detail: { status: 'rejected' } }));
       this.hide();
       this.onReject();
     });
@@ -57,7 +67,17 @@ export class CookieConsent {
     }, 400); // match transition duration
   }
 
-  public static getConsentStatus(): 'accepted' | 'rejected' | null {
-    return localStorage.getItem('wm-cookie-consent') as 'accepted' | 'rejected' | null;
+  public static getConsentStatus(): CookieConsentStatus {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const value = localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY);
+      return value === 'accepted' || value === 'rejected' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public static hasConsent(): boolean {
+    return CookieConsent.getConsentStatus() === 'accepted';
   }
 }

@@ -8,6 +8,25 @@
  */
 
 export const WHAT_CHANGED_STORAGE_KEY = 'worldmonitor:last-visit:v1';
+export const COOKIE_CONSENT_STORAGE_KEY = 'wm-cookie-consent';
+
+export function hasSessionStorageConsent(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY) === 'accepted';
+  } catch {
+    return false;
+  }
+}
+
+export function clearVisitBaseline(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(WHAT_CHANGED_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 export interface VisitCiiEntry {
   code: string;
@@ -218,6 +237,7 @@ export function sanitizeVisitBaseline(raw: unknown): VisitBaselineSnapshot | nul
 
 export function loadVisitBaseline(): VisitBaselineSnapshot | null {
   try {
+    if (!hasSessionStorageConsent()) return null;
     if (typeof localStorage === 'undefined') return null;
     const raw = localStorage.getItem(WHAT_CHANGED_STORAGE_KEY);
     if (!raw) return null;
@@ -247,6 +267,7 @@ export function hasMeaningfulSnapshotData(snapshot: VisitBaselineSnapshot | null
 
 export function saveVisitBaseline(snapshot: VisitBaselineSnapshot): boolean {
   try {
+    if (!hasSessionStorageConsent()) return false;
     if (typeof localStorage === 'undefined') return false;
     localStorage.setItem(WHAT_CHANGED_STORAGE_KEY, JSON.stringify(snapshot));
     return true;

@@ -4,11 +4,17 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
+  clearVisitBaseline,
   computeWhatChangedDiff,
+  COOKIE_CONSENT_STORAGE_KEY,
   formatElapsedSince,
   formatWhatChangedMarkdown,
   hasMeaningfulSnapshotData,
+  hasSessionStorageConsent,
+  loadVisitBaseline,
   sanitizeVisitBaseline,
+  saveVisitBaseline,
+  WHAT_CHANGED_STORAGE_KEY,
 } from '../src/services/what-changed.ts';
 
 describe('What Changed (Change-Since-Last-Visit Diff) engine', () => {
@@ -204,5 +210,67 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
     assert.ok(css.includes('.map-replay-banner'));
     assert.ok(css.includes('.what-changed-btn'));
     assert.ok(css.includes('.what-changed-modal'));
+
+    // Cookie consent gating for session saving and Changes button UI
+    const cookieConsentSrc = readFileSync(resolve(process.cwd(), 'src/components/CookieConsent.ts'), 'utf8');
+    const modalSrc = readFileSync(resolve(process.cwd(), 'src/components/WhatChangedModal.ts'), 'utf8');
+    assert.ok(cookieConsentSrc.includes('COOKIE_CONSENT_CHANGE_EVENT'));
+    assert.ok(cookieConsentSrc.includes('public static hasConsent(): boolean'));
+    assert.ok(handlersSrc.includes('if (!CookieConsent.hasConsent())'));
+    assert.ok(handlersSrc.includes('COOKIE_CONSENT_CHANGE_EVENT'));
+    assert.ok(handlersSrc.includes('teardownWhatChanged('));
+    assert.ok(modalSrc.includes('this.buttonEl.remove()'));
+  });
+
+  it('blocks session baseline persistence unless cookie consent is accepted', () => {
+    const store = new Map();
+    const originalLocalStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      writable: true,
+      value: {
+        getItem: (key) => (store.has(key) ? store.get(key) : null),
+        setItem: (key, val) => { store.set(key, String(val)); },
+        removeItem: (key) => { store.delete(key); },
+      },
+    });
+
+    try {
+      const sample = sanitizeVisitBaseline({
+        savedAt: Date.UTC(2026, 11, 16, 20, 0, 0),
+        fireCount: 42,
+      });
+      assert.ok(sample);
+
+      // Pending (null) consent: blocked
+      assert.equal(hasSessionStorageConsent(), false);
+      assert.equal(saveVisitBaseline(sample), false);
+      assert.equal(store.has(WHAT_CHANGED_STORAGE_KEY), false);
+      assert.equal(loadVisitBaseline(), null);
+
+      // Rejected consent: blocked (even if a legacy baseline exists)
+      store.set(WHAT_CHANGED_STORAGE_KEY, JSON.stringify(sample));
+      store.set(COOKIE_CONSENT_STORAGE_KEY, 'rejected');
+      assert.equal(hasSessionStorageConsent(), false);
+      assert.equal(loadVisitBaseline(), null);
+      assert.equal(saveVisitBaseline(sample), false);
+      clearVisitBaseline();
+      assert.equal(store.has(WHAT_CHANGED_STORAGE_KEY), false);
+
+      // Accepted consent: allowed
+      store.set(COOKIE_CONSENT_STORAGE_KEY, 'accepted');
+      assert.equal(hasSessionStorageConsent(), true);
+      assert.equal(saveVisitBaseline(sample), true);
+      assert.equal(store.has(WHAT_CHANGED_STORAGE_KEY), true);
+      const loaded = loadVisitBaseline();
+      assert.ok(loaded);
+      assert.equal(loaded.fireCount, 42);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        writable: true,
+        value: originalLocalStorage,
+      });
+    }
   });
 });
