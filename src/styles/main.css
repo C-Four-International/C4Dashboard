@@ -14115,6 +14115,542 @@ a.prediction-link:hover {
   border-color: var(--green);
 }
 
+/* Unified Map Editor (pen button under Home, above Scale Bar) */
+.deckgl-controls .map-editor-anchor {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.deckgl-controls .map-editor-toggle {
+  color: var(--text-secondary);
+}
+
+.deckgl-controls .map-editor-toggle:hover,
+.deckgl-controls .map-editor-toggle.active {
+  color: var(--green);
+  border-color: var(--green);
+}
+
+.deckgl-controls .map-editor-toggle.drawing {
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.35), 0 0 12px rgba(34, 197, 94, 0.2);
+}
+
+.deckgl-controls .map-editor-badge {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--green);
+  color: #04120a;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.deckgl-controls .map-editor-badge.hidden {
+  display: none;
+}
+
+.deckgl-controls .map-editor-menu {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  width: 214px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px;
+  box-shadow: 0 8px 24px var(--shadow-color);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-body);
+  z-index: 530;
+  pointer-events: auto;
+}
+
+.deckgl-controls .map-editor-menu.hidden {
+  display: none;
+}
+
+.deckgl-controls .map-editor-menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 3px;
+}
+
+.deckgl-controls .map-editor-menu-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.deckgl-controls .map-editor-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.deckgl-controls .map-editor-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.deckgl-controls .map-editor-icon-btn.muted {
+  color: var(--text-dim);
+  opacity: 0.55;
+}
+
+.deckgl-controls .map-editor-section-label {
+  padding: 3px 8px 1px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.deckgl-controls .map-editor-item-hint,
+.deckgl-controls .map-editor-item-count {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.deckgl-controls .map-editor-item-count {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--overlay-light);
+  border: 1px solid var(--border);
+}
+
+.deckgl-controls .map-editor-menu-footer {
+  display: flex;
+  gap: 4px;
+  padding: 4px 4px 2px;
+}
+
+.deckgl-controls .map-editor-mini-btn {
+  flex: 1 1 auto;
+  padding: 4px 6px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.deckgl-controls .map-editor-mini-btn:hover {
+  border-color: var(--green);
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.deckgl-controls .map-editor-mini-btn.danger:hover,
+.deckgl-controls .map-measure-action-btn.danger:hover {
+  border-color: #ef4444;
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+/* Map Editor HUD (Active tool, Pin/Ring/Note editor, AOI Sitrep Inspector, Saved Manager) */
+.deckgl-controls .map-editor-hud {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  width: 282px;
+  max-height: min(520px, calc(100vh - 150px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 8px 26px var(--shadow-color);
+  font-family: var(--font-body);
+  color: var(--text);
+  overflow: hidden;
+  pointer-events: auto;
+  z-index: 525;
+}
+
+.deckgl-controls .map-editor-hud.hidden {
+  display: none;
+}
+
+.deckgl-controls .map-editor-hud .map-measure-hud-body {
+  overflow-y: auto;
+  max-height: min(410px, calc(100vh - 245px));
+  gap: 6px;
+}
+
+.deckgl-controls .map-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.deckgl-controls .map-editor-field label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.deckgl-controls .map-editor-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  background: var(--overlay-subtle);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.deckgl-controls .map-editor-input:focus {
+  border-color: var(--green);
+}
+
+.deckgl-controls .map-editor-title-input {
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.deckgl-controls .map-editor-textarea {
+  resize: vertical;
+  min-height: 44px;
+  line-height: 1.35;
+}
+
+.deckgl-controls .map-editor-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.deckgl-controls .map-editor-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.deckgl-controls .map-editor-swatch:hover {
+  transform: scale(1.12);
+}
+
+.deckgl-controls .map-editor-swatch.active {
+  border-color: var(--text);
+  box-shadow: 0 0 0 1px var(--bg);
+}
+
+.deckgl-controls .map-editor-icon-picker {
+  display: flex;
+  gap: 4px;
+}
+
+.deckgl-controls .map-editor-icon-choice {
+  flex: 1 1 0;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay-subtle);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+  padding: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.deckgl-controls .map-editor-icon-choice img {
+  opacity: 0.72;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.5));
+}
+
+[data-theme="light"] .deckgl-controls .map-editor-icon-choice img {
+  filter: invert(0.85);
+}
+
+.deckgl-controls .map-editor-icon-choice:hover,
+.deckgl-controls .map-editor-icon-choice.active {
+  border-color: var(--green);
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.deckgl-controls .map-editor-icon-choice.active img {
+  opacity: 1;
+}
+
+.deckgl-controls .map-editor-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.deckgl-controls .map-editor-pill-btn {
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.deckgl-controls .map-editor-pill-btn.active {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: var(--green);
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.deckgl-controls .map-editor-aoi-cats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 3px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.deckgl-controls .map-editor-aoi-cat {
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--overlay-subtle);
+}
+
+.deckgl-controls .map-editor-aoi-cat-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.deckgl-controls .map-editor-aoi-cat-header:hover {
+  background: var(--surface-hover);
+}
+
+.deckgl-controls .map-editor-cat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.deckgl-controls .map-editor-cat-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckgl-controls .map-editor-cat-chevron {
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.deckgl-controls .map-editor-aoi-items {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  max-height: 135px;
+  overflow-y: auto;
+}
+
+.deckgl-controls .map-editor-aoi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 8px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.deckgl-controls .map-editor-aoi-item:last-child {
+  border-bottom: none;
+}
+
+.deckgl-controls .map-editor-aoi-item:hover {
+  background: var(--surface-hover);
+}
+
+.deckgl-controls .map-editor-aoi-item-name {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckgl-controls .map-editor-aoi-item-detail {
+  font-size: 9px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckgl-controls .map-editor-aoi-more {
+  padding: 4px 8px;
+  font-size: 9px;
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+.deckgl-controls .map-editor-mgr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deckgl-controls .map-editor-mgr-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--overlay-subtle);
+  overflow: hidden;
+}
+
+.deckgl-controls .map-editor-mgr-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.deckgl-controls .map-editor-mgr-select:hover {
+  background: var(--surface-hover);
+}
+
+.deckgl-controls .map-editor-mgr-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.deckgl-controls .map-editor-mgr-text strong {
+  font-size: 10.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckgl-controls .map-editor-mgr-text small {
+  font-size: 9px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckgl-controls .map-editor-mgr-del {
+  width: 24px;
+  align-self: stretch;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 13px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.deckgl-controls .map-editor-mgr-del:hover {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.deckgl-controls .map-editor-empty {
+  padding: 8px 4px;
+  font-size: 10px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.deckgl-controls .map-editor-toast {
+  padding: 4px 7px;
+  border-radius: 3px;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  color: var(--green);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
 .deckgl-controls .view-selector {
   display: none;
   /* Hidden - region selector moved to header */
