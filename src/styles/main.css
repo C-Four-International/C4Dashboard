@@ -4924,6 +4924,7 @@ canvas,
 }
 
 @media (max-width: 768px) {
+  .header-search-wrap,
   .playback-control,
   .what-changed-btn,
   .what-changed-banner {

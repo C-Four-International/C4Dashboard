@@ -41,8 +41,10 @@ export class SearchManager implements AppModule {
 
   init(): void {
     this.setupSearchModal();
-    this.headerSearchBar = new HeaderSearchBar(this.ctx, this.callbacks);
-    this.headerSearchBar.init();
+    if (!this.ctx.isMobile) {
+      this.headerSearchBar = new HeaderSearchBar(this.ctx, this.callbacks);
+      this.headerSearchBar.init();
+    }
   }
 
   destroy(): void {
