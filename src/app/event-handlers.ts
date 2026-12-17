@@ -54,7 +54,7 @@ import { invokeTauri } from '@/services/tauri-bridge';
 import { dataFreshness } from '@/services/data-freshness';
 import { mlWorker } from '@/services/ml-worker';
 import { UnifiedSettings } from '@/components/UnifiedSettings';
-import { changeLanguage, getCurrentLanguage, t } from '@/services/i18n';
+import { changeLanguage, getCurrentLanguage, getPageTranslationStatus, t } from '@/services/i18n';
 import { TvModeController } from '@/services/tv-mode';
 
 export interface EventHandlerCallbacks {
@@ -82,6 +82,7 @@ export class EventHandlerManager implements AppModule {
   private clockIntervalId: ReturnType<typeof setInterval> | null = null;
   private boundDisplaySettingsOutsideHandler: ((e: MouseEvent) => void) | null = null;
   private boundDisplaySettingsKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private boundPageTranslationStatusHandler: (() => void) | null = null;
   private readonly IDLE_PAUSE_MS = 2 * 60 * 1000;
 
   constructor(ctx: AppContext, callbacks: EventHandlerCallbacks) {
@@ -178,6 +179,10 @@ export class EventHandlerManager implements AppModule {
     if (this.boundDisplaySettingsKeyHandler) {
       document.removeEventListener('keydown', this.boundDisplaySettingsKeyHandler);
       this.boundDisplaySettingsKeyHandler = null;
+    }
+    if (this.boundPageTranslationStatusHandler) {
+      window.removeEventListener('page-translation-status', this.boundPageTranslationStatusHandler);
+      this.boundPageTranslationStatusHandler = null;
     }
     this.ctx.tvMode?.destroy();
     this.ctx.tvMode = null;
@@ -492,10 +497,19 @@ export class EventHandlerManager implements AppModule {
     langSelect?.addEventListener('change', () => {
       const nextLang = langSelect.value;
       if (nextLang && nextLang !== getCurrentLanguage()) {
+        const langHint = document.getElementById('headerLanguageCodeHint');
+        if (langHint) {
+          langHint.textContent = `${nextLang.toUpperCase()} · …`;
+        }
         trackLanguageChange(nextLang);
         void changeLanguage(nextLang);
       }
     });
+
+    this.boundPageTranslationStatusHandler = () => {
+      this.syncHeaderDisplaySettingsMenu();
+    };
+    window.addEventListener('page-translation-status', this.boundPageTranslationStatusHandler);
 
     this.boundDisplaySettingsOutsideHandler = (e: MouseEvent) => {
       if (menu.classList.contains('hidden')) return;
@@ -549,7 +563,10 @@ export class EventHandlerManager implements AppModule {
     }
     const langHint = document.getElementById('headerLanguageCodeHint');
     if (langHint) {
-      langHint.textContent = currentLang.toUpperCase();
+      const status = getPageTranslationStatus();
+      langHint.textContent = status.translating
+        ? `${currentLang.toUpperCase()} · …`
+        : currentLang.toUpperCase();
     }
   }
 

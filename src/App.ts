@@ -20,7 +20,7 @@ import { IntelligenceGapBadge } from '@/components/IntelligenceGapBadge';
 import { isDesktopRuntime } from '@/services/runtime';
 import { trackEvent, trackDeeplinkOpened } from '@/services/analytics';
 import { preloadCountryGeometry, getCountryNameByCode } from '@/services/country-geometry';
-import { initI18n } from '@/services/i18n';
+import { initI18n, refreshPageTranslation } from '@/services/i18n';
 
 import { DesktopUpdater } from '@/app/desktop-updater';
 import { CountryIntelManager } from '@/app/country-intel';
@@ -331,6 +331,7 @@ export class App {
 
     // Phase 1: Layout (creates map + panels)
     await this.panelLayout.init();
+    refreshPageTranslation();
 
     // Happy variant: pre-populate panels from persistent cache for instant render
     if (SITE_VARIANT === 'happy') {

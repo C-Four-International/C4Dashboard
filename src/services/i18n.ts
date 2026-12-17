@@ -1,5 +1,12 @@
 import i18next from 'i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
+import {
+  startPageTranslation,
+  stopPageTranslation,
+  refreshPageTranslation,
+  getPageTranslationStatus,
+  type PageTranslationStatus,
+} from './page-translator';
 
 // English is always needed as fallback — bundle it eagerly.
 import enTranslation from '../locales/en.json';
@@ -67,6 +74,7 @@ export async function initI18n(): Promise<void> {
     const currentLanguage = normalizeLanguage(i18next.language || 'en');
     await ensureLanguageLoaded(currentLanguage);
     applyDocumentDirection(i18next.language || currentLanguage);
+    startPageTranslation(currentLanguage);
     return;
   }
 
@@ -98,6 +106,7 @@ export async function initI18n(): Promise<void> {
   }
 
   applyDocumentDirection(i18next.language || detectedLanguage);
+  startPageTranslation(detectedLanguage);
 }
 
 // Helper to translate
@@ -110,8 +119,15 @@ export async function changeLanguage(lng: string): Promise<void> {
   const normalized = await ensureLanguageLoaded(lng);
   await i18next.changeLanguage(normalized);
   applyDocumentDirection(normalized);
-  window.location.reload(); // Simple reload to update all components for now
+  if (normalized === 'en') {
+    stopPageTranslation(false);
+  } else {
+    startPageTranslation(normalized);
+  }
+  window.location.reload(); // Reload to re-render static i18n bundles + run full-page Google translation
 }
+
+export { refreshPageTranslation, getPageTranslationStatus, type PageTranslationStatus };
 
 // Helper to get current language (normalized to short code)
 export function getCurrentLanguage(): string {

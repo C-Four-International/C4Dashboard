@@ -165,7 +165,7 @@ export class PanelLayoutManager implements AppModule {
               <img src="/favico/favicon-32x32.png" alt="Logo" style="height: 20px; margin-right: 8px;">
               <span class="panel-title">C⁴ Monitoring Dashboard | OSINT</span>
             </div>
-            <span class="header-clock" id="headerClock" style="margin-right: auto; padding-left: 12px;"></span>
+            <span class="header-clock" id="headerClock" translate="no" data-no-translate="true" style="margin-right: auto; padding-left: 12px;"></span>
             <div style="display: flex; gap: 8px; align-items: center;">
               <div class="header-search-wrap" id="headerSearchWrap">
                 <div class="header-search-bar" id="headerSearchBar">
@@ -245,11 +245,14 @@ export class PanelLayoutManager implements AppModule {
                   <div class="header-settings-section">
                     <div class="header-settings-label">
                       <span>${t('header.languageLabel') || 'Language'}</span>
-                      <span class="header-settings-hint" id="headerLanguageCodeHint">${getCurrentLanguage().toUpperCase()}</span>
+                      <span class="header-settings-hint" id="headerLanguageCodeHint" translate="no" data-no-translate="true">${getCurrentLanguage().toUpperCase()}</span>
                     </div>
                     <select
                       class="header-settings-select"
                       id="headerLanguageSelect"
+                      translate="no"
+                      data-no-translate="true"
+                      title="Translate entire page using Google pre-trained translation"
                       aria-label="${t('header.languageLabel') || 'Language'}"
                     >
                       ${LANGUAGES.map(lang => `<option value="${lang.code}"${lang.code === getCurrentLanguage() ? ' selected' : ''}>${lang.flag} ${lang.label}</option>`).join('')}

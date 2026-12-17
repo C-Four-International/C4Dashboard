@@ -153,6 +153,15 @@ function storeTranslation(key, val) {
   return val;
 }
 
+function normalizeGoogleLang(lang) {
+  const raw = (lang || 'en').trim();
+  if (!raw || raw.toLowerCase() === 'auto') return 'auto';
+  const lower = raw.toLowerCase();
+  if (lower === 'zh' || lower === 'zh-cn' || lower === 'zh-hans') return 'zh-CN';
+  if (lower === 'zh-tw' || lower === 'zh-hant') return 'zh-TW';
+  return lower.split('-')[0] || 'en';
+}
+
 /**
  * Translates arbitrary text snippets into English (or another target language)
  * using Google Cloud Translation API Basic v2 with automatic fallback to Google's
@@ -164,8 +173,8 @@ export async function translateTextWithGoogle(text, targetLang = 'en', sourceLan
   }
 
   const trimmed = text.trim();
-  const normalizedSource = (sourceLang || 'auto').toLowerCase();
-  const normalizedTarget = (targetLang || 'en').toLowerCase();
+  const normalizedSource = normalizeGoogleLang(sourceLang || 'auto');
+  const normalizedTarget = normalizeGoogleLang(targetLang || 'en');
 
   // If source and target are identical and specified, return directly
   if (normalizedSource !== 'auto' && normalizedSource === normalizedTarget) {
@@ -246,22 +255,23 @@ export async function translateTextWithGoogle(text, targetLang = 'en', sourceLan
   if (apiKey) {
     try {
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-8b:generateContent?key=${apiKey}`;
+      const targetDesc = normalizedTarget === 'en' ? 'English' : `the language with ISO code "${normalizedTarget}"`;
       const res = await fetch(geminiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{
             role: 'user',
-            parts: [{ text: `Translate the following source text accurately into English. Output ONLY the translated text, no quotes, no markdown, no notes:\n${trimmed}` }],
+            parts: [{ text: `Translate the following source text accurately into ${targetDesc}. Output ONLY the translated text, no quotes, no markdown, no notes:\n${trimmed}` }],
           }],
-          generationConfig: { temperature: 0.1, maxOutputTokens: 120 },
+          generationConfig: { temperature: 0.1, maxOutputTokens: 200 },
         }),
         signal: AbortSignal.timeout(7000),
       });
       if (res.ok) {
         const json = await res.json();
         const translated = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (translated && !hasNonEnglishText(translated)) {
+        if (translated && (normalizedTarget !== 'en' || !hasNonEnglishText(translated))) {
           return storeTranslation(cacheKey, translated);
         }
       }
@@ -275,18 +285,85 @@ export async function translateTextWithGoogle(text, targetLang = 'en', sourceLan
 
 /**
  * Batch translates an array of text snippets using Google pre-trained translation.
+ * Uses Google Cloud Translation API v2 native batching when an API key is available,
+ * and falls back to concurrent Google pre-trained NMT (client=gtx) requests.
  */
-export async function batchTranslateWithGoogle(texts, targetLang = 'en') {
+export async function batchTranslateWithGoogle(texts, targetLang = 'en', sourceLang = 'auto') {
   if (!Array.isArray(texts) || texts.length === 0) return [];
 
-  const uniqueTexts = Array.from(new Set(texts.map(t => (t || '').trim()).filter(Boolean)));
+  const normalizedSource = normalizeGoogleLang(sourceLang || 'auto');
+  const normalizedTarget = normalizeGoogleLang(targetLang || 'en');
+  const uniqueTexts = Array.from(new Set(texts.map(t => (typeof t === 'string' ? t.trim() : '')).filter(Boolean)));
   const translationMap = new Map();
+  const uncached = [];
 
+  for (const text of uniqueTexts) {
+    const cacheKey = `${normalizedTarget}:${normalizedSource}:${text}`;
+    if (translationCache.has(cacheKey)) {
+      translationMap.set(text, translationCache.get(cacheKey));
+    } else if (normalizedSource !== 'auto' && normalizedSource === normalizedTarget) {
+      translationMap.set(text, text);
+    } else {
+      uncached.push(text);
+    }
+  }
+
+  const apiKey = process.env.GOOGLE_TRANSLATE_API_KEY || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
+  const remaining = [];
+
+  // Tier 1: Native array batching on Google Cloud Translation API Basic v2
+  if (apiKey && uncached.length > 0) {
+    const V2_CHUNK = 40;
+    for (let i = 0; i < uncached.length; i += V2_CHUNK) {
+      const chunk = uncached.slice(i, i + V2_CHUNK);
+      let chunkHandled = false;
+      try {
+        const v2Url = `https://translation.googleapis.com/language/translate/v2?key=${apiKey}`;
+        const res = await fetch(v2Url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            q: chunk,
+            target: normalizedTarget,
+            ...(normalizedSource !== 'auto' ? { source: normalizedSource } : {}),
+            format: 'text',
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const list = json.data?.translations;
+          if (Array.isArray(list) && list.length === chunk.length) {
+            list.forEach((entry, idx) => {
+              const src = chunk[idx];
+              const translated = typeof entry?.translatedText === 'string'
+                ? decodeHtmlEntities(entry.translatedText.trim())
+                : src;
+              const finalVal = translated || src;
+              const cacheKey = `${normalizedTarget}:${normalizedSource}:${src}`;
+              storeTranslation(cacheKey, finalVal);
+              translationMap.set(src, finalVal);
+            });
+            chunkHandled = true;
+          }
+        }
+      } catch {
+        // Fall through to per-item Google pre-trained NMT
+      }
+      if (!chunkHandled) {
+        remaining.push(...chunk);
+      }
+    }
+  } else {
+    remaining.push(...uncached);
+  }
+
+  // Tier 2: Concurrent Google pre-trained NMT requests
   const CONCURRENCY = 8;
-  for (let i = 0; i < uniqueTexts.length; i += CONCURRENCY) {
-    const chunk = uniqueTexts.slice(i, i + CONCURRENCY);
+  for (let i = 0; i < remaining.length; i += CONCURRENCY) {
+    const chunk = remaining.slice(i, i + CONCURRENCY);
     const results = await Promise.allSettled(
-      chunk.map(text => translateTextWithGoogle(text, targetLang))
+      chunk.map(text => translateTextWithGoogle(text, normalizedTarget, normalizedSource))
     );
     results.forEach((res, idx) => {
       if (res.status === 'fulfilled') {
@@ -296,7 +373,7 @@ export async function batchTranslateWithGoogle(texts, targetLang = 'en') {
   }
 
   return texts.map(t => {
-    const trimmed = (t || '').trim();
-    return translationMap.get(trimmed) || t;
+    const trimmed = typeof t === 'string' ? t.trim() : '';
+    return (trimmed && translationMap.get(trimmed)) || t;
   });
 }
