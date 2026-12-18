@@ -195,48 +195,109 @@ import { debugInjectTestEvents, debugGetCells, getCellCount } from '@/services/g
 import { initMetaTags } from '@/services/meta-tags';
 import { installRuntimeFetchPatch } from '@/services/runtime';
 import { loadDesktopSecrets } from '@/services/runtime-config';
-import { initAnalytics, trackApiKeysSnapshot } from '@/services/analytics';
+import { initAnalytics, disableAnalytics, trackApiKeysSnapshot } from '@/services/analytics';
 import { applyStoredTheme } from '@/utils/theme-manager';
 import { SITE_VARIANT } from '@/config/variant';
 import { clearChunkReloadGuard, installChunkReloadGuard } from '@/bootstrap/chunk-reload';
-import { CookieConsent } from './components/CookieConsent';
+import {
+  CookieConsent,
+  COOKIE_CONSENT_CHANGE_EVENT,
+  COOKIE_CONSENT_STORAGE_KEY,
+  type CookieConsentPreferences,
+} from './components/CookieConsent';
 import './styles/cookie-consent.css';
 import { DiscordPopup } from './components/DiscordPopup';
 
 // Auto-reload on stale chunk 404s after deployment (Vite fires this for modulepreload failures).
 const chunkReloadStorageKey = installChunkReloadGuard(__APP_VERSION__);
 
-// Tracking Initialization Logic
-let trackingInitialized = false;
+// Granular Consent-Gated Tracking Logic
+const GA4_MEASUREMENT_ID = 'G-WNGWLK05V3';
+const GOOGLE_ADS_ID = 'AW-18128324451';
+let gtagScriptLoaded = false;
+let ga4Configured = false;
+let googleAdsConfigured = false;
+let vercelAnalyticsLoaded = false;
 
-function initializeTracking() {
-  if (trackingInitialized) return;
-  trackingInitialized = true;
+function ensureGtagScriptLoaded(): void {
+  if (gtagScriptLoaded || typeof document === 'undefined') return;
+  gtagScriptLoaded = true;
+  const script = document.createElement('script');
+  script.async = true;
+  script.src = `https://www.googletagmanager.com/gtag/js?id=${GA4_MEASUREMENT_ID}`;
+  document.head.appendChild(script);
+}
 
-  if (location.hostname.includes('vercel.app')) {
-    void import('@vercel/analytics').then(({ inject }) => inject()).catch(() => {});
-    void import('@vercel/speed-insights').then(({ injectSpeedInsights }) => injectSpeedInsights()).catch(() => {});
+function expireCookiesByPrefix(prefixes: string[]): void {
+  if (typeof document === 'undefined' || !document.cookie) return;
+  const host = location.hostname;
+  const domainParts = host.split('.');
+  const candidateDomains = [''];
+  if (domainParts.length >= 2) {
+    candidateDomains.push(host, `.${host}`, `.${domainParts.slice(-2).join('.')}`);
+  }
+  for (const rawCookie of document.cookie.split(';')) {
+    const name = rawCookie.split('=')[0]?.trim();
+    if (!name || !prefixes.some((p) => name === p || name.startsWith(p))) continue;
+    for (const domain of candidateDomains) {
+      const domainAttr = domain ? `; domain=${domain}` : '';
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${domainAttr}`;
+    }
+  }
+}
+
+function applyTrackingConsent(prefs: CookieConsentPreferences | null): void {
+  const analyticsAllowed = Boolean(prefs?.analytics);
+  const advertisingAllowed = Boolean(prefs?.advertising);
+  const win = window as unknown as Record<string, unknown>;
+
+  win[`ga-disable-${GA4_MEASUREMENT_ID}`] = !analyticsAllowed;
+  win[`ga-disable-${GOOGLE_ADS_ID}`] = !advertisingAllowed;
+
+  if (typeof win.gtag === 'function') {
+    const gtag = win.gtag as (...args: unknown[]) => void;
+    gtag('consent', 'update', {
+      ad_storage: advertisingAllowed ? 'granted' : 'denied',
+      ad_user_data: advertisingAllowed ? 'granted' : 'denied',
+      ad_personalization: advertisingAllowed ? 'granted' : 'denied',
+      analytics_storage: analyticsAllowed ? 'granted' : 'denied',
+    });
+
+    if (analyticsAllowed || advertisingAllowed) {
+      ensureGtagScriptLoaded();
+    }
+
+    if (analyticsAllowed && !ga4Configured) {
+      ga4Configured = true;
+      gtag('config', GA4_MEASUREMENT_ID);
+    }
+
+    if (advertisingAllowed && !googleAdsConfigured) {
+      googleAdsConfigured = true;
+      gtag('config', GOOGLE_ADS_ID);
+      gtag('event', 'conversion', {
+        send_to: `${GOOGLE_ADS_ID}/X5JPCLvIwcIdEOOOocRD`,
+      });
+    }
   }
 
-  void initAnalytics().then(() => {
-    // Only track snapshot if secrets are loaded/available. If desktop secrets load later, 
-    // we may miss it, but this is the safest ordering.
-    trackApiKeysSnapshot();
-  });
+  if (analyticsAllowed) {
+    if (!vercelAnalyticsLoaded && location.hostname.includes('vercel.app')) {
+      vercelAnalyticsLoaded = true;
+      void import('@vercel/analytics').then(({ inject }) => inject()).catch(() => {});
+      void import('@vercel/speed-insights').then(({ injectSpeedInsights }) => injectSpeedInsights()).catch(() => {});
+    }
 
-  // Update Google Consent Mode v2 & fire Google Ads conversion only after consent is accepted
-  if (typeof window !== 'undefined' && typeof (window as any).gtag === 'function') {
-    const gtag = (window as any).gtag as (...args: unknown[]) => void;
-    gtag('consent', 'update', {
-      ad_storage: 'granted',
-      ad_user_data: 'granted',
-      ad_personalization: 'granted',
-      analytics_storage: 'granted',
+    void initAnalytics().then(() => {
+      trackApiKeysSnapshot();
     });
-    gtag('config', 'AW-18128324451');
-    gtag('event', 'conversion', {
-      send_to: 'AW-18128324451/X5JPCLvIwcIdEOOOocRD',
-    });
+  } else {
+    disableAnalytics();
+    expireCookiesByPrefix(['_ga', '_gid', '_gat']);
+  }
+
+  if (!advertisingAllowed) {
+    expireCookiesByPrefix(['_gcl_', '_gac_']);
   }
 }
 
@@ -249,32 +310,38 @@ function showDiscordPopupIfNeeded() {
   }
 }
 
-const consentStatus = CookieConsent.getConsentStatus();
-if (consentStatus === 'accepted') {
-  initializeTracking();
+const initialConsentPrefs = CookieConsent.getPreferences();
+applyTrackingConsent(initialConsentPrefs);
+
+if (initialConsentPrefs !== null) {
   showDiscordPopupIfNeeded();
-} else if (consentStatus === null) {
+} else {
   const initBanner = () => {
     const banner = new CookieConsent({
-      onAccept: () => {
-        initializeTracking();
+      onSave: (prefs) => {
+        applyTrackingConsent(prefs);
         showDiscordPopupIfNeeded();
       },
-      onReject: () => {
-        showDiscordPopupIfNeeded();
-      }
     });
     banner.show();
   };
-  
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initBanner);
   } else {
     initBanner();
   }
-} else {
-  showDiscordPopupIfNeeded();
 }
+
+window.addEventListener(COOKIE_CONSENT_CHANGE_EVENT, () => {
+  applyTrackingConsent(CookieConsent.getPreferences());
+});
+
+window.addEventListener('storage', (e) => {
+  if (e.key === COOKIE_CONSENT_STORAGE_KEY || e.key === null) {
+    applyTrackingConsent(CookieConsent.getPreferences());
+  }
+});
 
 // Initialize dynamic meta tags for sharing
 initMetaTags();
@@ -282,7 +349,7 @@ initMetaTags();
 // In desktop mode, route /api/* calls to the local Tauri sidecar backend.
 installRuntimeFetchPatch();
 loadDesktopSecrets().then(async () => {
-  if (CookieConsent.getConsentStatus() === 'accepted') {
+  if (CookieConsent.hasCategoryConsent('analytics')) {
     await initAnalytics();
     trackApiKeysSnapshot();
   }

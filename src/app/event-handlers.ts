@@ -552,6 +552,17 @@ export class EventHandlerManager implements AppModule {
       }
     });
 
+    const headerCookieBtn = document.getElementById('headerCookieSettingsBtn');
+    headerCookieBtn?.addEventListener('click', () => {
+      closeMenu();
+      CookieConsent.openPreferences();
+    });
+
+    const footerCookieBtn = document.getElementById('footerCookieSettingsBtn');
+    footerCookieBtn?.addEventListener('click', () => {
+      CookieConsent.openPreferences();
+    });
+
     this.boundPageTranslationStatusHandler = () => {
       this.syncHeaderDisplaySettingsMenu();
     };
@@ -809,7 +820,7 @@ export class EventHandlerManager implements AppModule {
     }
 
     if (!CookieConsent.hasConsent()) {
-      if (CookieConsent.getConsentStatus() === 'rejected') {
+      if (CookieConsent.getPreferences() !== null) {
         clearVisitBaseline();
       }
       return;

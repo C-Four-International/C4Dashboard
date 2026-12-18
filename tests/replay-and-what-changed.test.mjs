@@ -211,18 +211,38 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
     assert.ok(css.includes('.what-changed-btn'));
     assert.ok(css.includes('.what-changed-modal'));
 
-    // Cookie consent gating for session saving and Changes button UI
+    // Cookie consent gating for session saving, granular analytics/advertising, gtag, and persistent UI triggers
     const cookieConsentSrc = readFileSync(resolve(process.cwd(), 'src/components/CookieConsent.ts'), 'utf8');
     const modalSrc = readFileSync(resolve(process.cwd(), 'src/components/WhatChangedModal.ts'), 'utf8');
+    const mainSrc = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8');
+    const indexHtml = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+    const gaInitJs = readFileSync(resolve(process.cwd(), 'public/ga-init.js'), 'utf8');
+
     assert.ok(cookieConsentSrc.includes('COOKIE_CONSENT_CHANGE_EVENT'));
+    assert.ok(cookieConsentSrc.includes('https://www.c-four.org/privacy-policy.html#cookies'));
     assert.ok(cookieConsentSrc.includes('public static hasConsent(): boolean'));
+    assert.ok(cookieConsentSrc.includes('public static openPreferences('));
+    assert.ok(cookieConsentSrc.includes('cookieToggleFunctional'));
+    assert.ok(cookieConsentSrc.includes('cookieToggleAnalytics'));
+    assert.ok(cookieConsentSrc.includes('cookieToggleAdvertising'));
+
+    assert.ok(layoutSrc.includes('id="footerCookieSettingsBtn"'));
+    assert.ok(layoutSrc.includes('id="headerCookieSettingsBtn"'));
+    assert.ok(handlersSrc.includes('CookieConsent.openPreferences()'));
     assert.ok(handlersSrc.includes('if (!CookieConsent.hasConsent())'));
     assert.ok(handlersSrc.includes('COOKIE_CONSENT_CHANGE_EVENT'));
     assert.ok(handlersSrc.includes('teardownWhatChanged('));
     assert.ok(modalSrc.includes('this.buttonEl.remove()'));
+
+    // gtag.js must not load or configure before explicit analytics/advertising consent
+    assert.equal(indexHtml.includes('https://www.googletagmanager.com/gtag/js'), false);
+    assert.equal(gaInitJs.includes("gtag('config'"), false);
+    assert.ok(mainSrc.includes('ensureGtagScriptLoaded()'));
+    assert.ok(mainSrc.includes('applyTrackingConsent('));
+    assert.ok(mainSrc.includes('disableAnalytics()'));
   });
 
-  it('blocks session baseline persistence unless cookie consent is accepted', () => {
+  it('blocks session baseline persistence unless functional/all cookie consent is accepted', () => {
     const store = new Map();
     const originalLocalStorage = globalThis.localStorage;
     Object.defineProperty(globalThis, 'localStorage', {
@@ -257,14 +277,32 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
       clearVisitBaseline();
       assert.equal(store.has(WHAT_CHANGED_STORAGE_KEY), false);
 
-      // Accepted consent: allowed
-      store.set(COOKIE_CONSENT_STORAGE_KEY, 'accepted');
+      // Granular JSON consent with analytics/advertising enabled but functional disabled: blocked
+      store.set(
+        COOKIE_CONSENT_STORAGE_KEY,
+        JSON.stringify({ version: 2, updatedAt: Date.now(), functional: false, analytics: true, advertising: true }),
+      );
+      assert.equal(hasSessionStorageConsent(), false);
+      assert.equal(saveVisitBaseline(sample), false);
+
+      // Granular JSON consent with functional enabled only: allowed
+      store.set(
+        COOKIE_CONSENT_STORAGE_KEY,
+        JSON.stringify({ version: 2, updatedAt: Date.now(), functional: true, analytics: false, advertising: false }),
+      );
       assert.equal(hasSessionStorageConsent(), true);
       assert.equal(saveVisitBaseline(sample), true);
       assert.equal(store.has(WHAT_CHANGED_STORAGE_KEY), true);
-      const loaded = loadVisitBaseline();
-      assert.ok(loaded);
-      assert.equal(loaded.fireCount, 42);
+      const loadedGranular = loadVisitBaseline();
+      assert.ok(loadedGranular);
+      assert.equal(loadedGranular.fireCount, 42);
+
+      // Legacy 'accepted' string: still supported
+      store.set(COOKIE_CONSENT_STORAGE_KEY, 'accepted');
+      assert.equal(hasSessionStorageConsent(), true);
+      const loadedLegacy = loadVisitBaseline();
+      assert.ok(loadedLegacy);
+      assert.equal(loadedLegacy.fireCount, 42);
     } finally {
       Object.defineProperty(globalThis, 'localStorage', {
         configurable: true,

@@ -129,10 +129,14 @@ type PostHogInstance = {
   init: (key: string, config: Record<string, unknown>) => void;
   register: (props: Record<string, unknown>) => void;
   capture: (event: string, props?: Record<string, unknown>, options?: { transport?: 'XHR' | 'sendBeacon' }) => void;
+  opt_in_capturing?: () => void;
+  opt_out_capturing?: () => void;
+  reset?: () => void;
 };
 
 let posthogInstance: PostHogInstance | null = null;
 let initPromise: Promise<void> | null = null;
+let analyticsConsentGranted = false;
 
 const POSTHOG_KEY = import.meta.env.VITE_POSTHOG_KEY as string | undefined;
 const POSTHOG_HOST = isDesktopRuntime()
@@ -142,13 +146,19 @@ const POSTHOG_HOST = isDesktopRuntime()
 // ── Public API ──
 
 export async function initAnalytics(): Promise<void> {
+  analyticsConsentGranted = true;
   if (!POSTHOG_KEY) return;
+  if (posthogInstance) {
+    posthogInstance.opt_in_capturing?.();
+    return;
+  }
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
     try {
       const mod = await import('posthog-js');
       const posthog = mod.default;
+      if (!analyticsConsentGranted) return;
 
       posthog.init(POSTHOG_KEY, {
         api_host: POSTHOG_HOST,
@@ -161,6 +171,7 @@ export async function initAnalytics(): Promise<void> {
         bootstrap: { distinctID: getOrCreateInstallationId() },
         sanitize_properties: (props: Record<string, unknown>) => deepStripSecrets(props),
       });
+      posthog.opt_in_capturing?.();
 
       // Register super properties (attached to every event)
       const superProps: Record<string, unknown> = {
@@ -242,7 +253,33 @@ function flushOfflineQueue(): void {
   } catch { /* corrupt queue, discard */ }
 }
 
+export function disableAnalytics(): void {
+  analyticsConsentGranted = false;
+  if (posthogInstance) {
+    try {
+      posthogInstance.opt_out_capturing?.();
+      posthogInstance.reset?.();
+    } catch { /* ignore */ }
+    posthogInstance = null;
+  }
+  initPromise = null;
+
+  try {
+    localStorage.removeItem('wm-installation-id');
+    localStorage.removeItem(OFFLINE_QUEUE_KEY);
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('ph_')) keysToRemove.push(key);
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch { /* ignore storage errors */ }
+}
+
 export function trackEvent(name: string, props?: Record<string, unknown>): void {
+  if (!analyticsConsentGranted) return;
   const safeProps = props ? sanitizeProps(name, props) : {};
   if (!posthogInstance) {
     if (isDesktopRuntime() && POSTHOG_KEY) enqueueOffline(name, safeProps);

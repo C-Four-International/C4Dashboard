@@ -2,7 +2,7 @@ window.dataLayer = window.dataLayer || [];
 function gtag() { dataLayer.push(arguments); }
 window.gtag = gtag;
 
-// Google Consent Mode v2: default denied until cookie consent is accepted
+// Google Consent Mode v2: default denied; gtag.js and config calls are deferred until user consent
 gtag('consent', 'default', {
   'ad_storage': 'denied',
   'ad_user_data': 'denied',
@@ -11,4 +11,3 @@ gtag('consent', 'default', {
   'wait_for_update': 500
 });
 gtag('js', new Date());
-gtag('config', 'G-WNGWLK05V3');

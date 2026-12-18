@@ -24,6 +24,7 @@ import {
   PLATFORM_STATUS_PAGE_URL,
   type PlatformStatusResponse,
 } from '@/services/platform-status';
+import { COOKIE_POLICY_URL } from '@/components/CookieConsent';
 
 export interface PanelLayoutCallbacks {
   openCountryStory: (code: string, name: string) => void;
@@ -258,6 +259,27 @@ export class PanelLayoutManager implements AppModule {
                       ${LANGUAGES.map(lang => `<option value="${lang.code}"${lang.code === getCurrentLanguage() ? ' selected' : ''}>${lang.flag} ${lang.label}</option>`).join('')}
                     </select>
                   </div>
+                  <div class="header-settings-divider"></div>
+                  <div class="header-settings-section">
+                    <div class="header-settings-label">
+                      <span>Privacy &amp; Cookies</span>
+                    </div>
+                    <div class="header-settings-privacy-row">
+                      <button
+                        type="button"
+                        class="header-settings-action-btn"
+                        id="headerCookieSettingsBtn"
+                        role="menuitem"
+                      >Cookie Preferences</button>
+                      <a
+                        href="${COOKIE_POLICY_URL}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="header-settings-policy-link"
+                        role="menuitem"
+                      >Policy</a>
+                    </div>
+                  </div>
                 </div>
               </div>
               <a href="http://github.com/c-Four-International/C4Dashboard/" target="_blank" rel="noopener" class="header-action-btn icon-circle" title="GitHub Repository" aria-label="GitHub Repository">
@@ -275,19 +297,37 @@ export class PanelLayoutManager implements AppModule {
         <div class="panels-grid" id="panelsGrid"></div>
       </div>
       <footer class="dashboard-footer" id="dashboardFooter">
-        <a
-          href="${PLATFORM_STATUS_PAGE_URL}"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="dashboard-footer-status"
-          id="platformStatusLink"
-          data-status="loading"
-          title="Checking platform status…"
-          aria-label="Platform Status: Checking…"
-        >
-          <span class="platform-status-dot status-loading" id="platformStatusDot" aria-hidden="true"></span>
-          <span class="platform-status-text">Platform Status</span>
-        </a>
+        <div class="dashboard-footer-left">
+          <a
+            href="${PLATFORM_STATUS_PAGE_URL}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="dashboard-footer-status"
+            id="platformStatusLink"
+            data-status="loading"
+            title="Checking platform status…"
+            aria-label="Platform Status: Checking…"
+          >
+            <span class="platform-status-dot status-loading" id="platformStatusDot" aria-hidden="true"></span>
+            <span class="platform-status-text">Platform Status</span>
+          </a>
+          <span class="dashboard-footer-sep" aria-hidden="true">·</span>
+          <button
+            type="button"
+            class="dashboard-footer-btn"
+            id="footerCookieSettingsBtn"
+            title="Manage cookie and privacy preferences"
+          >Cookie Settings</button>
+          <span class="dashboard-footer-sep" aria-hidden="true">·</span>
+          <a
+            href="${COOKIE_POLICY_URL}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="dashboard-footer-status"
+            id="footerPrivacyPolicyLink"
+            title="Privacy &amp; Cookie Policy"
+          >Privacy Policy</a>
+        </div>
         <a
           href="https://donorbox.org/cooperative-contingent-of-concerned-world-citizens-fund-our-movement"
           target="_blank"

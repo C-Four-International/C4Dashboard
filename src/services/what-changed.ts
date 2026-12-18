@@ -13,7 +13,14 @@ export const COOKIE_CONSENT_STORAGE_KEY = 'wm-cookie-consent';
 export function hasSessionStorageConsent(): boolean {
   try {
     if (typeof localStorage === 'undefined') return false;
-    return localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY) === 'accepted';
+    const raw = localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY);
+    if (!raw) return false;
+    if (raw === 'accepted') return true;
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw) as { functional?: unknown };
+      return parsed?.functional === true;
+    }
+    return false;
   } catch {
     return false;
   }
