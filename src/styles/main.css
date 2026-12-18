@@ -17109,6 +17109,108 @@ a.prediction-link:hover {
   border-color: var(--text-dim);
 }
 
+/* Custom language dropdown with cross-platform inline SVG flags */
+.unified-settings-lang-dropdown {
+  position: relative;
+  margin-top: 4px;
+}
+
+.unified-settings-lang-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.unified-settings-lang-trigger:hover,
+.unified-settings-lang-dropdown.open .unified-settings-lang-trigger {
+  border-color: var(--text-dim);
+}
+
+.unified-settings-lang-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.unified-settings-lang-chevron {
+  font-size: 10px;
+  color: var(--text-dim);
+  transition: transform 0.15s ease;
+}
+
+.unified-settings-lang-dropdown.open .unified-settings-lang-chevron {
+  transform: rotate(180deg);
+}
+
+.unified-settings-lang-menu {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  z-index: 40;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.unified-settings-lang-dropdown.open .unified-settings-lang-menu {
+  display: block;
+}
+
+.unified-settings-lang-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.unified-settings-lang-option:hover {
+  background: var(--overlay-subtle);
+}
+
+.unified-settings-lang-option.selected {
+  background: rgba(68, 255, 136, 0.12);
+  color: var(--green);
+}
+
+.unified-settings-lang-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 13px;
+  flex: 0 0 18px;
+  border-radius: 2px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.unified-settings-lang-flag svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* Responsive grids */
 @media (max-width: 500px) {
 
