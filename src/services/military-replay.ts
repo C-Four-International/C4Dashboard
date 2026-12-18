@@ -18,7 +18,11 @@ export interface MilitaryReplayFrame {
 export interface MilitaryReplayTrail {
   id: string;
   kind: 'flight' | 'vessel';
-  path: [number, number][]; // [lon, lat] for DeckGL PathLayer
+  label: string;
+  path: [number, number][]; // [lon, lat] from origin -> ... -> current position
+  origin: [number, number]; // [lon, lat] origin point (matches path[0])
+  originTime: number;
+  originEstimated: boolean;
   operatorCountry: string;
   operator: string;
 }
@@ -116,6 +120,53 @@ function projectPosition(
     lat: clampLat(lat + dLat),
     lon: wrapLon(lon + dLon),
   };
+}
+
+/**
+ * Samples intermediate waypoints along a straight/heading projection between two timestamps
+ * relative to an anchor position so long tracks render cleanly without sudden jumps.
+ */
+function buildProjectedPath(
+  anchorLat: number,
+  anchorLon: number,
+  headingDeg: number,
+  speedKnots: number,
+  anchorMs: number,
+  originMs: number,
+  cursorMs: number,
+  maxDistKm: number,
+): [number, number][] {
+  const safeOriginMs = Math.min(originMs, cursorMs);
+  const spanMs = Math.max(0, cursorMs - safeOriginMs);
+  const steps = Math.max(1, Math.min(12, Math.ceil(spanMs / (30 * 60 * 1000))));
+  const pts: [number, number][] = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const sampleMs = safeOriginMs + (spanMs * i) / steps;
+    const dtFromAnchor = sampleMs - anchorMs; // <= 0
+    const pt = projectPosition(anchorLat, anchorLon, headingDeg, speedKnots, dtFromAnchor, maxDistKm);
+    const prev = pts[pts.length - 1];
+    if (!prev || Math.abs(prev[0] - pt.lon) > 1e-4 || Math.abs(prev[1] - pt.lat) > 1e-4) {
+      pts.push([pt.lon, pt.lat]);
+    }
+  }
+
+  return trimAntimeridianJump(pts);
+}
+
+/**
+ * Prevents DeckGL PathLayer from drawing a horizontal streak across the globe
+ * when consecutive points cross the ±180° antimeridian by keeping the continuous
+ * segment leading up to the latest (current) point.
+ */
+function trimAntimeridianJump(pts: [number, number][]): [number, number][] {
+  if (pts.length <= 1) return pts;
+  for (let i = pts.length - 1; i > 0; i--) {
+    if (Math.abs(pts[i]![0] - pts[i - 1]![0]) > 180) {
+      return pts.slice(i);
+    }
+  }
+  return pts;
 }
 
 function cloneFlight(f: MilitaryFlight): MilitaryFlight {
@@ -398,6 +449,9 @@ export class MilitaryReplayStore {
     const vessels: MilitaryVessel[] = [];
     const trails: MilitaryReplayTrail[] = [];
 
+    const flightOriginSpan = Math.min(Math.max(60_000, windowMs), FLIGHT_MAX_LOOKBACK_MS);
+    const flightOriginMs = anchor.timestamp - flightOriginSpan;
+
     for (const f of anchor.flights) {
       const airborne = !f.onGround && f.speed > 20;
       const maxLookback = airborne ? FLIGHT_MAX_LOOKBACK_MS : FLIGHT_STATIONARY_LOOKBACK_MS;
@@ -415,11 +469,25 @@ export class MilitaryReplayStore {
       });
 
       if (airborne) {
-        const wakeStart = projectPosition(proj.lat, proj.lon, f.heading, f.speed, -20 * 60 * 1000, 300);
+        const path = buildProjectedPath(
+          f.lat,
+          f.lon,
+          f.heading,
+          f.speed,
+          anchor.timestamp,
+          flightOriginMs,
+          cursorMs,
+          FLIGHT_MAX_PROJECT_KM,
+        );
+        const originPt: [number, number] = path[0] ?? [proj.lon, proj.lat];
         trails.push({
           id: `flt-proj-${flightKey(f)}`,
           kind: 'flight',
-          path: [[wakeStart.lon, wakeStart.lat], [proj.lon, proj.lat]],
+          label: f.callsign || f.registration || f.hexCode || 'Military Aircraft',
+          path: path.length >= 2 ? path : [originPt, [proj.lon, proj.lat]],
+          origin: originPt,
+          originTime: Math.min(flightOriginMs, cursorMs),
+          originEstimated: true,
           operatorCountry: f.operatorCountry,
           operator: f.operator,
         });
@@ -427,6 +495,9 @@ export class MilitaryReplayStore {
     }
 
     const vesselLookback = Math.max(VESSEL_MAX_LOOKBACK_MS, Math.min(windowMs, 48 * 60 * 60 * 1000));
+    const vesselOriginSpan = Math.min(Math.max(60_000, windowMs), VESSEL_MAX_LOOKBACK_MS);
+    const vesselOriginMs = anchor.timestamp - vesselOriginSpan;
+
     for (const v of anchor.vessels) {
       if (dtMs > vesselLookback && !v.usniSource) continue;
       const underway = v.speed > 0.5;
@@ -443,11 +514,25 @@ export class MilitaryReplayStore {
       });
 
       if (underway) {
-        const wakeStart = projectPosition(proj.lat, proj.lon, heading, v.speed, -90 * 60 * 1000, 100);
+        const path = buildProjectedPath(
+          v.lat,
+          v.lon,
+          heading,
+          v.speed,
+          anchor.timestamp,
+          vesselOriginMs,
+          cursorMs,
+          VESSEL_MAX_PROJECT_KM,
+        );
+        const originPt: [number, number] = path[0] ?? [proj.lon, proj.lat];
         trails.push({
           id: `vsl-proj-${vesselKey(v)}`,
           kind: 'vessel',
-          path: [[wakeStart.lon, wakeStart.lat], [proj.lon, proj.lat]],
+          label: v.name || v.hullNumber || v.mmsi || 'Naval Vessel',
+          path: path.length >= 2 ? path : [originPt, [proj.lon, proj.lat]],
+          origin: originPt,
+          originTime: Math.min(vesselOriginMs, cursorMs),
+          originEstimated: true,
           operatorCountry: v.operatorCountry,
           operator: v.operator,
         });
@@ -468,9 +553,9 @@ export class MilitaryReplayStore {
     activeFlights: MilitaryFlight[],
     activeVessels: MilitaryVessel[],
   ): MilitaryReplayTrail[] {
-    const startMs = cursorMs - Math.min(windowMs, 6 * 60 * 60 * 1000);
-    const flightPaths = new Map<string, [number, number][]>();
-    const vesselPaths = new Map<string, [number, number][]>();
+    const startMs = cursorMs - Math.max(60_000, windowMs);
+    const flightPaths = new Map<string, { pts: [number, number][]; originTime: number; firstTrack?: [number, number][] }>();
+    const vesselPaths = new Map<string, { pts: [number, number][]; originTime: number; firstTrack?: [number, number][] }>();
 
     for (const frame of this.frames) {
       if (frame.timestamp < startMs) continue;
@@ -478,27 +563,35 @@ export class MilitaryReplayStore {
 
       for (const f of frame.flights) {
         const key = flightKey(f);
-        let pts = flightPaths.get(key);
-        if (!pts) {
-          pts = [];
-          flightPaths.set(key, pts);
+        let entry = flightPaths.get(key);
+        if (!entry) {
+          entry = {
+            pts: [],
+            originTime: frame.timestamp,
+            firstTrack: f.track && f.track.length > 1 ? f.track : undefined,
+          };
+          flightPaths.set(key, entry);
         }
-        const prev = pts[pts.length - 1];
+        const prev = entry.pts[entry.pts.length - 1];
         if (!prev || Math.abs(prev[0] - f.lon) > 1e-4 || Math.abs(prev[1] - f.lat) > 1e-4) {
-          pts.push([f.lon, f.lat]);
+          entry.pts.push([f.lon, f.lat]);
         }
       }
 
       for (const v of frame.vessels) {
         const key = vesselKey(v);
-        let pts = vesselPaths.get(key);
-        if (!pts) {
-          pts = [];
-          vesselPaths.set(key, pts);
+        let entry = vesselPaths.get(key);
+        if (!entry) {
+          entry = {
+            pts: [],
+            originTime: frame.timestamp,
+            firstTrack: v.track && v.track.length > 1 ? v.track : undefined,
+          };
+          vesselPaths.set(key, entry);
         }
-        const prev = pts[pts.length - 1];
+        const prev = entry.pts[entry.pts.length - 1];
         if (!prev || Math.abs(prev[0] - v.lon) > 1e-4 || Math.abs(prev[1] - v.lat) > 1e-4) {
-          pts.push([v.lon, v.lat]);
+          entry.pts.push([v.lon, v.lat]);
         }
       }
     }
@@ -507,21 +600,64 @@ export class MilitaryReplayStore {
 
     for (const f of activeFlights) {
       const key = flightKey(f);
-      const pts = flightPaths.get(key) ? [...flightPaths.get(key)!] : [];
-      // Incorporate native service track points (stored as [lat, lon]) if we only have <= 1 recorded frame
-      if (pts.length <= 1 && f.track && f.track.length > 1) {
-        pts.length = 0;
-        for (const pt of f.track) pts.push([pt[1], pt[0]]);
+      const entry = flightPaths.get(key);
+      const rawPts: [number, number][] = [];
+      let originTime = entry?.originTime ?? cursorMs;
+      let originEstimated = false;
+
+      // Prepend earliest native ADS-B track waypoints ([lat, lon] -> [lon, lat]) to extend back to true origin
+      const earliestTrack = entry?.firstTrack ?? (f.track && f.track.length > 1 ? f.track : undefined);
+      if (earliestTrack) {
+        for (const pt of earliestTrack) {
+          const prev = rawPts[rawPts.length - 1];
+          if (!prev || Math.abs(prev[0] - pt[1]) > 1e-4 || Math.abs(prev[1] - pt[0]) > 1e-4) {
+            rawPts.push([pt[1], pt[0]]);
+          }
+        }
       }
-      const last = pts[pts.length - 1];
+
+      if (entry) {
+        for (const pt of entry.pts) {
+          const prev = rawPts[rawPts.length - 1];
+          if (!prev || Math.abs(prev[0] - pt[0]) > 1e-4 || Math.abs(prev[1] - pt[1]) > 1e-4) {
+            rawPts.push(pt);
+          }
+        }
+      }
+
+      const last = rawPts[rawPts.length - 1];
       if (!last || Math.abs(last[0] - f.lon) > 1e-4 || Math.abs(last[1] - f.lat) > 1e-4) {
-        pts.push([f.lon, f.lat]);
+        rawPts.push([f.lon, f.lat]);
       }
-      if (pts.length >= 2) {
+
+      let path = trimAntimeridianJump(rawPts);
+
+      // If only 1 observed point exists so far for an airborne contact, extend back to its estimated origin
+      if (path.length < 2 && !f.onGround && f.speed > 20) {
+        const originSpan = Math.min(Math.max(60_000, windowMs), FLIGHT_MAX_LOOKBACK_MS);
+        originTime = cursorMs - originSpan;
+        originEstimated = true;
+        path = buildProjectedPath(
+          f.lat,
+          f.lon,
+          f.heading,
+          f.speed,
+          cursorMs,
+          originTime,
+          cursorMs,
+          FLIGHT_MAX_PROJECT_KM,
+        );
+      }
+
+      if (path.length >= 2) {
         trails.push({
           id: `flt-trail-${key}`,
           kind: 'flight',
-          path: pts,
+          label: f.callsign || f.registration || f.hexCode || 'Military Aircraft',
+          path,
+          origin: path[0]!,
+          originTime,
+          originEstimated,
           operatorCountry: f.operatorCountry,
           operator: f.operator,
         });
@@ -530,20 +666,62 @@ export class MilitaryReplayStore {
 
     for (const v of activeVessels) {
       const key = vesselKey(v);
-      const pts = vesselPaths.get(key) ? [...vesselPaths.get(key)!] : [];
-      if (pts.length <= 1 && v.track && v.track.length > 1) {
-        pts.length = 0;
-        for (const pt of v.track) pts.push([pt[1], pt[0]]);
+      const entry = vesselPaths.get(key);
+      const rawPts: [number, number][] = [];
+      let originTime = entry?.originTime ?? cursorMs;
+      let originEstimated = false;
+
+      const earliestTrack = entry?.firstTrack ?? (v.track && v.track.length > 1 ? v.track : undefined);
+      if (earliestTrack) {
+        for (const pt of earliestTrack) {
+          const prev = rawPts[rawPts.length - 1];
+          if (!prev || Math.abs(prev[0] - pt[1]) > 1e-4 || Math.abs(prev[1] - pt[0]) > 1e-4) {
+            rawPts.push([pt[1], pt[0]]);
+          }
+        }
       }
-      const last = pts[pts.length - 1];
+
+      if (entry) {
+        for (const pt of entry.pts) {
+          const prev = rawPts[rawPts.length - 1];
+          if (!prev || Math.abs(prev[0] - pt[0]) > 1e-4 || Math.abs(prev[1] - pt[1]) > 1e-4) {
+            rawPts.push(pt);
+          }
+        }
+      }
+
+      const last = rawPts[rawPts.length - 1];
       if (!last || Math.abs(last[0] - v.lon) > 1e-4 || Math.abs(last[1] - v.lat) > 1e-4) {
-        pts.push([v.lon, v.lat]);
+        rawPts.push([v.lon, v.lat]);
       }
-      if (pts.length >= 2) {
+
+      let path = trimAntimeridianJump(rawPts);
+
+      if (path.length < 2 && v.speed > 0.5) {
+        const originSpan = Math.min(Math.max(60_000, windowMs), VESSEL_MAX_LOOKBACK_MS);
+        originTime = cursorMs - originSpan;
+        originEstimated = true;
+        path = buildProjectedPath(
+          v.lat,
+          v.lon,
+          v.heading || v.course || 0,
+          v.speed,
+          cursorMs,
+          originTime,
+          cursorMs,
+          VESSEL_MAX_PROJECT_KM,
+        );
+      }
+
+      if (path.length >= 2) {
         trails.push({
           id: `vsl-trail-${key}`,
           kind: 'vessel',
-          path: pts,
+          label: v.name || v.hullNumber || v.mmsi || 'Naval Vessel',
+          path,
+          origin: path[0]!,
+          originTime,
+          originEstimated,
           operatorCountry: v.operatorCountry,
           operator: v.operator,
         });

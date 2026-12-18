@@ -192,6 +192,7 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
     assert.ok(deckSrc.includes('public getReplayTimelineSummary('));
     assert.ok(deckSrc.includes('public getFireDataSnapshot('));
     assert.ok(deckSrc.includes('military-replay-trails-layer'));
+    assert.ok(deckSrc.includes('military-replay-origins-layer'));
     assert.ok(deckSrc.includes('ais-density-pulse-layer'));
     assert.ok(deckSrc.includes('ais-disruptions-pulse-layer'));
     assert.ok(deckSrc.includes('this.militaryReplayStore.evaluateAt('));
@@ -374,18 +375,21 @@ describe('Military Activity Replay Engine', () => {
     assert.equal(mid.flights[0].altitude, 52000);
     assert.ok(Math.abs(mid.vessels[0].lat - 25.5) < 0.01);
     assert.ok(mid.trails.length >= 2);
-    // Trails use DeckGL [lon, lat] coordinate order
+    // Trails use DeckGL [lon, lat] coordinate order and expose origin metadata
     const fltTrail = mid.trails.find((tr) => tr.kind === 'flight');
     assert.ok(fltTrail);
     assert.deepEqual(fltTrail.path[0], [32.0, 44.0]);
+    assert.deepEqual(fltTrail.origin, [32.0, 44.0]);
+    assert.equal(fltTrail.originEstimated, false);
+    assert.equal(fltTrail.label, 'FORTE11');
     assert.ok(Math.abs(fltTrail.path[fltTrail.path.length - 1][0] - 33.0) < 0.01);
   });
 
-  it('handles antimeridian crossing and kinematic back-projection before earliest frame', () => {
+  it('keeps origin fixed while growing full movement track from origin to cursor', () => {
     const store = new MilitaryReplayStore();
     const tLive = Date.UTC(2026, 11, 17, 18, 0, 0);
 
-    // Back-projection from single live frame (1 hour earlier)
+    // Back-projection from single live frame
     store.recordFlights([
       {
         id: 'f-air',
@@ -397,7 +401,7 @@ describe('Military Activity Replay Engine', () => {
         lat: 35.0,
         lon: 140.0,
         altitude: 34000,
-        heading: 0, // Flying due North -> 1h earlier should be South
+        heading: 0, // Flying due North
         speed: 400,
         onGround: false,
         lastSeen: new Date(tLive),
@@ -421,6 +425,7 @@ describe('Military Activity Replay Engine', () => {
       },
     ], tLive);
 
+    const threeHoursEarlier = store.evaluateAt(tLive - 3 * 3_600_000, 24 * 3_600_000);
     const oneHourEarlier = store.evaluateAt(tLive - 3_600_000, 24 * 3_600_000);
     assert.equal(oneHourEarlier.source, 'projected');
     // Grounded aircraft drops out beyond 15m lookback; airborne aircraft projects south
@@ -428,6 +433,18 @@ describe('Military Activity Replay Engine', () => {
     assert.equal(oneHourEarlier.flights[0].hexCode, 'AE1234');
     assert.ok(oneHourEarlier.flights[0].lat < 30.0, 'Northbound flight should project south when rewinding 1h');
     assert.equal(oneHourEarlier.trails.length, 1);
+
+    // Origin remains anchored at the same start coordinate while track grows northward toward live
+    const t3Origin = threeHoursEarlier.trails[0].origin;
+    const t1Origin = oneHourEarlier.trails[0].origin;
+    assert.ok(Math.abs(t3Origin[0] - t1Origin[0]) < 0.01 && Math.abs(t3Origin[1] - t1Origin[1]) < 0.01, 'Track origin must stay anchored as replay advances');
+    assert.deepEqual(oneHourEarlier.trails[0].path[0], t1Origin);
+    assert.ok(
+      oneHourEarlier.trails[0].path[oneHourEarlier.trails[0].path.length - 1][1] >
+      threeHoursEarlier.trails[0].path[threeHoursEarlier.trails[0].path.length - 1][1],
+      'Track head should advance northward as replay cursor moves forward',
+    );
+    assert.equal(oneHourEarlier.trails[0].originEstimated, true);
 
     // Antimeridian crossing interpolation (179°E -> 179°W)
     const antimeridianStore = new MilitaryReplayStore();

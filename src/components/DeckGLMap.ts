@@ -2297,6 +2297,13 @@ export class DeckGLMap {
       // Between 4.0 and 5.2: smooth transition
       const clusterOpacity = Math.max(0, Math.min(1, (5.2 - currentZoom) / 1.2));
       const assetOpacity = Math.max(0, Math.min(1, (currentZoom - 4.0) / 1.2));
+      const trailOpacity = Math.max(0, Math.min(1, (currentZoom - 3.2) / 1.2));
+
+      // 0. Full movement tracks & origin markers during replay (fade in from theater zoom)
+      if (militaryReplayTrails.length > 0 && trailOpacity > 0.01) {
+        layers.push(this.createMilitaryReplayTrailsLayer(militaryReplayTrails, trailOpacity));
+        layers.push(this.createMilitaryReplayOriginsLayer(militaryReplayTrails, trailOpacity));
+      }
 
       // 1. Wide-zoom grouped circles
       if (clusterOpacity > 0.01) {
@@ -2313,9 +2320,6 @@ export class DeckGLMap {
 
       // 2. Individual asset points (fade in smoothly as user zooms in)
       if (assetOpacity > 0.01) {
-        if (militaryReplayTrails.length > 0) {
-          layers.push(this.createMilitaryReplayTrailsLayer(militaryReplayTrails, assetOpacity));
-        }
         if (filteredMilitaryVessels.length > 0) {
           layers.push(this.createMilitaryVesselsLayer(filteredMilitaryVessels, assetOpacity));
           layers.push(this.createGhostLayer('military-vessels-layer', filteredMilitaryVessels, d => [d.lon, d.lat], { radiusMinPixels: 14 }));
@@ -4484,18 +4488,45 @@ export class DeckGLMap {
       getPath: (d: MilitaryReplayTrail) => d.path,
       getColor: (d: MilitaryReplayTrail) => {
         const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
-        const alpha = d.kind === 'flight' ? Math.round(145 * opacity) : Math.round(125 * opacity);
+        const alpha = d.kind === 'flight' ? Math.round(175 * opacity) : Math.round(150 * opacity);
         return [base[0], base[1], base[2], alpha] as [number, number, number, number];
       },
-      getWidth: (d: MilitaryReplayTrail) => (d.kind === 'flight' ? 2 : 1.75),
+      getWidth: (d: MilitaryReplayTrail) => (d.kind === 'flight' ? 2.25 : 2),
       widthUnits: 'pixels',
-      widthMinPixels: 1.25,
-      widthMaxPixels: 3,
+      widthMinPixels: 1.5,
+      widthMaxPixels: 3.5,
       capRounded: true,
       jointRounded: true,
       pickable: false,
       updateTriggers: {
         getPath: [replayTick],
+      },
+    });
+  }
+
+  private createMilitaryReplayOriginsLayer(trails: MilitaryReplayTrail[], opacity = 1): ScatterplotLayer<MilitaryReplayTrail> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    return new ScatterplotLayer<MilitaryReplayTrail>({
+      id: 'military-replay-origins-layer',
+      data: trails,
+      getPosition: (d: MilitaryReplayTrail) => d.origin,
+      getRadius: (d: MilitaryReplayTrail) => (d.kind === 'flight' ? 9000 : 7500),
+      radiusMinPixels: 3.5,
+      radiusMaxPixels: 7,
+      filled: true,
+      stroked: true,
+      lineWidthMinPixels: 1.75,
+      getFillColor: (d: MilitaryReplayTrail) => {
+        const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        return [base[0], base[1], base[2], Math.round(70 * opacity)] as [number, number, number, number];
+      },
+      getLineColor: (d: MilitaryReplayTrail) => {
+        const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        return [base[0], base[1], base[2], Math.round(235 * opacity)] as [number, number, number, number];
+      },
+      pickable: opacity > 0.15,
+      updateTriggers: {
+        getPosition: [replayTick],
       },
     });
   }
@@ -5471,6 +5502,21 @@ export class DeckGLMap {
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${text(obj.subtext)}</div>` };
       case 'earthquakes-layer':
         return { html: `<div class="deckgl-tooltip"><strong>M${(obj.magnitude || 0).toFixed(1)} ${t('components.deckgl.tooltip.earthquake')}</strong><br/>${text(obj.place)}</div>` };
+      case 'military-replay-origins-layer': {
+        const trail = obj as MilitaryReplayTrail;
+        const originDate = new Date(trail.originTime);
+        const timeStr = !isNaN(originDate.getTime())
+          ? originDate.toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }) + ' UTC'
+          : '';
+        const country = trail.operatorCountry && trail.operatorCountry !== 'Unknown' ? trail.operatorCountry : '';
+        const op = trail.operator && trail.operator !== 'other' && trail.operator !== 'unknown' ? String(trail.operator).toUpperCase() : '';
+        const owner = country && op ? `${country} (${op})` : country || op;
+        const kindLabel = trail.kind === 'flight' ? 'Flight Origin' : 'Vessel Origin';
+        const basis = trail.originEstimated ? 'Estimated origin' : 'First observed';
+        return {
+          html: `<div class="deckgl-tooltip"><strong>${text(trail.label)}</strong> &bull; ${kindLabel}${owner ? `<br/>${text(owner)}` : ''}<br/><span style="font-size:10px;color:var(--text-dim, #94a3b8)">${basis}${timeStr ? ` · ${text(timeStr)}` : ''}</span></div>`,
+        };
+      }
       case 'military-vessels-layer': {
         const country = obj.operatorCountry || (obj.operator === 'usn' ? 'USA' : '');
         const op = obj.operator && obj.operator !== 'other' ? String(obj.operator).toUpperCase() : '';
