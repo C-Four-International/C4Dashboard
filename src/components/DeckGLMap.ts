@@ -243,6 +243,8 @@ export interface MapReplayState {
   active: boolean;
   cursorMs: number;
   windowMs: number;
+  milFilter?: 'all' | 'air' | 'naval';
+  showProjected?: boolean;
 }
 
 export interface ReplayTimelineSummary {
@@ -653,6 +655,10 @@ export class DeckGLMap {
 
   // Multi-layer Timeline Replay state
   private replayState: MapReplayState | null = null;
+  private lastHeavyReplaySyncMs = 0;
+  private lastMilClusterSyncMs = 0;
+  private lastReplayBannerSyncMs = 0;
+  private focusedMilitaryKey: string | null = null;
   private replayBannerEl: HTMLElement | null = null;
   private onExitReplayCallback: (() => void) | null = null;
   private mapBasemapStyle: MapBasemapStyle = getMapBasemapStyle();
@@ -1271,15 +1277,54 @@ export class DeckGLMap {
   }
 
   public setReplayState(state: MapReplayState | null): void {
+    const prev = this.replayState;
     const next = state && state.active ? { ...state } : null;
     this.replayState = next;
-    this.timeFilterCache.clear();
-    this.cachedNightPolygon = null;
-    this.militaryFlightSuperclusterSource = [];
-    this.militaryVesselSuperclusterSource = [];
-    this.rebuildProtestSupercluster();
-    this.updateClusterData();
-    this.updateReplayBanner();
+
+    if (!next) {
+      this.focusedMilitaryKey = null;
+      this.lastHeavyReplaySyncMs = 0;
+      this.lastMilClusterSyncMs = 0;
+      this.lastReplayBannerSyncMs = 0;
+      this.timeFilterCache.clear();
+      this.cachedNightPolygon = null;
+      this.militaryFlightSuperclusterSource = [];
+      this.militaryVesselSuperclusterSource = [];
+      this.rebuildProtestSupercluster();
+      this.updateClusterData();
+      this.updateReplayBanner();
+      this.rafUpdateLayers();
+      return;
+    }
+
+    const now = performance.now();
+    const enteringReplay = !prev;
+    const configChanged = enteringReplay
+      || prev.windowMs !== next.windowMs
+      || prev.milFilter !== next.milFilter
+      || prev.showProjected !== next.showProjected;
+    const heavyDeltaExceeded = Math.abs(next.cursorMs - this.lastHeavyReplaySyncMs) >= 60_000;
+
+    if (configChanged || heavyDeltaExceeded) {
+      this.lastHeavyReplaySyncMs = next.cursorMs;
+      this.timeFilterCache.clear();
+      this.cachedNightPolygon = null;
+      this.rebuildProtestSupercluster();
+      this.updateClusterData();
+    }
+
+    const currentZoom = this.maplibreMap?.getZoom() ?? this.state.zoom ?? 3;
+    if (configChanged || (currentZoom < 5.2 && now - this.lastMilClusterSyncMs >= 1000)) {
+      this.lastMilClusterSyncMs = now;
+      this.militaryFlightSuperclusterSource = [];
+      this.militaryVesselSuperclusterSource = [];
+    }
+
+    if (configChanged || now - this.lastReplayBannerSyncMs >= 120) {
+      this.lastReplayBannerSyncMs = now;
+      this.updateReplayBanner();
+    }
+
     this.rafUpdateLayers();
   }
 
@@ -2062,7 +2107,11 @@ export class DeckGLMap {
     const filteredCableAdvisories = this.filterByTime(this.cableAdvisories, (advisory) => advisory.reported);
     const filteredFlightDelays = this.filterByTime(this.flightDelays, (delay) => delay.updatedAt);
     const replayMil = this.replayState?.active
-      ? this.militaryReplayStore.evaluateAt(this.replayState.cursorMs, this.replayState.windowMs)
+      ? this.militaryReplayStore.evaluateAt(this.replayState.cursorMs, this.replayState.windowMs, {
+          filter: this.replayState.milFilter ?? 'all',
+          showProjected: this.replayState.showProjected ?? false,
+          focusedKey: this.focusedMilitaryKey,
+        })
       : null;
     const filteredMilitaryFlights = replayMil
       ? replayMil.flights.filter((flight) => !shouldFilterOutAircraft(flight))
@@ -2070,7 +2119,7 @@ export class DeckGLMap {
     const filteredMilitaryVessels = replayMil
       ? replayMil.vessels.filter((vessel) => !shouldFilterOutShip(vessel))
       : this.filterByTime(this.militaryVessels, (vessel) => vessel.lastAisUpdate).filter((vessel) => !shouldFilterOutShip(vessel));
-    const militaryReplayTrails = replayMil ? replayMil.trails : [];
+    const militaryReplayTrails = replayMil ? this.cullTrailsToViewport(replayMil.trails) : [];
     const filteredUcdpEvents = this.filterByTime(this.ucdpEvents, (event) => event.date_start);
     const filteredHumanConflict = this.filterByTime(this.humanConflictEvents, (event) => event.date);
     const filteredCyberThreats = this.filterByTime(this.cyberThreats, (threat) => threat.lastSeen || threat.firstSeen);
@@ -2297,12 +2346,17 @@ export class DeckGLMap {
       // Between 4.0 and 5.2: smooth transition
       const clusterOpacity = Math.max(0, Math.min(1, (5.2 - currentZoom) / 1.2));
       const assetOpacity = Math.max(0, Math.min(1, (currentZoom - 4.0) / 1.2));
-      const trailOpacity = Math.max(0, Math.min(1, (currentZoom - 3.2) / 1.2));
+      const trailOpacity = assetOpacity;
 
-      // 0. Full movement tracks & origin markers during replay (fade in from theater zoom)
+      // 0. Comet-tail movement tracks during replay (aligned with icon zoom); origin dot only for focused contact
       if (militaryReplayTrails.length > 0 && trailOpacity > 0.01) {
         layers.push(this.createMilitaryReplayTrailsLayer(militaryReplayTrails, trailOpacity));
-        layers.push(this.createMilitaryReplayOriginsLayer(militaryReplayTrails, trailOpacity));
+        if (this.focusedMilitaryKey) {
+          const focusedTrails = militaryReplayTrails.filter((tr) => tr.key === this.focusedMilitaryKey);
+          if (focusedTrails.length > 0) {
+            layers.push(this.createMilitaryReplayOriginsLayer(focusedTrails, trailOpacity));
+          }
+        }
       }
 
       // 1. Wide-zoom grouped circles
@@ -4490,26 +4544,120 @@ export class DeckGLMap {
     });
   }
 
-  private createMilitaryReplayTrailsLayer(trails: MilitaryReplayTrail[], opacity = 1): PathLayer<MilitaryReplayTrail> {
+  private cullTrailsToViewport(trails: MilitaryReplayTrail[]): MilitaryReplayTrail[] {
+    if (trails.length === 0 || !this.maplibreMap) return trails;
+    const bounds = this.maplibreMap.getBounds();
+    if (!bounds) return trails;
+    const west = bounds.getWest();
+    const east = bounds.getEast();
+    const south = bounds.getSouth();
+    const north = bounds.getNorth();
+    // Skip culling when viewport spans nearly the whole globe
+    if (east - west >= 300) return trails;
+    const padLon = Math.max(2, (east - west) * 0.2);
+    const padLat = Math.max(2, (north - south) * 0.2);
+    const minLon = west - padLon;
+    const maxLon = east + padLon;
+    const minLat = Math.max(-85, south - padLat);
+    const maxLat = Math.min(85, north + padLat);
+
+    return trails.filter((tr) => {
+      if (this.focusedMilitaryKey && tr.key === this.focusedMilitaryKey) return true;
+      for (const [lon, lat] of tr.path) {
+        if (lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  private createMilitaryReplayTrailsLayer(trails: MilitaryReplayTrail[], opacity = 1): PathLayer<{
+    path: [number, number][];
+    kind: 'flight' | 'vessel';
+    key: string;
+    operatorCountry: string;
+    operator: string;
+    originEstimated: boolean;
+    fadeFactor: number;
+  }> {
+    type TrailSeg = {
+      path: [number, number][];
+      kind: 'flight' | 'vessel';
+      key: string;
+      operatorCountry: string;
+      operator: string;
+      originEstimated: boolean;
+      fadeFactor: number;
+    };
+    const segments: TrailSeg[] = [];
+    const BANDS = 4;
+    const FADE_STOPS = [0.14, 0.36, 0.66, 0.96];
+
+    for (const tr of trails) {
+      const pts = tr.path;
+      if (pts.length < 2) continue;
+      if (pts.length === 2) {
+        segments.push({
+          path: pts,
+          kind: tr.kind,
+          key: tr.key,
+          operatorCountry: tr.operatorCountry,
+          operator: tr.operator,
+          originEstimated: tr.originEstimated,
+          fadeFactor: 0.72,
+        });
+        continue;
+      }
+      const totalSegs = pts.length - 1;
+      for (let b = 0; b < BANDS; b++) {
+        const startIdx = Math.floor((b * totalSegs) / BANDS);
+        const endIdx = Math.min(totalSegs, Math.ceil(((b + 1) * totalSegs) / BANDS));
+        if (endIdx <= startIdx) continue;
+        segments.push({
+          path: pts.slice(startIdx, endIdx + 1),
+          kind: tr.kind,
+          key: tr.key,
+          operatorCountry: tr.operatorCountry,
+          operator: tr.operator,
+          originEstimated: tr.originEstimated,
+          fadeFactor: FADE_STOPS[b] ?? 0.6,
+        });
+      }
+    }
+
     const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
-    return new PathLayer<MilitaryReplayTrail>({
+    const focused = this.focusedMilitaryKey;
+
+    return new PathLayer<TrailSeg>({
       id: 'military-replay-trails-layer',
-      data: trails,
-      getPath: (d: MilitaryReplayTrail) => d.path,
-      getColor: (d: MilitaryReplayTrail) => {
+      data: segments,
+      getPath: (d) => d.path,
+      getColor: (d) => {
         const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
-        const alpha = d.kind === 'flight' ? Math.round(175 * opacity) : Math.round(150 * opacity);
+        const isFocused = focused !== null && d.key === focused;
+        const focusMult = focused ? (isFocused ? 1.15 : 0.16) : 1.0;
+        const estMult = d.originEstimated && !isFocused ? 0.45 : 1.0;
+        const kindAlpha = d.kind === 'flight' ? 185 : 155;
+        const alpha = Math.min(255, Math.round(kindAlpha * opacity * d.fadeFactor * estMult * focusMult));
         return [base[0], base[1], base[2], alpha] as [number, number, number, number];
       },
-      getWidth: (d: MilitaryReplayTrail) => (d.kind === 'flight' ? 2.25 : 2),
+      getWidth: (d) => {
+        const isFocused = focused !== null && d.key === focused;
+        if (isFocused) return 3.0;
+        if (d.originEstimated) return 1.25;
+        return d.kind === 'flight' ? 2.1 : 1.85;
+      },
       widthUnits: 'pixels',
-      widthMinPixels: 1.5,
+      widthMinPixels: 1,
       widthMaxPixels: 3.5,
       capRounded: true,
       jointRounded: true,
       pickable: false,
       updateTriggers: {
         getPath: [replayTick],
+        getColor: [replayTick, focused],
+        getWidth: [focused],
       },
     });
   }
@@ -4543,6 +4691,7 @@ export class DeckGLMap {
 
   private createMilitaryVesselsLayer(vessels: MilitaryVessel[], opacity = 1): IconLayer<MilitaryVessel> {
     const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryVessel>({
       id: 'military-vessels-layer',
       data: vessels,
@@ -4551,7 +4700,12 @@ export class DeckGLMap {
       iconAtlas: MARKER_ICONS.warship,
       iconMapping: { warship: { x: 0, y: 0, width: 32, height: 32, mask: true } },
       getSize: 14,
-      getColor: (d: MilitaryVessel) => getMilitaryCountryColor(d.operatorCountry, d.operator),
+      getColor: (d: MilitaryVessel) => {
+        const c = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        if (!focused) return c;
+        const k = d.mmsi || d.id;
+        return [c[0], c[1], c[2], k === focused ? 255 : 65] as [number, number, number, number];
+      },
       opacity,
       getAngle: (d: MilitaryVessel) => (typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0),
       sizeScale: 1,
@@ -4561,6 +4715,7 @@ export class DeckGLMap {
       updateTriggers: {
         getPosition: [replayTick],
         getAngle: [replayTick],
+        getColor: [focused],
       },
     });
   }
@@ -4586,6 +4741,7 @@ export class DeckGLMap {
 
   private createMilitaryFlightsLayer(flights: MilitaryFlight[], opacity = 1): IconLayer<MilitaryFlight> {
     const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryFlight>({
       id: 'military-flights-layer',
       data: flights,
@@ -4594,7 +4750,12 @@ export class DeckGLMap {
       iconAtlas: MARKER_ICONS.delta,
       iconMapping: { delta: { x: 0, y: 0, width: 32, height: 32, mask: true } },
       getSize: 13,
-      getColor: (d: MilitaryFlight) => getMilitaryCountryColor(d.operatorCountry, d.operator),
+      getColor: (d: MilitaryFlight) => {
+        const c = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        if (!focused) return c;
+        const k = d.hexCode || d.id;
+        return [c[0], c[1], c[2], k === focused ? 255 : 65] as [number, number, number, number];
+      },
       opacity,
       getAngle: (d: MilitaryFlight) => (typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0),
       sizeScale: 1,
@@ -4604,6 +4765,7 @@ export class DeckGLMap {
       updateTriggers: {
         getPosition: [replayTick],
         getAngle: [replayTick],
+        getColor: [focused],
       },
     });
   }
@@ -5971,6 +6133,10 @@ export class DeckGLMap {
     }
 
     if (!info.object) {
+      if (this.focusedMilitaryKey) {
+        this.focusedMilitaryKey = null;
+        this.rafUpdateLayers();
+      }
       // Empty map click → country detection
       if (info.coordinate && this.onCountryClick) {
         const [lon, lat] = info.coordinate as [number, number];
@@ -6181,6 +6347,18 @@ export class DeckGLMap {
         y: info.y,
       });
       return;
+    }
+
+    if (layerId === 'military-flights-layer' && info.object) {
+      const f = info.object as MilitaryFlight;
+      const nextKey = f.hexCode || f.id;
+      this.focusedMilitaryKey = this.focusedMilitaryKey === nextKey ? null : nextKey;
+      this.rafUpdateLayers();
+    } else if (layerId === 'military-vessels-layer' && info.object) {
+      const v = info.object as MilitaryVessel;
+      const nextKey = v.mmsi || v.id;
+      this.focusedMilitaryKey = this.focusedMilitaryKey === nextKey ? null : nextKey;
+      this.rafUpdateLayers();
     }
 
     // Map layer IDs to popup types

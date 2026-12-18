@@ -3,12 +3,15 @@ import type { ReplayTimelineSummary } from '@/components/MapContainer';
 import { t } from '@/services/i18n';
 
 export type ReplayWindowKey = '24h' | '48h' | '7d';
+export type ReplayMilFilter = 'all' | 'air' | 'naval';
 
 export interface ReplayCursorState {
   active: boolean;
   cursorMs: number;
   windowMs: number;
   windowKey: ReplayWindowKey;
+  milFilter: ReplayMilFilter;
+  showProjected: boolean;
 }
 
 const WINDOW_MS_MAP: Record<ReplayWindowKey, number> = {
@@ -17,18 +20,23 @@ const WINDOW_MS_MAP: Record<ReplayWindowKey, number> = {
   '7d': 7 * 24 * 60 * 60 * 1000,
 };
 
-const SPEED_OPTIONS = [1, 4, 12, 36] as const;
+const SPEED_OPTIONS = [0.25, 0.5, 1, 4, 12, 36] as const;
 const SLIDER_MAX = 1000;
+const UI_REFRESH_INTERVAL_MS = 120;
 
 export class PlaybackControl {
   private element: HTMLElement;
   private isPlaybackMode = false;
   private isPlaying = false;
   private windowKey: ReplayWindowKey = '24h';
-  private speedIndex = 1; // default 4x
+  private milFilter: ReplayMilFilter = 'all';
+  private showProjected = false;
+  private speedIndex = 2; // default 1x
   private anchorEndMs = Date.now();
   private cursorMs = Date.now();
-  private playTimerId: ReturnType<typeof setInterval> | null = null;
+  private playRafId: number | null = null;
+  private lastRafTs = 0;
+  private lastUiRefreshTs = 0;
 
   private timestamps: number[] = [];
   private lastRestoredSnapshotTs: number | null = null;
@@ -63,13 +71,21 @@ export class PlaybackControl {
             <div class="playback-offset">Now</div>
           </div>
           <div class="playback-layer-stats"></div>
+          <div class="playback-filter-row" role="group" aria-label="Military replay filters">
+            <div class="playback-filter-group">
+              <button type="button" class="playback-filter-btn active" data-mil-filter="all" title="Show all military contacts">All</button>
+              <button type="button" class="playback-filter-btn" data-mil-filter="air" title="Show military aircraft only">Air</button>
+              <button type="button" class="playback-filter-btn" data-mil-filter="naval" title="Show naval vessels only">Naval</button>
+            </div>
+            <button type="button" class="playback-proj-btn" title="Show estimated/back-projected straight trails when only one observation exists">Projected</button>
+          </div>
         </div>
         <div class="playback-controls">
           <button type="button" class="playback-btn" data-action="start" title="Jump to start of window">⏮</button>
           <button type="button" class="playback-btn" data-action="prev" title="Step backward">◀</button>
           <button type="button" class="playback-btn playback-play-btn" data-action="play-pause" title="Play / Pause replay">▶</button>
           <button type="button" class="playback-btn" data-action="next" title="Step forward">▶|</button>
-          <button type="button" class="playback-btn playback-speed-btn" data-action="speed" title="Cycle playback speed">4x</button>
+          <button type="button" class="playback-btn playback-speed-btn" data-action="speed" title="Cycle playback speed">1x</button>
           <button type="button" class="playback-btn playback-live active" data-action="live">${t('components.playback.live')}</button>
         </div>
       </div>
@@ -141,6 +157,25 @@ export class PlaybackControl {
       });
     });
 
+    this.element.querySelectorAll<HTMLButtonElement>('.playback-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const filter = btn.dataset.milFilter as ReplayMilFilter | undefined;
+        if (!filter || filter === this.milFilter) return;
+        this.milFilter = filter;
+        this.element.querySelectorAll<HTMLButtonElement>('.playback-filter-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.milFilter === filter);
+        });
+        if (this.isPlaybackMode) this.emitTimelineState();
+      });
+    });
+
+    const projBtn = this.element.querySelector<HTMLButtonElement>('.playback-proj-btn');
+    projBtn?.addEventListener('click', () => {
+      this.showProjected = !this.showProjected;
+      projBtn.classList.toggle('active', this.showProjected);
+      if (this.isPlaybackMode) this.emitTimelineState();
+    });
+
     this.element.querySelectorAll<HTMLButtonElement>('.playback-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const action = btn.dataset.action;
@@ -177,7 +212,7 @@ export class PlaybackControl {
     }
   }
 
-  private seekToTimestamp(targetMs: number): void {
+  private seekToTimestamp(targetMs: number, refreshUi = true): void {
     const start = this.windowStartMs;
     const end = this.anchorEndMs;
     const clamped = Math.max(start, Math.min(end, Math.round(targetMs)));
@@ -190,8 +225,10 @@ export class PlaybackControl {
     this.cursorMs = clamped;
     this.isPlaybackMode = true;
     this.syncSliderFromCursor();
-    this.updateTimeDisplay();
-    this.renderSparklineAndStats();
+    if (refreshUi) {
+      this.updateTimeDisplay();
+      this.renderSparklineAndStats();
+    }
     this.emitTimelineState();
     void this.syncNearestSnapshot(clamped);
 
@@ -206,6 +243,8 @@ export class PlaybackControl {
       cursorMs: this.cursorMs,
       windowMs: this.windowMs,
       windowKey: this.windowKey,
+      milFilter: this.milFilter,
+      showProjected: this.showProjected,
     });
   }
 
@@ -247,30 +286,45 @@ export class PlaybackControl {
       this.seekToTimestamp(this.windowStartMs);
     }
     this.isPlaying = true;
+    this.lastRafTs = 0;
+    this.lastUiRefreshTs = 0;
     this.updatePlayButton();
 
-    const tickMs = 200;
-    this.playTimerId = setInterval(() => {
+    const step = (now: number): void => {
       if (!this.isPlaying) return;
-      const speedMult = SPEED_OPTIONS[this.speedIndex] ?? 4;
-      // At 1x: advances 15 minutes of replay time per second (full 24h in ~96s; at 4x in ~24s; at 12x in ~8s)
+      if (this.lastRafTs === 0) {
+        this.lastRafTs = now;
+        this.playRafId = requestAnimationFrame(step);
+        return;
+      }
+      const dtSec = Math.min(0.1, Math.max(0, (now - this.lastRafTs) / 1000));
+      this.lastRafTs = now;
+
+      const speedMult = SPEED_OPTIONS[this.speedIndex] ?? 1;
+      // At 1x: advances 15 minutes of replay time per second (full 24h in ~96s; at 0.25x in ~6.4m; at 4x in ~24s)
       const scaleFactor = this.windowKey === '7d' ? 3 : this.windowKey === '48h' ? 1.5 : 1;
-      const advanceMs = speedMult * 15 * 60 * 1000 * scaleFactor * (tickMs / 1000);
+      const advanceMs = speedMult * 15 * 60 * 1000 * scaleFactor * dtSec;
       const nextMs = this.cursorMs + advanceMs;
       if (nextMs >= this.anchorEndMs) {
         this.stopAutoPlay();
         this.goLive();
         return;
       }
-      this.seekToTimestamp(nextMs);
-    }, tickMs);
+      const shouldRefreshUi = now - this.lastUiRefreshTs >= UI_REFRESH_INTERVAL_MS;
+      if (shouldRefreshUi) this.lastUiRefreshTs = now;
+      this.seekToTimestamp(nextMs, shouldRefreshUi);
+      this.playRafId = requestAnimationFrame(step);
+    };
+
+    this.playRafId = requestAnimationFrame(step);
   }
 
   private stopAutoPlay(): void {
-    if (this.playTimerId !== null) {
-      clearInterval(this.playTimerId);
-      this.playTimerId = null;
+    if (this.playRafId !== null) {
+      cancelAnimationFrame(this.playRafId);
+      this.playRafId = null;
     }
+    this.lastRafTs = 0;
     this.isPlaying = false;
     this.updatePlayButton();
   }
