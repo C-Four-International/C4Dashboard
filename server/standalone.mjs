@@ -15,6 +15,7 @@
  *   Or: npm start
  */
 
+import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -62,6 +63,11 @@ try {
       break;
     }
   }
+} catch {}
+
+// Prefer IPv4 by default so OVH/datacenter IPv6 subnets don't trigger upstream geo-blocks (e.g. Gemini HTTP 400)
+try {
+  dns.setDefaultResultOrder(process.env.DNS_RESULT_ORDER || 'ipv4first');
 } catch {}
 
 // ── Environment Configuration ───────────────────────────────────────────────

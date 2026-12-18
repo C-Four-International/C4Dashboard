@@ -8,7 +8,22 @@
 
 export const UPSTREAM_TIMEOUT_MS = 55_000;
 export const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+declare const process: { env: Record<string, string | undefined> };
+export const DEFAULT_GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com';
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+export function getGeminiApiBaseUrl(): string {
+  const custom = process.env.GEMINI_API_BASE_URL?.trim();
+  return (custom || DEFAULT_GEMINI_API_BASE_URL).replace(/\/+$/, '');
+}
+
+export function getGeminiOpenAiUrl(): string {
+  return `${getGeminiApiBaseUrl()}/v1beta/openai/chat/completions`;
+}
+
+export function getGeminiModel(): string {
+  return process.env.GEMINI_MODEL?.trim() || GEMINI_MODEL;
+}
 
 // ========================================================================
 // Tier-1 country definitions (used by risk-scores + country-intel-brief)

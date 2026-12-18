@@ -164,9 +164,11 @@ export function getProviderCredentials(provider: string): ProviderCredentials | 
   if (provider === 'gemini') {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return null;
+    const baseUrl = (process.env.GEMINI_API_BASE_URL?.trim() || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+    const model = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
     return {
-      apiUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-      model: 'gemini-3.5-flash-lite',
+      apiUrl: `${baseUrl}/v1beta/openai/chat/completions`,
+      model,
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
@@ -179,12 +181,12 @@ export function getProviderCredentials(provider: string): ProviderCredentials | 
     if (!apiKey) return null;
     return {
       apiUrl: 'https://openrouter.ai/api/v1/chat/completions',
-      model: 'openrouter/free',
+      model: process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://worldmonitor.app',
-        'X-Title': 'WorldMonitor',
+        'HTTP-Referer': 'https://www.c4dash.org',
+        'X-Title': 'C4 Monitoring Dashboard',
       },
     };
   }

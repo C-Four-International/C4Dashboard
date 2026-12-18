@@ -9,7 +9,7 @@ import type {
 } from '../../../../src/generated/server/worldmonitor/intelligence/v1/service_server';
 
 import { cachedFetchJson } from '../../../_shared/redis';
-import { UPSTREAM_TIMEOUT_MS, GEMINI_API_URL, GEMINI_MODEL, hashString } from './_shared';
+import { UPSTREAM_TIMEOUT_MS, getGeminiOpenAiUrl, getGeminiModel, hashString } from './_shared';
 import { CHROME_UA } from '../../../_shared/constants';
 
 // ========================================================================
@@ -66,11 +66,11 @@ Focus: geopolitical events, conflicts, disasters, diplomacy. Classify by real-wo
 
 Return: {"level":"...","category":"..."}`;
 
-        const resp = await fetch(GEMINI_API_URL, {
+        const resp = await fetch(getGeminiOpenAiUrl(), {
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'User-Agent': CHROME_UA },
           body: JSON.stringify({
-            model: GEMINI_MODEL,
+            model: getGeminiModel(),
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: title },

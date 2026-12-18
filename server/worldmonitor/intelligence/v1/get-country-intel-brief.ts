@@ -7,7 +7,7 @@ import type {
 } from '../../../../src/generated/server/worldmonitor/intelligence/v1/service_server';
 
 import { cachedFetchJson, checkRateLimit } from '../../../_shared/redis';
-import { UPSTREAM_TIMEOUT_MS, TIER1_COUNTRIES } from './_shared';
+import { UPSTREAM_TIMEOUT_MS, TIER1_COUNTRIES, getGeminiApiBaseUrl, getGeminiModel } from './_shared';
 import { XMLParser } from 'fast-xml-parser';
 
 // ========================================================================
@@ -97,8 +97,10 @@ export async function getCountryIntelBrief(
   };
 
   const geminiApiKey = process.env.GEMINI_API_KEY;
-  if (!geminiApiKey) {
-    console.error('[CountryIntelBrief] Missing GEMINI_API_KEY in environment variables');
+  const openRouterApiKey = process.env.OPENROUTER_API_KEY;
+  const ollamaBaseUrl = process.env.OLLAMA_API_URL;
+  if (!geminiApiKey && !openRouterApiKey && !ollamaBaseUrl) {
+    console.error('[CountryIntelBrief] Missing GEMINI_API_KEY, OPENROUTER_API_KEY, and OLLAMA_API_URL in environment variables');
     return empty;
   }
 
@@ -145,60 +147,154 @@ Rules:
 - Use plain language, not jargon
 - STRICT REQUIREMENT: You are strictly prohibited from including any code blocks, programming code, or technical markdown formatting (like \`\`\`) in your response. The briefing must be written entirely in natural language.`;
 
+  const geminiModel = getGeminiModel();
   let debugError = '';
 
   const result = await cachedFetchJson<GetCountryIntelBriefResponse | null>(cacheKey, INTEL_CACHE_TTL, async () => {
-    try {
-      const [braveContext, rssContext] = await Promise.all([
-        fetchBraveNewsContext(countryName),
-        fetchRssNewsContext(countryName)
-      ]);
-      const recentNewsContext = `[Brave Web Search Results]\n${braveContext}\n\n[Google News RSS Feed]\n${rssContext || 'No RSS data available.'}`;
+    const [braveContext, rssContext] = await Promise.all([
+      fetchBraveNewsContext(countryName),
+      fetchRssNewsContext(countryName)
+    ]);
+    const recentNewsContext = `[Brave Web Search Results]\n${braveContext}\n\n[Google News RSS Feed]\n${rssContext || 'No RSS data available.'}`;
+    const userPrompt = `### Target Country ###\n${countryName} (${req.countryCode})\n\n### Recent Verified News ###\n${recentNewsContext}`;
 
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiApiKey}`;
-      const resp = await fetch(geminiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemPrompt }]
+    // 1. Primary: Gemini API (supports GEMINI_API_BASE_URL for proxy / Cloudflare AI Gateway)
+    if (geminiApiKey) {
+      try {
+        const geminiUrl = `${getGeminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${geminiApiKey}`;
+        const resp = await fetch(geminiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
           },
-          contents: [{
-            role: 'user',
-            parts: [{ text: `### Target Country ###\n${countryName} (${req.countryCode})\n\n### Recent Verified News ###\n${recentNewsContext}` }]
-          }],
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 8192,
-            topP: 0.8
-          }
-        }),
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      });
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemPrompt }]
+            },
+            contents: [{
+              role: 'user',
+              parts: [{ text: userPrompt }]
+            }],
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 8192,
+              topP: 0.8
+            }
+          }),
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
 
-      if (resp.ok) {
-        const data = (await resp.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-        const brief = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-        if (brief) {
-          return {
-            countryCode: req.countryCode,
-            countryName,
-            brief,
-            model: 'gemini-3.5-flash-lite',
-            generatedAt: Date.now(),
-          };
+        if (resp.ok) {
+          const data = (await resp.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+          const brief = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+          if (brief) {
+            return {
+              countryCode: req.countryCode,
+              countryName,
+              brief,
+              model: geminiModel,
+              generatedAt: Date.now(),
+            };
+          }
+          debugError = `Gemini returned empty brief`;
+        } else {
+          const errText = await resp.text();
+          console.error('[CountryIntelBrief] Gemini API HTTP Error:', resp.status, errText);
+          debugError = `HTTP ${resp.status}: ${errText}`;
         }
-        debugError = `No brief returned. API Data: ${JSON.stringify(data)}`;
-      } else {
-        const errText = await resp.text();
-        console.error('[CountryIntelBrief] Gemini API HTTP Error:', resp.status, errText);
-        debugError = `HTTP ${resp.status}: ${errText}`;
+      } catch (err: any) {
+        console.error('[CountryIntelBrief] Gemini API error:', err);
+        debugError = `Fetch Exception: ${err.message}`;
       }
-    } catch (err: any) {
-      console.error('[CountryIntelBrief] Gemini API debug error:', err);
-      debugError = `Fetch Exception: ${err.message}`;
+    }
+
+    // 2. Fallback: OpenRouter (immune to Gemini regional/VPS IP geo-blocks)
+    if (openRouterApiKey) {
+      try {
+        const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free';
+        const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${openRouterApiKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'https://www.c4dash.org',
+            'X-Title': 'C4 Monitoring Dashboard',
+          },
+          body: JSON.stringify({
+            model: openRouterModel,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature: 0.7,
+            max_tokens: 1200,
+          }),
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
+
+        if (resp.ok) {
+          const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const brief = data.choices?.[0]?.message?.content?.trim() || '';
+          if (brief) {
+            debugError = '';
+            return {
+              countryCode: req.countryCode,
+              countryName,
+              brief,
+              model: openRouterModel,
+              generatedAt: Date.now(),
+            };
+          }
+        } else {
+          const errText = await resp.text();
+          console.error('[CountryIntelBrief] OpenRouter fallback HTTP Error:', resp.status, errText);
+          debugError = debugError || `OpenRouter HTTP ${resp.status}: ${errText}`;
+        }
+      } catch (err: any) {
+        console.error('[CountryIntelBrief] OpenRouter fallback error:', err);
+        debugError = debugError || `OpenRouter Exception: ${err.message}`;
+      }
+    }
+
+    // 3. Fallback: Ollama (if configured)
+    if (ollamaBaseUrl) {
+      try {
+        const ollamaModel = process.env.OLLAMA_MODEL?.trim() || 'llama3.1:8b';
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (process.env.OLLAMA_API_KEY) {
+          headers['Authorization'] = `Bearer ${process.env.OLLAMA_API_KEY}`;
+        }
+        const resp = await fetch(new URL('/v1/chat/completions', ollamaBaseUrl).toString(), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: ollamaModel,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature: 0.7,
+            max_tokens: 1200,
+          }),
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const brief = data.choices?.[0]?.message?.content?.trim() || '';
+          if (brief) {
+            debugError = '';
+            return {
+              countryCode: req.countryCode,
+              countryName,
+              brief,
+              model: ollamaModel,
+              generatedAt: Date.now(),
+            };
+          }
+        }
+      } catch (err: any) {
+        console.error('[CountryIntelBrief] Ollama fallback error:', err);
+      }
     }
 
     return null;
@@ -209,7 +305,7 @@ Rules:
       countryCode: req.countryCode,
       countryName,
       brief: `DEBUG AI ERROR: ${debugError}`,
-      model: 'gemini-3.5-flash-lite',
+      model: geminiModel,
       generatedAt: Date.now(),
     };
   }
