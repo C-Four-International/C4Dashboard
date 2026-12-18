@@ -613,8 +613,8 @@ export class DeckGLMap {
     clusters: AQIClusterData[];
     stations: AQIStation[];
   } = { source: null, scZoom: -1, bboxKey: '', clusters: [], stations: [] };
-  private gpsJammingData: import('@/services/gps-jamming').GpsJammingPoint[] = [];
-  private gpsJammingLayerDataRef: import('@/services/gps-jamming').GpsJammingPoint[] | null = null;
+  private gpsJammingData: import('@/services/gps-jamming').GpsJammingCell[] = [];
+  private gpsJammingLayerDataRef: import('@/services/gps-jamming').GpsJammingCell[] | null = null;
   private gpsJammingFetchPending: boolean = false;
   private scaleControlEl: HTMLButtonElement | null = null;
   private scaleLabelEl: HTMLElement | null = null;
@@ -2464,7 +2464,7 @@ export class DeckGLMap {
     if (mapLayers.gpsJamming && this.gpsJammingData.length > 0) {
       layers.push(this.createGpsJammingLayer());
     } else if (!mapLayers.gpsJamming) {
-      this.layerCache.delete('gps-jamming-heatmap-layer');
+      this.layerCache.delete('gps-jamming-hex-layer');
       this.gpsJammingLayerDataRef = null;
     }
 
@@ -3165,29 +3165,39 @@ export class DeckGLMap {
     }
   }
 
-  private createGpsJammingLayer(): HeatmapLayer {
-    const cacheKey = 'gps-jamming-heatmap-layer';
-    const cached = this.layerCache.get(cacheKey) as HeatmapLayer | undefined;
+  private createGpsJammingLayer(): PolygonLayer<import('@/services/gps-jamming').GpsJammingCell> {
+    const cacheKey = 'gps-jamming-hex-layer';
+    const cached = this.layerCache.get(cacheKey) as PolygonLayer<import('@/services/gps-jamming').GpsJammingCell> | undefined;
     if (cached && this.gpsJammingLayerDataRef === this.gpsJammingData) {
       return cached;
     }
 
-    const layer = new HeatmapLayer<import('@/services/gps-jamming').GpsJammingPoint>({
+    const layer = new PolygonLayer<import('@/services/gps-jamming').GpsJammingCell>({
       id: cacheKey,
       data: this.gpsJammingData,
-      getPosition: d => [d[0], d[1]],
-      getWeight: d => d[2],
-      radiusPixels: 60,
-      intensity: 4,
-      threshold: 0.01,
-      colorRange: [
-        [255, 255, 178],
-        [254, 204, 92],
-        [253, 141, 60],
-        [240, 59, 32],
-        [189, 0, 38]
-      ],
-      pickable: false
+      getPolygon: (d) => d.polygon,
+      filled: true,
+      stroked: true,
+      lineWidthMinPixels: 1.25,
+      lineWidthMaxPixels: 2.5,
+      getFillColor: (d) => {
+        if (d.severity === 'high') {
+          const boost = Math.min(45, Math.round(d.ratio * 60));
+          return [220, 38, 38, 105 + boost] as [number, number, number, number];
+        }
+        if (d.severity === 'moderate') {
+          return [245, 158, 11, 95] as [number, number, number, number];
+        }
+        return [250, 204, 21, 55] as [number, number, number, number];
+      },
+      getLineColor: (d) => {
+        if (d.severity === 'high') return [248, 113, 113, 225] as [number, number, number, number];
+        if (d.severity === 'moderate') return [251, 191, 36, 205] as [number, number, number, number];
+        return [250, 204, 21, 145] as [number, number, number, number];
+      },
+      pickable: true,
+      autoHighlight: true,
+      highlightColor: [255, 255, 255, 55],
     });
 
     this.layerCache.set(cacheKey, layer);
@@ -5498,6 +5508,23 @@ export class DeckGLMap {
       case 'alert-status-layer':
         if (!obj.properties) return null;
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.properties.alertName)}</strong><br/>${text(obj.properties.alertStatusText)}<div style="opacity:0.7;font-size:10px;margin-top:2px;">Click for alert reason</div></div>` };
+      case 'gps-jamming-hex-layer': {
+        const cell = obj as import('@/services/gps-jamming').GpsJammingCell;
+        const pct = Math.round(cell.ratio * 100);
+        const sevLabel = cell.severity === 'high'
+          ? 'SEVERE GNSS JAMMING'
+          : cell.severity === 'moderate'
+            ? 'MODERATE INTERFERENCE'
+            : 'LOW INTERFERENCE';
+        const sevColor = cell.severity === 'high' ? '#f87171' : cell.severity === 'moderate' ? '#fbbf24' : '#fde047';
+        const sigParts: string[] = [];
+        if (cell.avgNic !== null) sigParts.push(`Avg NIC ${cell.avgNic}`);
+        if (cell.avgNacp !== null) sigParts.push(`Avg NACp ${cell.avgNacp}`);
+        if (cell.mlatFallback > 0) sigParts.push(`${cell.mlatFallback} MLAT GPS-loss`);
+        return {
+          html: `<div class="deckgl-tooltip"><strong style="color:${sevColor}">${sevLabel}</strong><br/>${text(cell.region)}<br/><strong>${cell.bad} / ${cell.total}</strong> airborne aircraft degraded (${pct}%)${sigParts.length ? `<br/><span style="font-size:10px;color:var(--text-dim, #94a3b8)">${text(sigParts.join(' · '))}</span>` : ''}<br/><span style="font-size:10px;opacity:0.7">Airborne ADS-B (NIC &lt; 7 / NACp &lt; 8) · 60m rolling</span></div>`,
+        };
+      }
       case 'hotspots-layer':
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${text(obj.subtext)}</div>` };
       case 'earthquakes-layer':
@@ -7866,19 +7893,19 @@ export class DeckGLMap {
       pushCat('maritime', 'Maritime / AIS Activity', '#06b6d4', items);
     }
 
-    // GPS Jamming
+    // GPS Jamming (hexagonal cell grid)
     if (include(layers.gpsJamming) && this.gpsJammingData.length > 0) {
       const items: AoiInspectionItem[] = [];
-      for (let i = 0; i < this.gpsJammingData.length; i++) {
-        const pt = this.gpsJammingData[i]!;
-        if (isPointInAoi(pt[0], pt[1], aoi)) {
+      for (const cell of this.gpsJammingData) {
+        if (isPointInAoi(cell.lon, cell.lat, aoi)) {
+          const pct = Math.round(cell.ratio * 100);
           items.push({
-            id: `gps-${i}`,
-            name: `GPS Interference Cell`,
-            detail: `Intensity ${Math.round((pt[2] ?? 0.5) * 100)}%`,
-            lat: pt[1],
-            lon: pt[0],
-            severity: (pt[2] ?? 0) > 0.7 ? 'high' : 'medium',
+            id: cell.id,
+            name: `GNSS Interference · ${cell.region}`,
+            detail: `${cell.bad}/${cell.total} airborne aircraft degraded (${pct}%)`,
+            lat: cell.lat,
+            lon: cell.lon,
+            severity: cell.severity === 'high' ? 'high' : cell.severity === 'moderate' ? 'medium' : 'info',
           });
         }
       }
@@ -10145,13 +10172,13 @@ export class DeckGLMap {
           items: [
             {
               shape: shapes.heatmap(),
-              badge: 'Heatmap',
+              badge: 'Hex Grid',
               name: t('components.deckgl.layers.gpsJamming') || 'GPS Jamming',
-              desc: 'Real-time satellite navigation interference and aircraft GPS/GNSS signal degradation detected via crowdsourced flight telemetry.',
+              desc: 'Hexagonal cell grid showing the share of airborne ADS-B aircraft reporting degraded GNSS accuracy (NIC < 7 or NACp < 8) over a 60-minute rolling window.',
               subswatches: [
-                { color: '#bd0026', label: 'Severe (≥10%)' },
-                { color: '#fd8d3c', label: 'Moderate (2-10%)' },
-                { color: '#ffffb2', label: 'Low (<2%)' },
+                { color: '#dc2626', label: 'Severe (≥10%)' },
+                { color: '#f59e0b', label: 'Moderate (2-10%)' },
+                { color: '#facc15', label: 'Low (<2%)' },
               ],
             },
             {

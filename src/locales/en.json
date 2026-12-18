@@ -959,7 +959,7 @@
           "weatherRadarDesc": "Live high-resolution precipitation radar mosaic, storm cells, and cloud reflectivity. [Cache: 10 mins]",
           "waterTemperatureDesc": "Global ultra-high resolution sea surface temperature analysis from NASA GHRSST (MUR L4). [Cache: 24 hours]",
           "bgpAnomaliesDesc": "BGP routing leaks, origin hijacks, and suspicious traffic redirection detected via Cloudflare Radar. [Cache: 15 mins]",
-          "gpsJammingDesc": "GNSS/GPS jamming and navigation signal interference heatmaps derived from commercial aircraft ADS-B reports (NIC/NACp). [Cache: 6 hours]",
+          "gpsJammingDesc": "Hexagonal GNSS/GPS jamming grid showing the percentage of airborne ADS-B aircraft with degraded navigation integrity (NIC < 7 or NACp < 8) over a 60-minute rolling window.",
           "agriculturalStressGroupDesc": "Satellite agricultural monitoring via UN FAO ASIS (ASI: Drought land %, DI: Drought severity, VCI: Vegetation health). [Cache: 24 hours / 10-day satellite cycle]",
           "agriculturalStressASIDesc": "FAO ASIS Agricultural Stress Index estimating the percentage of arable land affected by severe drought. [Cache: 24 hours / 10-day satellite cycle]",
           "agriculturalStressDIDesc": "FAO ASIS Drought Intensity indicator measuring seasonal agricultural drought severity. [Cache: 24 hours / 10-day satellite cycle]",

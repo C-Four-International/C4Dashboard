@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import gpsJammingHandler, { __resetGpsJammingCacheForTest } from '../api/gps-jamming.js';
+import gpsJammingHandler, {
+  __resetGpsJammingCacheForTest,
+  classifyAircraftGnss,
+  GPS_JAMMING_REGIONS,
+  latLonToHex,
+} from '../api/gps-jamming.js';
 import asisHandler, { __resetAsisCacheForTest } from '../api/asis.js';
 import {
   computeGeographicEdgeFade,
@@ -15,7 +20,7 @@ import {
 
 const originalFetch = globalThis.fetch;
 
-describe('GPS Jamming API optimization', () => {
+describe('GPS Jamming API optimization & hex-grid accuracy', () => {
   beforeEach(() => {
     __resetGpsJammingCacheForTest();
   });
@@ -24,18 +29,51 @@ describe('GPS Jamming API optimization', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('uses api.adsb.lol primary, compacts coordinates, deduplicates hex, and supports 304 ETag', async () => {
+  it('excludes healthy NACp=8/NIC=8 flights, grounded aircraft, and non-ADS-B MLAT tracks while keeping real jamming', () => {
+    // Healthy ADS-B v0/v2 airliners (NIC=8, NACp=8 is normal GPS, NOT jammed)
+    assert.deepEqual(
+      classifyAircraftGnss({ hex: 'kal955', type: 'adsb_icao', lat: 37.5, lon: 127.0, alt_baro: 25000, nic: 8, nac_p: 8 }),
+      { degraded: false, severe: false, mlatFallback: false, nic: 8, nacp: 8 },
+    );
+    // Transponder with NIC=0 (unpopulated) but healthy NACp=9 (<30m) is NOT jammed
+    assert.deepEqual(
+      classifyAircraftGnss({ hex: 'oknic0', type: 'adsb_icao', lat: 40.8, lon: 38.8, alt_baro: 35000, nic: 0, nac_p: 9 }),
+      { degraded: false, severe: false, mlatFallback: false, nic: 0, nacp: 9 },
+    );
+    // Grounded aircraft & low-altitude ground vehicles excluded completely
+    assert.equal(classifyAircraftGnss({ hex: 'gnd1', type: 'adsb_icao', lat: 37.5, lon: 127.0, alt_baro: 'ground', nic: 0, nac_p: 0 }), null);
+    assert.equal(classifyAircraftGnss({ hex: 'gnd2', type: 'adsb_icao', lat: 37.5, lon: 127.0, alt_baro: 250, nic: 0, nac_p: 0 }), null);
+    assert.equal(classifyAircraftGnss({ hex: 'tug1', type: 'adsb_icao', lat: 37.5, lon: 127.0, alt_baro: 1000, category: 'C2', nic: 0, nac_p: 0 }), null);
+    // Pure Mode-S MLAT without ADS-B NACp excluded
+    assert.equal(classifyAircraftGnss({ hex: 'mlat1', type: 'mlat', lat: 55.0, lon: 21.0, alt_baro: 36000, nic: 0, version: 2 }), null);
+    // ADS-B v2 airliner forced onto MLAT with explicit nic=0 & nac_p=0 counted as severe GPS-loss fallback
+    assert.deepEqual(
+      classifyAircraftGnss({ hex: 'wmt791', type: 'mlat', lat: 55.0, lon: 21.0, alt_baro: 38000, nic: 0, nac_p: 0, version: 2 }),
+      { degraded: true, severe: true, mlatFallback: true, nic: 0, nacp: 0 },
+    );
+    // Genuine airborne ADS-B jamming (NIC < 7 or NACp < 8)
+    assert.deepEqual(
+      classifyAircraftGnss({ hex: 'thy097', type: 'adsb_icao', lat: 33.5, lon: 35.0, alt_baro: 32000, nic: 0, nac_p: 0 }),
+      { degraded: true, severe: true, mlatFallback: false, nic: 0, nacp: 0 },
+    );
+  });
+
+  it('aggregates hex-cell ratios from api.adsb.lol primary, deduplicates hex, and supports 304 ETag', async () => {
     const calledUrls = [];
     globalThis.fetch = async (url) => {
       calledUrls.push(String(url));
       return new Response(
         JSON.stringify({
           ac: [
-            { hex: 'abc123', lat: 33.123456, lon: 35.987654, nic: 0, nac_p: 0 },
+            { hex: 'abc123', type: 'adsb_icao', lat: 33.123456, lon: 35.987654, alt_baro: 32000, nic: 0, nac_p: 0 },
+            { hex: 'abc124', type: 'adsb_icao', lat: 33.13, lon: 35.99, alt_baro: 34000, nic: 2, nac_p: 3 },
             // Duplicate hex from overlapping region should be deduplicated
-            { hex: 'abc123', lat: 33.123456, lon: 35.987654, nic: 0, nac_p: 0 },
-            // Healthy GPS aircraft should be excluded
-            { hex: 'good01', lat: 33.5, lon: 35.5, nic: 9, nac_p: 10 },
+            { hex: 'abc123', type: 'adsb_icao', lat: 33.123456, lon: 35.987654, alt_baro: 32000, nic: 0, nac_p: 0 },
+            // Healthy GPS aircraft in same hex cell contributes to denominator (total=4, bad=2 => 50%)
+            { hex: 'good01', type: 'adsb_icao', lat: 33.14, lon: 35.98, alt_baro: 35000, nic: 8, nac_p: 8 },
+            { hex: 'good02', type: 'adsb_icao', lat: 33.11, lon: 35.97, alt_baro: 36000, nic: 9, nac_p: 10 },
+            // Grounded aircraft should be ignored entirely
+            { hex: 'gnd01', type: 'adsb_icao', lat: 33.12, lon: 35.98, alt_baro: 'ground', nic: 0, nac_p: 0 },
           ],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -49,20 +87,26 @@ describe('GPS Jamming API optimization', () => {
     const etag = res1.headers.get('ETag');
     assert.ok(etag, 'Response should include ETag');
 
-    // All 4 regional calls should go to api.adsb.lol primary
-    assert.equal(calledUrls.length, 4);
+    assert.equal(calledUrls.length, GPS_JAMMING_REGIONS.length);
     assert.ok(calledUrls.every((u) => u.startsWith('https://api.adsb.lol/')));
 
-    const points = await res1.json();
-    assert.equal(points.length, 1);
-    assert.deepEqual(points[0], [35.988, 33.123, 1]);
+    const payload = await res1.json();
+    assert.equal(payload.version, 2);
+    assert.equal(payload.totalAircraftSampled, 4);
+    assert.equal(payload.cells.length, 1);
+    const cell = payload.cells[0];
+    assert.equal(cell.bad, 2);
+    assert.equal(cell.total, 4);
+    assert.equal(cell.ratio, 0.5);
+    assert.equal(cell.severity, 'high');
+    assert.equal(cell.id, latLonToHex(33.123456, 35.987654).key);
 
     // Second request hits cache without calling upstream
     const req2 = new Request('https://c4dash.org/api/gps-jamming', { method: 'GET' });
     const res2 = await gpsJammingHandler(req2);
     assert.equal(res2.status, 200);
     assert.equal(res2.headers.get('X-Cache'), 'HIT');
-    assert.equal(calledUrls.length, 4);
+    assert.equal(calledUrls.length, GPS_JAMMING_REGIONS.length);
 
     // Conditional request with matching ETag returns 304
     const req3 = new Request('https://c4dash.org/api/gps-jamming', {
@@ -77,9 +121,9 @@ describe('GPS Jamming API optimization', () => {
     let fetchCount = 0;
     globalThis.fetch = async () => {
       fetchCount++;
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 15));
       return new Response(
-        JSON.stringify({ ac: [{ hex: `hex-${fetchCount}`, lat: 47.2, lon: 32.1, nic: 2, nac_p: 2 }] }),
+        JSON.stringify({ ac: [{ hex: `hex-${fetchCount}`, type: 'adsb_icao', lat: 43.5, lon: 29.0, alt_baro: 31000, nic: 2, nac_p: 2 }] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     };
@@ -91,8 +135,7 @@ describe('GPS Jamming API optimization', () => {
     ]);
 
     assert.ok(responses.every((r) => r.status === 200));
-    // Only 1 batch of 4 regional requests for 3 concurrent clients
-    assert.equal(fetchCount, 4);
+    assert.equal(fetchCount, GPS_JAMMING_REGIONS.length);
   });
 
   it('falls back to opendata.adsb.fi when api.adsb.lol fails', async () => {
@@ -104,15 +147,15 @@ describe('GPS Jamming API optimization', () => {
         return new Response('Upstream error', { status: 503 });
       }
       return new Response(
-        JSON.stringify({ aircraft: [{ hex: 'fb001', lat: 55.1, lon: 21.2, nic: 1, nac_p: 3 }] }),
+        JSON.stringify({ aircraft: [{ hex: 'fb001', type: 'adsb_icao', lat: 55.1, lon: 21.2, alt_baro: 33000, nic: 1, nac_p: 3 }] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     };
 
     const res = await gpsJammingHandler(new Request('https://c4dash.org/api/gps-jamming'));
     assert.equal(res.status, 200);
-    const points = await res.json();
-    assert.equal(points.length, 1);
+    const payload = await res.json();
+    assert.equal(payload.cells.length, 1);
     assert.ok(calledHosts.includes('api.adsb.lol'));
     assert.ok(calledHosts.includes('opendata.adsb.fi'));
   });
@@ -286,6 +329,7 @@ describe('DeckGLMap layer optimization wiring', () => {
     assert.ok(src.includes('prewarmAsisOverviewTiles'), 'DeckGLMap should prewarm z=1 overview tiles');
     assert.ok(src.includes('ASIS_COVERAGE_MIN_LAT'), 'DeckGLMap should constrain ASIS extent to exact FAO coverage');
     assert.ok(src.includes('getCachedGpsJammingData'), 'DeckGLMap should hydrate GPS jamming synchronously from snapshot');
-    assert.ok(src.includes('gpsJammingLayerDataRef'), 'DeckGLMap should memoize GPS jamming HeatmapLayer across frames');
+    assert.ok(src.includes('gpsJammingLayerDataRef'), 'DeckGLMap should memoize GPS jamming hex grid PolygonLayer across frames');
+    assert.ok(src.includes("'gps-jamming-hex-layer'"), 'DeckGLMap should render pickable GPS jamming hex cells');
   });
 });
