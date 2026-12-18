@@ -286,6 +286,33 @@ export function disableAnalytics(): void {
   } catch { /* ignore storage errors */ }
 }
 
+const GA4_DEBUG_STORAGE_KEY = 'wm-ga-debug';
+
+function resolveInitialGA4DebugMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('ga_debug');
+    if (param === '1' || param === 'true') {
+      sessionStorage.setItem(GA4_DEBUG_STORAGE_KEY, '1');
+      return true;
+    }
+    if (param === '0' || param === 'false') {
+      sessionStorage.removeItem(GA4_DEBUG_STORAGE_KEY);
+      return false;
+    }
+    if (sessionStorage.getItem(GA4_DEBUG_STORAGE_KEY) === '1') {
+      return true;
+    }
+  } catch { /* ignore storage/URL errors */ }
+  return window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+}
+
+const ga4DebugMode = resolveInitialGA4DebugMode();
+
+export function isGA4DebugMode(): boolean {
+  return ga4DebugMode;
+}
+
 function sendGA4Event(
   eventName: string,
   safeProps: Record<string, unknown>,
@@ -299,6 +326,7 @@ function sendGA4Event(
     const specificParams = buildGA4EventParams(eventName, safeProps, {
       sendTo: GA4_MEASUREMENT_ID,
       useBeacon,
+      debugMode: ga4DebugMode,
     });
     gtag('event', eventName, specificParams);
 
@@ -307,6 +335,7 @@ function sendGA4Event(
       const toolParams = buildGA4EventParams('tool_used', { ...toolUsed }, {
         sendTo: GA4_MEASUREMENT_ID,
         useBeacon,
+        debugMode: ga4DebugMode,
       });
       gtag('event', 'tool_used', toolParams);
     }
@@ -330,7 +359,7 @@ export function trackToolUsed(
       tool_action: toolAction,
       tool_target: toolTarget,
       source_event: sourceEvent,
-    }, { sendTo: GA4_MEASUREMENT_ID }));
+    }, { sendTo: GA4_MEASUREMENT_ID, debugMode: ga4DebugMode }));
   } catch { /* ignore gtag errors */ }
 }
 

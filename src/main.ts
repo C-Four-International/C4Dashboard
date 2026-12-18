@@ -194,7 +194,7 @@ import { debugInjectTestEvents, debugGetCells, getCellCount } from '@/services/g
 import { initMetaTags } from '@/services/meta-tags';
 import { installRuntimeFetchPatch } from '@/services/runtime';
 import { loadDesktopSecrets } from '@/services/runtime-config';
-import { initAnalytics, disableAnalytics, trackApiKeysSnapshot } from '@/services/analytics';
+import { initAnalytics, disableAnalytics, isGA4DebugMode, trackApiKeysSnapshot } from '@/services/analytics';
 import { GA4_MEASUREMENT_ID } from '@/services/ga4-events';
 import { applyStoredTheme } from '@/utils/theme-manager';
 import { SITE_VARIANT } from '@/config/variant';
@@ -268,11 +268,7 @@ function applyTrackingConsent(prefs: CookieConsentPreferences | null): void {
 
     if (analyticsAllowed && !ga4Configured) {
       ga4Configured = true;
-      const isDebug =
-        location.hostname === 'localhost' ||
-        location.hostname === '127.0.0.1' ||
-        new URLSearchParams(location.search).get('ga_debug') === '1';
-      gtag('config', GA4_MEASUREMENT_ID, isDebug ? { debug_mode: true } : {});
+      gtag('config', GA4_MEASUREMENT_ID, isGA4DebugMode() ? { debug_mode: true } : {});
     }
 
     if (advertisingAllowed && !googleAdsConfigured) {

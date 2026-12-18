@@ -26,11 +26,12 @@ describe('GA4 event normalization & unified tool_used mapping', () => {
         has_fred: true,
         long_note: 'x'.repeat(150),
       },
-      { useBeacon: true },
+      { useBeacon: true, debugMode: true },
     );
 
     assert.equal(params.send_to, GA4_MEASUREMENT_ID);
     assert.equal(params.transport_type, 'beacon');
+    assert.equal(params.debug_mode, true);
     assert.equal(params.enabled_features, 'ai,flights,wildfires');
     assert.equal(params.ollama_model, '[REDACTED]');
     assert.equal('has_gemini' in params, false);
@@ -90,14 +91,17 @@ describe('GA4 event normalization & unified tool_used mapping', () => {
   it('wires consent-gated GA4 forwarding in analytics.ts and main.ts', () => {
     const analyticsSrc = readFileSync(resolve(process.cwd(), 'src/services/analytics.ts'), 'utf8');
     const mainSrc = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8');
+    const handlersSrc = readFileSync(resolve(process.cwd(), 'src/app/event-handlers.ts'), 'utf8');
 
     assert.ok(analyticsSrc.includes("from './ga4-events'"));
     assert.ok(analyticsSrc.includes('sendGA4Event(name, safeProps, false)'));
     assert.ok(analyticsSrc.includes('sendGA4Event(name, safeProps, true)'));
     assert.ok(analyticsSrc.includes("gtag('event', 'tool_used'"));
     assert.ok(analyticsSrc.includes('if (!analyticsConsentGranted) return;'));
+    assert.ok(analyticsSrc.includes('isGA4DebugMode'));
     assert.ok(mainSrc.includes("from '@/services/ga4-events'"));
-    assert.ok(mainSrc.includes('ga_debug'));
+    assert.ok(mainSrc.includes('isGA4DebugMode()'));
     assert.ok(mainSrc.includes('apiKeysSnapshotSent'));
+    assert.ok(handlersSrc.includes("get('ga_debug')"));
   });
 });

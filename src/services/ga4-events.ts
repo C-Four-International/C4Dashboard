@@ -64,13 +64,13 @@ function asString(value: unknown, fallback = 'unknown'): string {
 export function buildGA4EventParams(
   eventName: string,
   props: Record<string, unknown>,
-  options: { sendTo?: string; useBeacon?: boolean } = {},
+  options: { sendTo?: string; useBeacon?: boolean; debugMode?: boolean } = {},
 ): GA4EventParams {
   const params: GA4EventParams = {};
   let paramCount = 0;
 
   for (const [key, raw] of Object.entries(props)) {
-    if (paramCount >= GA4_MAX_PARAMS - 2) break; // Reserve slots for send_to / transport_type
+    if (paramCount >= GA4_MAX_PARAMS - 3) break; // Reserve slots for send_to / transport_type / debug_mode
     if (eventName === 'wm_api_keys_configured' && key.startsWith('has_')) continue;
     if (raw === null || raw === undefined) continue;
 
@@ -98,6 +98,9 @@ export function buildGA4EventParams(
   params.send_to = options.sendTo ?? GA4_MEASUREMENT_ID;
   if (options.useBeacon) {
     params.transport_type = 'beacon';
+  }
+  if (options.debugMode) {
+    params.debug_mode = true;
   }
   return params;
 }

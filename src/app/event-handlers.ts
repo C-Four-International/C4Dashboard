@@ -403,7 +403,14 @@ export class EventHandlerManager implements AppModule {
     const update = debounce(() => {
       const shareUrl = this.getShareUrl();
       if (!shareUrl) return;
-      history.replaceState(null, '', shareUrl);
+      const currentGaDebug = new URLSearchParams(window.location.search).get('ga_debug');
+      if (currentGaDebug !== null) {
+        const nextUrl = new URL(shareUrl);
+        nextUrl.searchParams.set('ga_debug', currentGaDebug);
+        history.replaceState(null, '', nextUrl.toString());
+      } else {
+        history.replaceState(null, '', shareUrl);
+      }
     }, 250);
 
     this.ctx.map.onStateChanged(() => {
