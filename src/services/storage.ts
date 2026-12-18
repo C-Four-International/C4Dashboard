@@ -175,6 +175,8 @@ export interface DashboardSnapshot {
   hotspotLevels: Record<string, string>;
   militaryFlights?: unknown[];
   militaryVessels?: unknown[];
+  aisDensity?: unknown[];
+  aisDisruptions?: unknown[];
 }
 
 const SNAPSHOT_RETENTION_DAYS = 7;

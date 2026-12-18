@@ -11,6 +11,12 @@ import {
   type MilitaryReplayFrame,
   type MilitaryReplayTrail,
 } from '@/services/military-replay';
+import {
+  ShipTrafficReplayStore,
+  type ShipTrafficReplayFrame,
+  type AnimatedAisDensityZone,
+  type AnimatedAisDisruption,
+} from '@/services/ship-traffic-replay';
 import { TileLayer } from '@deck.gl/geo-layers';
 import maplibregl from 'maplibre-gl';
 import * as maptilerSdk from '@maptiler/sdk';
@@ -249,6 +255,7 @@ export interface ReplayTimelineSummary {
   layerCounts: {
     flights: number;
     vessels: number;
+    ships: number;
     fires: number;
     earthquakes: number;
     conflicts: number;
@@ -549,6 +556,7 @@ export class DeckGLMap {
   private bgpAnomaliesFetchPending: boolean = false;
   private aisDisruptions: AisDisruptionEvent[] = [];
   private aisDensity: AisDensityZone[] = [];
+  private shipTrafficReplayStore = new ShipTrafficReplayStore();
   private cableAdvisories: CableAdvisory[] = [];
   private repairShips: RepairShip[] = [];
   private weatherTimeBar: HTMLElement | null = null;
@@ -1284,6 +1292,20 @@ export class DeckGLMap {
     }
   }
 
+  public hydrateShipTrafficReplaySnapshots(frames: ShipTrafficReplayFrame[]): void {
+    this.shipTrafficReplayStore.hydrateFrames(frames);
+    if (this.replayState?.active) {
+      this.rafUpdateLayers();
+    }
+  }
+
+  public getAisDataSnapshot(): { disruptions: AisDisruptionEvent[]; density: AisDensityZone[] } {
+    return {
+      disruptions: this.aisDisruptions,
+      density: this.aisDensity,
+    };
+  }
+
   public getReplayTimelineSummary(windowMs: number, cursorMs?: number): ReplayTimelineSummary {
     const bucketCount = 48;
     const buckets = new Array<number>(bucketCount).fill(0);
@@ -1295,6 +1317,7 @@ export class DeckGLMap {
     const layerCounts = {
       flights: 0,
       vessels: 0,
+      ships: 0,
       fires: 0,
       earthquakes: 0,
       conflicts: 0,
@@ -1341,6 +1364,21 @@ export class DeckGLMap {
       for (const f of this.militaryFlights) record(this.parseTime(f.lastSeen), 'flights', true);
       for (const v of this.militaryVessels) record(this.parseTime(v.lastAisUpdate), 'vessels', true);
     }
+    const shipFrames = this.shipTrafficReplayStore.getFrames();
+    if (shipFrames.length > 0) {
+      for (const frame of shipFrames) {
+        if (frame.timestamp >= startMs && frame.timestamp <= endMs) {
+          const ratio = (frame.timestamp - startMs) / Math.max(1, endMs - startMs);
+          const idx = Math.max(0, Math.min(bucketCount - 1, Math.floor(ratio * bucketCount)));
+          buckets[idx]! += frame.density.length + frame.disruptions.length;
+        }
+      }
+      const evaluatedShips = this.shipTrafficReplayStore.evaluateAt(activeEnd, windowMs);
+      layerCounts.ships = evaluatedShips.density.length + evaluatedShips.disruptions.length;
+    } else {
+      layerCounts.ships = this.aisDensity.length + this.aisDisruptions.length;
+    }
+
     for (const fire of this.firmsFireData) record(this.parseTime(fire.detectedAt ?? fire.acq_date), 'fires');
     for (const eq of this.earthquakes) record(this.parseTime(eq.occurredAt), 'earthquakes');
     for (const ne of this.naturalEvents) record(this.parseTime(ne.date), 'earthquakes');
@@ -2184,14 +2222,26 @@ export class DeckGLMap {
       layers.push(...this.createBgpAnomaliesLayers());
     }
 
-    // AIS density layer
-    if (mapLayers.ais && this.aisDensity.length > 0) {
-      layers.push(this.createAisDensityLayer());
-    }
+    // AIS ship traffic (density + disruptions) — animated & pulsating during replay
+    if (mapLayers.ais) {
+      const replayShips = this.replayState?.active
+        ? this.shipTrafficReplayStore.evaluateAt(this.replayState.cursorMs, this.replayState.windowMs)
+        : null;
+      const densityData = replayShips ? replayShips.density : this.aisDensity;
+      const disruptionData = replayShips ? replayShips.disruptions : this.aisDisruptions;
 
-    // AIS disruptions layer (spoofing/jamming)
-    if (mapLayers.ais && this.aisDisruptions.length > 0) {
-      layers.push(this.createAisDisruptionsLayer());
+      if (replayShips && replayShips.density.length > 0) {
+        layers.push(this.createAisDensityPulseLayer(replayShips.density));
+      }
+      if (densityData.length > 0) {
+        layers.push(this.createAisDensityLayer(densityData));
+      }
+      if (replayShips && replayShips.disruptions.length > 0) {
+        layers.push(this.createAisDisruptionsPulseLayer(replayShips.disruptions));
+      }
+      if (disruptionData.length > 0) {
+        layers.push(this.createAisDisruptionsLayer(disruptionData));
+      }
     }
 
     // Strategic ports layer (shown with AIS)
@@ -4258,51 +4308,135 @@ export class DeckGLMap {
     }
   }
 
-  private createAisDensityLayer(): ScatterplotLayer {
+  private createAisDensityPulseLayer(zones: AnimatedAisDensityZone[]): ScatterplotLayer<AnimatedAisDensityZone> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    return new ScatterplotLayer<AnimatedAisDensityZone>({
+      id: 'ais-density-pulse-layer',
+      data: zones,
+      getPosition: (d) => [d.lon, d.lat],
+      getRadius: (d) => (4000 + d.intensity * 8000) * d.haloScale,
+      getFillColor: (d) => {
+        const isSurging = d.changeRate > 0.08 || (d.deltaPct || 0) >= 15;
+        const fillAlpha = Math.round(d.haloAlpha * 65);
+        return isSurging
+          ? [255, 183, 3, fillAlpha] as [number, number, number, number]
+          : [0, 209, 255, fillAlpha] as [number, number, number, number];
+      },
+      getLineColor: (d) => {
+        const isSurging = d.changeRate > 0.08 || (d.deltaPct || 0) >= 15;
+        const lineAlpha = Math.round(d.haloAlpha * 230);
+        return isSurging
+          ? [255, 183, 3, lineAlpha] as [number, number, number, number]
+          : [0, 209, 255, lineAlpha] as [number, number, number, number];
+      },
+      stroked: true,
+      filled: true,
+      lineWidthMinPixels: 1.5,
+      radiusMinPixels: 6,
+      radiusMaxPixels: 34,
+      pickable: false,
+      updateTriggers: {
+        getRadius: [replayTick],
+        getFillColor: [replayTick],
+        getLineColor: [replayTick],
+      },
+    });
+  }
+
+  private createAisDensityLayer(zones: Array<AisDensityZone | AnimatedAisDensityZone> = this.aisDensity): ScatterplotLayer {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
     return new ScatterplotLayer({
       id: 'ais-density-layer',
-      data: this.aisDensity,
+      data: zones,
       getPosition: (d) => [d.lon, d.lat],
-      getRadius: (d) => 4000 + d.intensity * 8000,
+      getRadius: (d) => {
+        const scale = typeof d.radiusScale === 'number' ? d.radiusScale : 1;
+        return (4000 + d.intensity * 8000) * scale;
+      },
       getFillColor: (d) => {
         const intensity = Math.min(Math.max(d.intensity, 0.15), 1);
-        const isCongested = (d.deltaPct || 0) >= 15;
-        const alpha = Math.round(40 + intensity * 160);
-        // Orange for congested areas, cyan for normal traffic
+        const pulseBoost = typeof d.pulsePhase === 'number' ? d.pulsePhase * 45 : 0;
+        const isCongested = (d.deltaPct || 0) >= 15 || (typeof d.changeRate === 'number' && d.changeRate > 0.12);
+        const alpha = Math.min(255, Math.round(40 + intensity * 160 + pulseBoost));
+        // Orange for congested/surging areas, cyan for normal traffic
         if (isCongested) {
           return [255, 183, 3, alpha] as [number, number, number, number]; // #ffb703
         }
         return [0, 209, 255, alpha] as [number, number, number, number]; // #00d1ff
       },
       radiusMinPixels: 4,
-      radiusMaxPixels: 12,
+      radiusMaxPixels: 16,
       pickable: true,
+      updateTriggers: {
+        getRadius: [replayTick],
+        getFillColor: [replayTick],
+      },
     });
   }
 
-  private createAisDisruptionsLayer(): ScatterplotLayer {
+  private createAisDisruptionsPulseLayer(disruptions: AnimatedAisDisruption[]): ScatterplotLayer<AnimatedAisDisruption> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    return new ScatterplotLayer<AnimatedAisDisruption>({
+      id: 'ais-disruptions-pulse-layer',
+      data: disruptions,
+      getPosition: (d) => [d.lon, d.lat],
+      getRadius: (d) => 12000 * d.haloScale,
+      getFillColor: (d) => {
+        const alpha = Math.round(d.haloAlpha * 55);
+        if (d.severity === 'high' || d.type === 'gap_spike') return [255, 50, 50, alpha] as [number, number, number, number];
+        if (d.severity === 'elevated') return [255, 150, 0, alpha] as [number, number, number, number];
+        return [255, 200, 100, alpha] as [number, number, number, number];
+      },
+      getLineColor: (d) => {
+        const alpha = Math.round(d.haloAlpha * 235);
+        if (d.severity === 'high' || d.type === 'gap_spike') return [255, 80, 80, alpha] as [number, number, number, number];
+        if (d.severity === 'elevated') return [255, 165, 30, alpha] as [number, number, number, number];
+        return [255, 210, 110, alpha] as [number, number, number, number];
+      },
+      stroked: true,
+      filled: true,
+      lineWidthMinPixels: 1.5,
+      radiusMinPixels: 8,
+      radiusMaxPixels: 32,
+      pickable: false,
+      updateTriggers: {
+        getRadius: [replayTick],
+        getFillColor: [replayTick],
+        getLineColor: [replayTick],
+      },
+    });
+  }
+
+  private createAisDisruptionsLayer(disruptions: Array<AisDisruptionEvent | AnimatedAisDisruption> = this.aisDisruptions): ScatterplotLayer {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
     // AIS spoofing/jamming events
     return new ScatterplotLayer({
       id: 'ais-disruptions-layer',
-      data: this.aisDisruptions,
+      data: disruptions,
       getPosition: (d) => [d.lon, d.lat],
-      getRadius: 12000,
+      getRadius: (d) => {
+        const pulse = typeof d.pulsePhase === 'number' ? 1 + d.pulsePhase * 0.25 : 1;
+        return 12000 * pulse;
+      },
       getFillColor: (d) => {
         // Color by severity/type
         if (d.severity === 'high' || d.type === 'spoofing') {
           return [255, 50, 50, 220] as [number, number, number, number]; // Red
         }
-        if (d.severity === 'medium') {
+        if (d.severity === 'elevated' || d.severity === 'medium') {
           return [255, 150, 0, 200] as [number, number, number, number]; // Orange
         }
         return [255, 200, 100, 180] as [number, number, number, number]; // Yellow
       },
       radiusMinPixels: 6,
-      radiusMaxPixels: 14,
+      radiusMaxPixels: 16,
       pickable: true,
       stroked: true,
       getLineColor: [255, 255, 255, 150] as [number, number, number, number],
       lineWidthMinPixels: 1,
+      updateTriggers: {
+        getRadius: [replayTick],
+      },
     });
   }
 
@@ -10672,6 +10806,7 @@ export class DeckGLMap {
   public setAisData(disruptions: AisDisruptionEvent[], density: AisDensityZone[]): void {
     this.aisDisruptions = disruptions;
     this.aisDensity = density;
+    this.shipTrafficReplayStore.recordSnapshot(disruptions, density);
     this.render();
   }
 

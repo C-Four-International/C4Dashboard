@@ -1,7 +1,7 @@
 import type { AppContext, AppModule } from '@/app/app-context';
 import type { PanelConfig } from '@/types';
 import type { MapView } from '@/components';
-import type { ClusteredEvent, MilitaryFlight, MilitaryVessel } from '@/types';
+import type { AisDensityZone, AisDisruptionEvent, ClusteredEvent, MilitaryFlight, MilitaryVessel } from '@/types';
 import { getSnapshots, type DashboardSnapshot } from '@/services/storage';
 import {
   PlaybackControl } from '@/components/PlaybackControl';
@@ -784,20 +784,31 @@ export class EventHandlerManager implements AppModule {
       this.ctx.playbackControl?.exitReplay();
     });
 
-    // Hydrate military replay timeline from any previously saved IndexedDB snapshots
+    // Hydrate military & ship traffic replay timelines from any previously saved IndexedDB snapshots
     if (CookieConsent.hasConsent()) {
       void getSnapshots()
         .then((snapshots) => {
           if (this.ctx.isDestroyed || snapshots.length === 0) return;
-          const frames = snapshots
+          const milFrames = snapshots
             .filter((s) => (s.militaryFlights?.length ?? 0) > 0 || (s.militaryVessels?.length ?? 0) > 0)
             .map((s) => ({
               timestamp: s.timestamp,
               flights: (s.militaryFlights ?? []) as MilitaryFlight[],
               vessels: (s.militaryVessels ?? []) as MilitaryVessel[],
             }));
-          if (frames.length > 0) {
-            this.ctx.map?.hydrateMilitaryReplaySnapshots(frames);
+          if (milFrames.length > 0) {
+            this.ctx.map?.hydrateMilitaryReplaySnapshots(milFrames);
+          }
+
+          const shipFrames = snapshots
+            .filter((s) => (s.aisDensity?.length ?? 0) > 0 || (s.aisDisruptions?.length ?? 0) > 0)
+            .map((s) => ({
+              timestamp: s.timestamp,
+              density: (s.aisDensity ?? []) as AisDensityZone[],
+              disruptions: (s.aisDisruptions ?? []) as AisDisruptionEvent[],
+            }));
+          if (shipFrames.length > 0) {
+            this.ctx.map?.hydrateShipTrafficReplaySnapshots(shipFrames);
           }
         })
         .catch(() => { /* ignore snapshot read failures */ });
@@ -1111,6 +1122,7 @@ export class EventHandlerManager implements AppModule {
       });
 
       const military = this.ctx.intelligenceCache.military;
+      const aisSnap = this.ctx.map?.getAisDataSnapshot();
       await saveSnapshot({
         timestamp: Date.now(),
         events: this.ctx.latestClusters,
@@ -1122,6 +1134,8 @@ export class EventHandlerManager implements AppModule {
         hotspotLevels: this.ctx.map?.getHotspotLevels() ?? {},
         militaryFlights: military?.flights ?? [],
         militaryVessels: military?.vessels ?? [],
+        aisDensity: aisSnap?.density ?? [],
+        aisDisruptions: aisSnap?.disruptions ?? [],
       });
     };
 
@@ -1155,6 +1169,13 @@ export class EventHandlerManager implements AppModule {
         timestamp: snapshot.timestamp,
         flights: (snapshot.militaryFlights ?? []) as MilitaryFlight[],
         vessels: (snapshot.militaryVessels ?? []) as MilitaryVessel[],
+      }]);
+    }
+    if ((snapshot.aisDensity?.length ?? 0) > 0 || (snapshot.aisDisruptions?.length ?? 0) > 0) {
+      this.ctx.map?.hydrateShipTrafficReplaySnapshots([{
+        timestamp: snapshot.timestamp,
+        density: (snapshot.aisDensity ?? []) as AisDensityZone[],
+        disruptions: (snapshot.aisDisruptions ?? []) as AisDisruptionEvent[],
       }]);
     }
   }

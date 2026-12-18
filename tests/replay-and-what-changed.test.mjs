@@ -17,6 +17,7 @@ import {
   WHAT_CHANGED_STORAGE_KEY,
 } from '../src/services/what-changed.ts';
 import { MilitaryReplayStore } from '../src/services/military-replay.ts';
+import { ShipTrafficReplayStore } from '../src/services/ship-traffic-replay.ts';
 
 describe('What Changed (Change-Since-Last-Visit Diff) engine', () => {
   it('formats elapsed durations cleanly across minutes, hours, and days', () => {
@@ -187,10 +188,14 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
     // DeckGLMap multi-layer replay, military replay interpolation/trails & solar terminator support
     assert.ok(deckSrc.includes('public setReplayState('));
     assert.ok(deckSrc.includes('public hydrateMilitaryReplaySnapshots('));
+    assert.ok(deckSrc.includes('public hydrateShipTrafficReplaySnapshots('));
     assert.ok(deckSrc.includes('public getReplayTimelineSummary('));
     assert.ok(deckSrc.includes('public getFireDataSnapshot('));
     assert.ok(deckSrc.includes('military-replay-trails-layer'));
+    assert.ok(deckSrc.includes('ais-density-pulse-layer'));
+    assert.ok(deckSrc.includes('ais-disruptions-pulse-layer'));
     assert.ok(deckSrc.includes('this.militaryReplayStore.evaluateAt('));
+    assert.ok(deckSrc.includes('this.shipTrafficReplayStore.evaluateAt('));
     assert.ok(deckSrc.includes('this.replayState?.active ? this.replayState.cursorMs : Date.now()'));
     assert.ok(deckSrc.includes('map-replay-banner'));
 
@@ -452,5 +457,71 @@ describe('Military Activity Replay Engine', () => {
     const midPac = antimeridianStore.evaluateAt((tA + tB) / 2, 24 * 3_600_000);
     assert.equal(midPac.source, 'interpolated');
     assert.ok(Math.abs(Math.abs(midPac.flights[0].lon) - 180) < 0.01, 'Should interpolate across antimeridian near ±180°');
+  });
+});
+
+describe('Ship Traffic (AIS) Replay & Density Pulsation Handler', () => {
+  it('interpolates density changes across frames and drives stronger pulsation on surging chokepoints', () => {
+    const store = new ShipTrafficReplayStore();
+    const t0 = Date.UTC(2026, 11, 17, 10, 0, 0);
+    const t1 = Date.UTC(2026, 11, 17, 12, 0, 0);
+    const tMid = Date.UTC(2026, 11, 17, 11, 0, 0);
+
+    const calmZone0 = { id: 'calm-lane', name: 'North Atlantic', lat: 45, lon: -30, intensity: 0.4, deltaPct: 2, shipsPerDay: 100 };
+    const surgeZone0 = { id: 'hormuz', name: 'Strait of Hormuz', lat: 26.5, lon: 56.2, intensity: 0.3, deltaPct: 5, shipsPerDay: 90 };
+    const surgeZone1 = { id: 'hormuz', name: 'Strait of Hormuz', lat: 26.5, lon: 56.2, intensity: 0.9, deltaPct: 48, shipsPerDay: 180 };
+    const disruption = {
+      id: 'dis-1', name: 'Hormuz Congestion', type: 'chokepoint_congestion',
+      lat: 26.5, lon: 56.2, severity: 'high', changePct: 40, windowHours: 6, vesselCount: 55, description: 'Congestion',
+    };
+
+    store.recordSnapshot([disruption], [calmZone0, surgeZone0], t0);
+    store.recordSnapshot([{ ...disruption, vesselCount: 75 }], [calmZone0, surgeZone1], t1);
+
+    const mid = store.evaluateAt(tMid, 24 * 3_600_000);
+    assert.equal(mid.source, 'interpolated');
+    assert.equal(mid.density.length, 2);
+    const hormuz = mid.density.find((z) => z.id === 'hormuz');
+    const calm = mid.density.find((z) => z.id === 'calm-lane');
+    assert.ok(hormuz && calm);
+    assert.ok(Math.abs(hormuz.intensity - 0.6) < 0.01);
+    assert.equal(hormuz.shipsPerDay, 135);
+    assert.ok(hormuz.changeRate > 0.5, 'Surging zone should report strong positive changeRate');
+    assert.equal(calm.changeRate, 0);
+    assert.ok(hormuz.radiusScale >= 1 && hormuz.haloScale > 1);
+    assert.equal(mid.disruptions.length, 1);
+    assert.equal(mid.disruptions[0].vesselCount, 65);
+    assert.ok(mid.disruptions[0].haloScale > 1);
+
+    // Pulsation phase advances smoothly across cursor ticks
+    const midNext = store.evaluateAt(tMid + 10 * 60_000, 24 * 3_600_000);
+    const hormuzNext = midNext.density.find((z) => z.id === 'hormuz');
+    assert.ok(hormuzNext);
+    assert.notEqual(hormuzNext.pulsePhase, hormuz.pulsePhase);
+  });
+
+  it('synthesizes density ramp-up and honors disruption windowHours before earliest recorded frame', () => {
+    const store = new ShipTrafficReplayStore();
+    const tAnchor = Date.UTC(2026, 11, 17, 18, 0, 0);
+    store.hydrateFrames([{
+      timestamp: tAnchor,
+      density: [{ id: 'suez', name: 'Suez Canal', lat: 30.5, lon: 32.3, intensity: 0.85, deltaPct: 50, shipsPerDay: 140 }],
+      disruptions: [{
+        id: 'suez-gap', name: 'Suez AIS Gap', type: 'gap_spike',
+        lat: 30.5, lon: 32.3, severity: 'elevated', changePct: 30, windowHours: 4, description: 'Gap spike',
+      }],
+    }]);
+
+    // 10h before anchor -> disruption (windowHours=4) should not be active yet; density should be lower than anchor
+    const tenHoursEarlier = store.evaluateAt(tAnchor - 10 * 3_600_000, 24 * 3_600_000);
+    assert.equal(tenHoursEarlier.source, 'synthesized');
+    assert.equal(tenHoursEarlier.disruptions.length, 0);
+    assert.ok(tenHoursEarlier.density[0].intensity < 0.85);
+    assert.ok(tenHoursEarlier.density[0].haloAlpha >= 0);
+
+    // 2h before anchor -> disruption is active and pulsing
+    const twoHoursEarlier = store.evaluateAt(tAnchor - 2 * 3_600_000, 24 * 3_600_000);
+    assert.equal(twoHoursEarlier.disruptions.length, 1);
+    assert.ok(twoHoursEarlier.disruptions[0].haloScale > 1);
   });
 });

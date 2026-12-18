@@ -16,6 +16,7 @@ import {
 } from './DeckGLMap';
 export type { MapReplayState, ReplayTimelineSummary, MapSearchableItem, MapLayerDefinition, MapLocationTarget };
 import type { MilitaryReplayFrame } from '@/services/military-replay';
+import type { ShipTrafficReplayFrame } from '@/services/ship-traffic-replay';
 import { MobileLayerPicker } from './MobileLayerPicker';
 import type {
   MapLayers,
@@ -572,6 +573,19 @@ export class MapContainer {
     if (this.useDeckGL) {
       this.deckGLMap?.hydrateMilitaryReplaySnapshots(frames);
     }
+  }
+
+  public hydrateShipTrafficReplaySnapshots(frames: ShipTrafficReplayFrame[]): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.hydrateShipTrafficReplaySnapshots(frames);
+    }
+  }
+
+  public getAisDataSnapshot(): { disruptions: AisDisruptionEvent[]; density: AisDensityZone[] } {
+    if (this.useDeckGL) {
+      return this.deckGLMap?.getAisDataSnapshot() ?? { disruptions: [], density: [] };
+    }
+    return { disruptions: [], density: [] };
   }
 
   public setOnExitReplay(cb: (() => void) | null): void {

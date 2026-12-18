@@ -410,6 +410,7 @@ export class PlaybackControl {
         const c = summary.layerCounts;
         const pills: string[] = [];
         if (c.flights + c.vessels > 0) pills.push(`<span>Mil ${c.flights + c.vessels}</span>`);
+        if (c.ships > 0) pills.push(`<span>Ships ${c.ships}</span>`);
         if (c.fires > 0) pills.push(`<span>Fires ${c.fires}</span>`);
         if (c.earthquakes > 0) pills.push(`<span>Quakes ${c.earthquakes}</span>`);
         if (c.conflicts > 0) pills.push(`<span>Conflict ${c.conflicts}</span>`);
