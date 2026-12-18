@@ -173,6 +173,8 @@ export interface DashboardSnapshot {
   marketPrices: Record<string, number>;
   predictions: Array<{ title: string; yesPrice: number }>;
   hotspotLevels: Record<string, string>;
+  militaryFlights?: unknown[];
+  militaryVessels?: unknown[];
 }
 
 const SNAPSHOT_RETENTION_DAYS = 7;

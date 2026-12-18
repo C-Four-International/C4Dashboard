@@ -1,8 +1,8 @@
 import type { AppContext, AppModule } from '@/app/app-context';
 import type { PanelConfig } from '@/types';
 import type { MapView } from '@/components';
-import type { ClusteredEvent } from '@/types';
-import type { DashboardSnapshot } from '@/services/storage';
+import type { ClusteredEvent, MilitaryFlight, MilitaryVessel } from '@/types';
+import { getSnapshots, type DashboardSnapshot } from '@/services/storage';
 import {
   PlaybackControl } from '@/components/PlaybackControl';
 import { WhatChangedModal } from '@/components/WhatChangedModal';
@@ -784,6 +784,25 @@ export class EventHandlerManager implements AppModule {
       this.ctx.playbackControl?.exitReplay();
     });
 
+    // Hydrate military replay timeline from any previously saved IndexedDB snapshots
+    if (CookieConsent.hasConsent()) {
+      void getSnapshots()
+        .then((snapshots) => {
+          if (this.ctx.isDestroyed || snapshots.length === 0) return;
+          const frames = snapshots
+            .filter((s) => (s.militaryFlights?.length ?? 0) > 0 || (s.militaryVessels?.length ?? 0) > 0)
+            .map((s) => ({
+              timestamp: s.timestamp,
+              flights: (s.militaryFlights ?? []) as MilitaryFlight[],
+              vessels: (s.militaryVessels ?? []) as MilitaryVessel[],
+            }));
+          if (frames.length > 0) {
+            this.ctx.map?.hydrateMilitaryReplaySnapshots(frames);
+          }
+        })
+        .catch(() => { /* ignore snapshot read failures */ });
+    }
+
     const headerActions = this.ctx.container.querySelector('#mapHeaderActions')
       ?? this.ctx.container.querySelector('.header-right');
     if (headerActions) {
@@ -1091,6 +1110,7 @@ export class EventHandlerManager implements AppModule {
         if (m.price !== null) marketPrices[m.symbol] = m.price;
       });
 
+      const military = this.ctx.intelligenceCache.military;
       await saveSnapshot({
         timestamp: Date.now(),
         events: this.ctx.latestClusters,
@@ -1099,7 +1119,9 @@ export class EventHandlerManager implements AppModule {
           title: p.title,
           yesPrice: p.yesPrice
         })),
-        hotspotLevels: this.ctx.map?.getHotspotLevels() ?? {}
+        hotspotLevels: this.ctx.map?.getHotspotLevels() ?? {},
+        militaryFlights: military?.flights ?? [],
+        militaryVessels: military?.vessels ?? [],
       });
     };
 
@@ -1127,6 +1149,14 @@ export class EventHandlerManager implements AppModule {
     (this.ctx.panels['polymarket'] as PredictionPanel | undefined)?.renderPredictions(predictions);
 
     this.ctx.map?.setHotspotLevels(snapshot.hotspotLevels);
+
+    if ((snapshot.militaryFlights?.length ?? 0) > 0 || (snapshot.militaryVessels?.length ?? 0) > 0) {
+      this.ctx.map?.hydrateMilitaryReplaySnapshots([{
+        timestamp: snapshot.timestamp,
+        flights: (snapshot.militaryFlights ?? []) as MilitaryFlight[],
+        vessels: (snapshot.militaryVessels ?? []) as MilitaryVessel[],
+      }]);
+    }
   }
 
   setupMapLayerHandlers(): void {

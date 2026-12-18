@@ -15,6 +15,7 @@ import {
   type MapLocationTarget,
 } from './DeckGLMap';
 export type { MapReplayState, ReplayTimelineSummary, MapSearchableItem, MapLayerDefinition, MapLocationTarget };
+import type { MilitaryReplayFrame } from '@/services/military-replay';
 import { MobileLayerPicker } from './MobileLayerPicker';
 import type {
   MapLayers,
@@ -564,6 +565,12 @@ export class MapContainer {
   public setReplayState(state: MapReplayState | null): void {
     if (this.useDeckGL) {
       this.deckGLMap?.setReplayState(state);
+    }
+  }
+
+  public hydrateMilitaryReplaySnapshots(frames: MilitaryReplayFrame[]): void {
+    if (this.useDeckGL) {
+      this.deckGLMap?.hydrateMilitaryReplaySnapshots(frames);
     }
   }
 

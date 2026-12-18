@@ -16,6 +16,7 @@ import {
   saveVisitBaseline,
   WHAT_CHANGED_STORAGE_KEY,
 } from '../src/services/what-changed.ts';
+import { MilitaryReplayStore } from '../src/services/military-replay.ts';
 
 describe('What Changed (Change-Since-Last-Visit Diff) engine', () => {
   it('formats elapsed durations cleanly across minutes, hours, and days', () => {
@@ -183,10 +184,13 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
     assert.ok(playbackSrc.includes('playback-sparkline'));
     assert.ok(playbackSrc.includes('onTimelineChange('));
 
-    // DeckGLMap multi-layer replay & solar terminator support
+    // DeckGLMap multi-layer replay, military replay interpolation/trails & solar terminator support
     assert.ok(deckSrc.includes('public setReplayState('));
+    assert.ok(deckSrc.includes('public hydrateMilitaryReplaySnapshots('));
     assert.ok(deckSrc.includes('public getReplayTimelineSummary('));
     assert.ok(deckSrc.includes('public getFireDataSnapshot('));
+    assert.ok(deckSrc.includes('military-replay-trails-layer'));
+    assert.ok(deckSrc.includes('this.militaryReplayStore.evaluateAt('));
     assert.ok(deckSrc.includes('this.replayState?.active ? this.replayState.cursorMs : Date.now()'));
     assert.ok(deckSrc.includes('map-replay-banner'));
 
@@ -310,5 +314,143 @@ describe('Multi-Layer Timeline Replay & What Changed wiring', () => {
         value: originalLocalStorage,
       });
     }
+  });
+});
+
+describe('Military Activity Replay Engine', () => {
+  it('interpolates military flight and vessel positions, headings, and trails between recorded frames', () => {
+    const store = new MilitaryReplayStore();
+    const t0 = Date.UTC(2026, 11, 17, 12, 0, 0);
+    const t1 = Date.UTC(2026, 11, 17, 13, 0, 0);
+    const tMid = Date.UTC(2026, 11, 17, 12, 30, 0);
+
+    const baseFlight = {
+      id: 'f-1',
+      callsign: 'FORTE11',
+      hexCode: 'AE5420',
+      aircraftType: 'reconnaissance',
+      operator: 'usaf',
+      operatorCountry: 'USA',
+      lat: 44.0,
+      lon: 32.0,
+      altitude: 50000,
+      heading: 90,
+      speed: 320,
+      onGround: false,
+      lastSeen: new Date(t0),
+      confidence: 'high',
+    };
+    const baseVessel = {
+      id: 'v-1',
+      mmsi: '369970001',
+      name: 'USS TEST',
+      vesselType: 'destroyer',
+      operator: 'usn',
+      operatorCountry: 'USA',
+      lat: 26.0,
+      lon: 56.0,
+      heading: 180,
+      speed: 18,
+      lastAisUpdate: new Date(t0),
+      confidence: 'high',
+    };
+
+    store.recordFlights([baseFlight], t0);
+    store.recordVessels([baseVessel], t0);
+    store.recordFlights([{ ...baseFlight, lat: 46.0, lon: 34.0, altitude: 54000, lastSeen: new Date(t1) }], t1);
+    store.recordVessels([{ ...baseVessel, lat: 25.0, lon: 56.0, lastAisUpdate: new Date(t1) }], t1);
+
+    const mid = store.evaluateAt(tMid, 24 * 3_600_000);
+    assert.equal(mid.source, 'interpolated');
+    assert.equal(mid.flights.length, 1);
+    assert.equal(mid.vessels.length, 1);
+    assert.ok(Math.abs(mid.flights[0].lat - 45.0) < 0.01);
+    assert.ok(Math.abs(mid.flights[0].lon - 33.0) < 0.01);
+    assert.equal(mid.flights[0].altitude, 52000);
+    assert.ok(Math.abs(mid.vessels[0].lat - 25.5) < 0.01);
+    assert.ok(mid.trails.length >= 2);
+    // Trails use DeckGL [lon, lat] coordinate order
+    const fltTrail = mid.trails.find((tr) => tr.kind === 'flight');
+    assert.ok(fltTrail);
+    assert.deepEqual(fltTrail.path[0], [32.0, 44.0]);
+    assert.ok(Math.abs(fltTrail.path[fltTrail.path.length - 1][0] - 33.0) < 0.01);
+  });
+
+  it('handles antimeridian crossing and kinematic back-projection before earliest frame', () => {
+    const store = new MilitaryReplayStore();
+    const tLive = Date.UTC(2026, 11, 17, 18, 0, 0);
+
+    // Back-projection from single live frame (1 hour earlier)
+    store.recordFlights([
+      {
+        id: 'f-air',
+        callsign: 'RCH401',
+        hexCode: 'AE1234',
+        aircraftType: 'transport',
+        operator: 'usaf',
+        operatorCountry: 'USA',
+        lat: 35.0,
+        lon: 140.0,
+        altitude: 34000,
+        heading: 0, // Flying due North -> 1h earlier should be South
+        speed: 400,
+        onGround: false,
+        lastSeen: new Date(tLive),
+        confidence: 'high',
+      },
+      {
+        id: 'f-gnd',
+        callsign: 'GND01',
+        hexCode: 'AE9999',
+        aircraftType: 'transport',
+        operator: 'usaf',
+        operatorCountry: 'USA',
+        lat: 35.0,
+        lon: 140.0,
+        altitude: 0,
+        heading: 0,
+        speed: 0,
+        onGround: true,
+        lastSeen: new Date(tLive),
+        confidence: 'high',
+      },
+    ], tLive);
+
+    const oneHourEarlier = store.evaluateAt(tLive - 3_600_000, 24 * 3_600_000);
+    assert.equal(oneHourEarlier.source, 'projected');
+    // Grounded aircraft drops out beyond 15m lookback; airborne aircraft projects south
+    assert.equal(oneHourEarlier.flights.length, 1);
+    assert.equal(oneHourEarlier.flights[0].hexCode, 'AE1234');
+    assert.ok(oneHourEarlier.flights[0].lat < 30.0, 'Northbound flight should project south when rewinding 1h');
+    assert.equal(oneHourEarlier.trails.length, 1);
+
+    // Antimeridian crossing interpolation (179°E -> 179°W)
+    const antimeridianStore = new MilitaryReplayStore();
+    const tA = Date.UTC(2026, 11, 17, 10, 0, 0);
+    const tB = Date.UTC(2026, 11, 17, 11, 0, 0);
+    antimeridianStore.hydrateFrames([
+      {
+        timestamp: tB,
+        flights: [{
+          id: 'pac', callsign: 'PAC1', hexCode: 'AE7777', aircraftType: 'patrol', operator: 'usn',
+          operatorCountry: 'USA', lat: 20, lon: -179, altitude: 25000, heading: 90, speed: 300,
+          onGround: false, lastSeen: new Date(tB), confidence: 'high',
+        }],
+        vessels: [],
+      },
+      {
+        timestamp: tA,
+        flights: [{
+          id: 'pac', callsign: 'PAC1', hexCode: 'AE7777', aircraftType: 'patrol', operator: 'usn',
+          operatorCountry: 'USA', lat: 20, lon: 179, altitude: 25000, heading: 90, speed: 300,
+          onGround: false, lastSeen: new Date(tA), confidence: 'high',
+        }],
+        vessels: [],
+      },
+    ]);
+
+    const midPac = antimeridianStore.evaluateAt((tA + tB) / 2, 24 * 3_600_000);
+    assert.equal(midPac.source, 'interpolated');
+    assert.ok(Math.abs(Math.abs(midPac.flights[0].lon) - 180) < 0.01, 'Should interpolate across antimeridian near ±180°');
   });
 });

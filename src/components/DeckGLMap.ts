@@ -6,6 +6,11 @@
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import type { Layer, LayersList, PickingInfo } from '@deck.gl/core';
 import { GeoJsonLayer, ScatterplotLayer, PathLayer, IconLayer, TextLayer, PolygonLayer, BitmapLayer } from '@deck.gl/layers';
+import {
+  MilitaryReplayStore,
+  type MilitaryReplayFrame,
+  type MilitaryReplayTrail,
+} from '@/services/military-replay';
 import { TileLayer } from '@deck.gl/geo-layers';
 import maplibregl from 'maplibre-gl';
 import * as maptilerSdk from '@maptiler/sdk';
@@ -556,6 +561,7 @@ export class DeckGLMap {
   private militaryFlightClusters: MilitaryFlightCluster[] = [];
   private militaryVessels: MilitaryVessel[] = [];
   private militaryVesselClusters: MilitaryVesselCluster[] = [];
+  private militaryReplayStore = new MilitaryReplayStore();
   private naturalEvents: NaturalEvent[] = [];
   private firmsFireData: Array<{ lat: number; lon: number; brightness: number; frp: number; confidence: number; region: string; acq_date: string; daynight: string; detectedAt?: number }> = [];
   private radiationData: RadiationStation[] = [];
@@ -1261,10 +1267,21 @@ export class DeckGLMap {
     this.replayState = next;
     this.timeFilterCache.clear();
     this.cachedNightPolygon = null;
+    this.militaryFlightSuperclusterSource = [];
+    this.militaryVesselSuperclusterSource = [];
     this.rebuildProtestSupercluster();
     this.updateClusterData();
     this.updateReplayBanner();
     this.rafUpdateLayers();
+  }
+
+  public hydrateMilitaryReplaySnapshots(frames: MilitaryReplayFrame[]): void {
+    this.militaryReplayStore.hydrateFrames(frames);
+    if (this.replayState?.active) {
+      this.militaryFlightSuperclusterSource = [];
+      this.militaryVesselSuperclusterSource = [];
+      this.rafUpdateLayers();
+    }
   }
 
   public getReplayTimelineSummary(windowMs: number, cursorMs?: number): ReplayTimelineSummary {
@@ -1308,8 +1325,22 @@ export class DeckGLMap {
       }
     };
 
-    for (const f of this.militaryFlights) record(this.parseTime(f.lastSeen), 'flights', true);
-    for (const v of this.militaryVessels) record(this.parseTime(v.lastAisUpdate), 'vessels', true);
+    const replayFrames = this.militaryReplayStore.getFrames();
+    if (replayFrames.length > 0) {
+      for (const frame of replayFrames) {
+        if (frame.timestamp >= startMs && frame.timestamp <= endMs) {
+          const ratio = (frame.timestamp - startMs) / Math.max(1, endMs - startMs);
+          const idx = Math.max(0, Math.min(bucketCount - 1, Math.floor(ratio * bucketCount)));
+          buckets[idx]! += frame.flights.length + frame.vessels.length;
+        }
+      }
+      const evaluatedMil = this.militaryReplayStore.evaluateAt(activeEnd, windowMs);
+      layerCounts.flights = evaluatedMil.flights.filter((flight) => !shouldFilterOutAircraft(flight)).length;
+      layerCounts.vessels = evaluatedMil.vessels.filter((vessel) => !shouldFilterOutShip(vessel)).length;
+    } else {
+      for (const f of this.militaryFlights) record(this.parseTime(f.lastSeen), 'flights', true);
+      for (const v of this.militaryVessels) record(this.parseTime(v.lastAisUpdate), 'vessels', true);
+    }
     for (const fire of this.firmsFireData) record(this.parseTime(fire.detectedAt ?? fire.acq_date), 'fires');
     for (const eq of this.earthquakes) record(this.parseTime(eq.occurredAt), 'earthquakes');
     for (const ne of this.naturalEvents) record(this.parseTime(ne.date), 'earthquakes');
@@ -1992,8 +2023,16 @@ export class DeckGLMap {
         });
     const filteredCableAdvisories = this.filterByTime(this.cableAdvisories, (advisory) => advisory.reported);
     const filteredFlightDelays = this.filterByTime(this.flightDelays, (delay) => delay.updatedAt);
-    const filteredMilitaryFlights = this.filterByTime(this.militaryFlights, (flight) => flight.lastSeen).filter((flight) => !shouldFilterOutAircraft(flight));
-    const filteredMilitaryVessels = this.filterByTime(this.militaryVessels, (vessel) => vessel.lastAisUpdate).filter((vessel) => !shouldFilterOutShip(vessel));
+    const replayMil = this.replayState?.active
+      ? this.militaryReplayStore.evaluateAt(this.replayState.cursorMs, this.replayState.windowMs)
+      : null;
+    const filteredMilitaryFlights = replayMil
+      ? replayMil.flights.filter((flight) => !shouldFilterOutAircraft(flight))
+      : this.filterByTime(this.militaryFlights, (flight) => flight.lastSeen).filter((flight) => !shouldFilterOutAircraft(flight));
+    const filteredMilitaryVessels = replayMil
+      ? replayMil.vessels.filter((vessel) => !shouldFilterOutShip(vessel))
+      : this.filterByTime(this.militaryVessels, (vessel) => vessel.lastAisUpdate).filter((vessel) => !shouldFilterOutShip(vessel));
+    const militaryReplayTrails = replayMil ? replayMil.trails : [];
     const filteredUcdpEvents = this.filterByTime(this.ucdpEvents, (event) => event.date_start);
     const filteredHumanConflict = this.filterByTime(this.humanConflictEvents, (event) => event.date);
     const filteredCyberThreats = this.filterByTime(this.cyberThreats, (threat) => threat.lastSeen || threat.firstSeen);
@@ -2224,6 +2263,9 @@ export class DeckGLMap {
 
       // 2. Individual asset points (fade in smoothly as user zooms in)
       if (assetOpacity > 0.01) {
+        if (militaryReplayTrails.length > 0) {
+          layers.push(this.createMilitaryReplayTrailsLayer(militaryReplayTrails, assetOpacity));
+        }
         if (filteredMilitaryVessels.length > 0) {
           layers.push(this.createMilitaryVesselsLayer(filteredMilitaryVessels, assetOpacity));
           layers.push(this.createGhostLayer('military-vessels-layer', filteredMilitaryVessels, d => [d.lon, d.lat], { radiusMinPixels: 14 }));
@@ -4300,7 +4342,32 @@ export class DeckGLMap {
     });
   }
 
+  private createMilitaryReplayTrailsLayer(trails: MilitaryReplayTrail[], opacity = 1): PathLayer<MilitaryReplayTrail> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    return new PathLayer<MilitaryReplayTrail>({
+      id: 'military-replay-trails-layer',
+      data: trails,
+      getPath: (d: MilitaryReplayTrail) => d.path,
+      getColor: (d: MilitaryReplayTrail) => {
+        const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        const alpha = d.kind === 'flight' ? Math.round(145 * opacity) : Math.round(125 * opacity);
+        return [base[0], base[1], base[2], alpha] as [number, number, number, number];
+      },
+      getWidth: (d: MilitaryReplayTrail) => (d.kind === 'flight' ? 2 : 1.75),
+      widthUnits: 'pixels',
+      widthMinPixels: 1.25,
+      widthMaxPixels: 3,
+      capRounded: true,
+      jointRounded: true,
+      pickable: false,
+      updateTriggers: {
+        getPath: [replayTick],
+      },
+    });
+  }
+
   private createMilitaryVesselsLayer(vessels: MilitaryVessel[], opacity = 1): IconLayer<MilitaryVessel> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
     return new IconLayer<MilitaryVessel>({
       id: 'military-vessels-layer',
       data: vessels,
@@ -4316,6 +4383,10 @@ export class DeckGLMap {
       sizeMinPixels: 9,
       sizeMaxPixels: 20,
       pickable: opacity > 0.1,
+      updateTriggers: {
+        getPosition: [replayTick],
+        getAngle: [replayTick],
+      },
     });
   }
 
@@ -4339,6 +4410,7 @@ export class DeckGLMap {
   }
 
   private createMilitaryFlightsLayer(flights: MilitaryFlight[], opacity = 1): IconLayer<MilitaryFlight> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
     return new IconLayer<MilitaryFlight>({
       id: 'military-flights-layer',
       data: flights,
@@ -4354,6 +4426,10 @@ export class DeckGLMap {
       sizeMinPixels: 8,
       sizeMaxPixels: 18,
       pickable: opacity > 0.1,
+      updateTriggers: {
+        getPosition: [replayTick],
+        getAngle: [replayTick],
+      },
     });
   }
 
@@ -10633,7 +10709,10 @@ export class DeckGLMap {
   public setMilitaryFlights(flights: MilitaryFlight[], clusters: MilitaryFlightCluster[] = []): void {
     this.militaryFlights = flights;
     this.militaryFlightClusters = clusters;
-    this.rebuildMilitaryFlightSupercluster(flights);
+    this.militaryReplayStore.recordFlights(flights);
+    if (!this.replayState?.active) {
+      this.rebuildMilitaryFlightSupercluster(flights);
+    }
     this.render();
   }
 
@@ -10657,7 +10736,10 @@ export class DeckGLMap {
     });
     this.militaryVessels = combatants;
     this.militaryVesselClusters = clusters;
-    this.rebuildMilitaryVesselSupercluster(combatants);
+    this.militaryReplayStore.recordVessels(combatants);
+    if (!this.replayState?.active) {
+      this.rebuildMilitaryVesselSupercluster(combatants);
+    }
     this.render();
   }
 
