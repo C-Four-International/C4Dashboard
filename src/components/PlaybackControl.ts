@@ -12,6 +12,7 @@ export interface ReplayCursorState {
   windowKey: ReplayWindowKey;
   milFilter: ReplayMilFilter;
   showProjected: boolean;
+  isPlaying: boolean;
 }
 
 const WINDOW_MS_MAP: Record<ReplayWindowKey, number> = {
@@ -245,6 +246,7 @@ export class PlaybackControl {
       windowKey: this.windowKey,
       milFilter: this.milFilter,
       showProjected: this.showProjected,
+      isPlaying: this.isPlaying,
     });
   }
 
@@ -320,6 +322,7 @@ export class PlaybackControl {
   }
 
   private stopAutoPlay(): void {
+    const wasPlaying = this.isPlaying;
     if (this.playRafId !== null) {
       cancelAnimationFrame(this.playRafId);
       this.playRafId = null;
@@ -327,6 +330,9 @@ export class PlaybackControl {
     this.lastRafTs = 0;
     this.isPlaying = false;
     this.updatePlayButton();
+    if (wasPlaying && this.isPlaybackMode) {
+      this.emitTimelineState();
+    }
   }
 
   private updatePlayButton(): void {

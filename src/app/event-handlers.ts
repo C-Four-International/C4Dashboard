@@ -762,6 +762,7 @@ export class EventHandlerManager implements AppModule {
           windowMs: state.windowMs,
           milFilter: state.milFilter,
           showProjected: state.showProjected,
+          isPlaying: state.isPlaying,
         });
         this.filterNewsPanelsForReplay(state.cursorMs, state.windowMs);
       } else {

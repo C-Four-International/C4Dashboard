@@ -245,6 +245,7 @@ export interface MapReplayState {
   windowMs: number;
   milFilter?: 'all' | 'air' | 'naval';
   showProjected?: boolean;
+  isPlaying?: boolean;
 }
 
 export interface ReplayTimelineSummary {
@@ -1302,7 +1303,8 @@ export class DeckGLMap {
     const configChanged = enteringReplay
       || prev.windowMs !== next.windowMs
       || prev.milFilter !== next.milFilter
-      || prev.showProjected !== next.showProjected;
+      || prev.showProjected !== next.showProjected
+      || Boolean(prev.isPlaying) !== Boolean(next.isPlaying);
     const heavyDeltaExceeded = Math.abs(next.cursorMs - this.lastHeavyReplaySyncMs) >= 60_000;
 
     if (configChanged || heavyDeltaExceeded) {
@@ -4691,6 +4693,7 @@ export class DeckGLMap {
 
   private createMilitaryVesselsLayer(vessels: MilitaryVessel[], opacity = 1): IconLayer<MilitaryVessel> {
     const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    const isAnimating = Boolean(this.replayState?.active && this.replayState.isPlaying);
     const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryVessel>({
       id: 'military-vessels-layer',
@@ -4707,14 +4710,18 @@ export class DeckGLMap {
         return [c[0], c[1], c[2], k === focused ? 255 : 65] as [number, number, number, number];
       },
       opacity,
-      getAngle: (d: MilitaryVessel) => (typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0),
+      getAngle: (d: MilitaryVessel) => {
+        const h = typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0;
+        // DeckGL IconLayer rotates counter-clockwise; negate clockwise bearing while animating
+        return isAnimating ? -h : h;
+      },
       sizeScale: 1,
       sizeMinPixels: 9,
       sizeMaxPixels: 20,
       pickable: opacity > 0.1,
       updateTriggers: {
         getPosition: [replayTick],
-        getAngle: [replayTick],
+        getAngle: [replayTick, isAnimating],
         getColor: [focused],
       },
     });
@@ -4741,6 +4748,7 @@ export class DeckGLMap {
 
   private createMilitaryFlightsLayer(flights: MilitaryFlight[], opacity = 1): IconLayer<MilitaryFlight> {
     const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    const isAnimating = Boolean(this.replayState?.active && this.replayState.isPlaying);
     const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryFlight>({
       id: 'military-flights-layer',
@@ -4757,14 +4765,18 @@ export class DeckGLMap {
         return [c[0], c[1], c[2], k === focused ? 255 : 65] as [number, number, number, number];
       },
       opacity,
-      getAngle: (d: MilitaryFlight) => (typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0),
+      getAngle: (d: MilitaryFlight) => {
+        const h = typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0;
+        // DeckGL IconLayer rotates counter-clockwise; negate clockwise bearing while animating
+        return isAnimating ? -h : h;
+      },
       sizeScale: 1,
       sizeMinPixels: 8,
       sizeMaxPixels: 18,
       pickable: opacity > 0.1,
       updateTriggers: {
         getPosition: [replayTick],
-        getAngle: [replayTick],
+        getAngle: [replayTick, isAnimating],
         getColor: [focused],
       },
     });
