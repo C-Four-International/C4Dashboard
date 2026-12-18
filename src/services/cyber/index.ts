@@ -99,5 +99,11 @@ export async function fetchCyberThreats(options: { limit?: number; days?: number
     });
   }, emptyFallback);
 
-  return resp.threats.map(toCyberThreat);
+  return resp.threats
+    .filter((p) => {
+      const lat = p.location?.latitude;
+      const lon = p.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    })
+    .map(toCyberThreat);
 }

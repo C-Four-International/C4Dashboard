@@ -77,14 +77,25 @@ export function isOutagesConfigured(): boolean | null {
 }
 
 export async function fetchInternetOutages(): Promise<InternetOutage[]> {
+  let succeeded = false;
   const resp = await outageBreaker.execute(async () => {
-    return client.listInternetOutages({
+    const result = await client.listInternetOutages({
       country: '',
     });
+    succeeded = true;
+    return result;
   }, emptyOutageFallback);
 
-  outagesConfigured = true;
-  return resp.outages.map(toOutage);
+  if (succeeded) {
+    outagesConfigured = true;
+  }
+  return resp.outages
+    .filter((p) => {
+      const lat = p.location?.latitude;
+      const lon = p.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    })
+    .map(toOutage);
 }
 
 export function getOutagesStatus(): string {

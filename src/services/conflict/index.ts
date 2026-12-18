@@ -303,7 +303,13 @@ export async function fetchUcdpEvents(): Promise<UcdpEventsResponse> {
   // Don't let the breaker cache empty responses — clear so next call retries
   if (resp.events.length === 0) ucdpBreaker.clearCache();
 
-  const events = resp.events.map(toUcdpGeoEvent);
+  const events = resp.events
+    .filter((p) => {
+      const lat = p.location?.latitude;
+      const lon = p.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    })
+    .map(toUcdpGeoEvent);
 
   return {
     success: events.length > 0,

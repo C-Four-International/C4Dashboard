@@ -407,8 +407,16 @@ async function fetchSnapshotPayload(includeCandidates: boolean): Promise<unknown
     return {
       sequence,
       status,
-      disruptions: [...(relayDisruptions || response.snapshot.disruptions.map(toDisruptionEvent)), ...chokepointDisruptions],
-      density: relayDensity || response.snapshot.densityZones.map(toDensityZone),
+      disruptions: [...(relayDisruptions || response.snapshot.disruptions.filter(p => {
+        const lat = p.location?.latitude;
+        const lon = p.location?.longitude;
+        return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+      }).map(toDisruptionEvent)), ...chokepointDisruptions],
+      density: relayDensity || response.snapshot.densityZones.filter(p => {
+        const lat = p.location?.latitude;
+        const lon = p.location?.longitude;
+        return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+      }).map(toDensityZone),
       candidateReports,
     };
   }

@@ -105,7 +105,13 @@ export async function fetchProtestEvents(): Promise<ProtestData> {
     });
   }, emptyFallback);
 
-  const events = resp.events.map(toSocialUnrestEvent);
+  const events = resp.events
+    .filter((e) => {
+      const lat = e.location?.latitude;
+      const lon = e.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    })
+    .map(toSocialUnrestEvent);
 
   // Group by country
   const byCountry = new Map<string, SocialUnrestEvent[]>();

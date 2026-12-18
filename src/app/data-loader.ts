@@ -932,18 +932,26 @@ export class DataLoaderManager implements AppModule {
       if (!data.success) throw new Error(data.error || 'Unknown error');
 
       const now = new Date();
-      const mapEvents = data.events.map((e: any) => ({
-        id: e.id,
-        title: e.title,
-        location: e.location,
-        lat: e.coords?.lat ?? 0,
-        lng: e.coords?.lng ?? 0,
-        country: e.coords?.country ?? '',
-        startDate: e.startDate,
-        endDate: e.endDate,
-        url: e.url,
-        daysUntil: Math.ceil((new Date(e.startDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24)),
-      }));
+      const mapEvents = data.events
+        .filter((e: any) => (
+          typeof e.coords?.lat === 'number' &&
+          typeof e.coords?.lng === 'number' &&
+          Number.isFinite(e.coords.lat) &&
+          Number.isFinite(e.coords.lng) &&
+          !(e.coords.lat === 0 && e.coords.lng === 0)
+        ))
+        .map((e: any) => ({
+          id: e.id,
+          title: e.title,
+          location: e.location,
+          lat: e.coords.lat,
+          lng: e.coords.lng,
+          country: e.coords?.country ?? '',
+          startDate: e.startDate,
+          endDate: e.endDate,
+          url: e.url,
+          daysUntil: Math.ceil((new Date(e.startDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24)),
+        }));
 
       this.ctx.map?.setTechEvents(mapEvents);
       this.ctx.map?.setLayerReady('techEvents', mapEvents.length > 0);

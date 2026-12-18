@@ -37,6 +37,11 @@ export async function fetchClimateAnomalies(): Promise<ClimateFetchResult> {
     return client.listClimateAnomalies({ minSeverity: 'ANOMALY_SEVERITY_UNSPECIFIED' });
   }, emptyClimateFallback);
   const anomalies = (response.anomalies ?? [])
+    .filter((p) => {
+      const lat = p.location?.latitude;
+      const lon = p.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    })
     .map(toDisplayAnomaly)
     .filter(a => a.severity !== 'normal');
   return { ok: true, anomalies };

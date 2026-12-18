@@ -11,7 +11,7 @@ export function getCredibility(source: string): number {
   if (
     lower.includes('reuters') ||
     lower.includes('associated press') ||
-    lower.includes('ap') ||
+    /\bap\b/.test(lower) ||
     lower.includes('bbc') ||
     lower.includes('bloomberg') ||
     lower.includes('nytimes') ||
@@ -82,7 +82,7 @@ export function calculateRegionalThreats(
   for (const location of newsLocations) {
     const items = location.items || [];
     const V = items.length;
-    
+
     // If no individual items are available, fallback to a single placeholder calculation
     // based on the cluster's high-level attributes
     if (V === 0) {

@@ -211,17 +211,23 @@ export function flattenFires(regions: Record<string, FireDetection[]>): FireDete
 }
 
 export function toMapFires(fires: FireDetection[]): MapFire[] {
-  return fires.map(f => ({
-    lat: f.location?.latitude ?? 0,
-    lon: f.location?.longitude ?? 0,
-    brightness: f.brightness,
-    frp: f.frp,
-    confidence: confidenceToNumber(f.confidence),
-    region: f.region,
-    acq_date: new Date(f.detectedAt).toISOString().slice(0, 10),
-    daynight: f.dayNight,
-    detectedAt: f.detectedAt,
-  }));
+  return fires
+    .filter((f) => {
+      const lat = f.location?.latitude;
+      const lon = f.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    })
+    .map(f => ({
+      lat: f.location!.latitude,
+      lon: f.location!.longitude,
+      brightness: f.brightness,
+      frp: f.frp,
+      confidence: confidenceToNumber(f.confidence),
+      region: f.region,
+      acq_date: new Date(f.detectedAt).toISOString().slice(0, 10),
+      daynight: f.dayNight,
+      detectedAt: f.detectedAt,
+    }));
 }
 
 export function confidenceToNumber(c: FireConfidence | string | number | undefined): number {

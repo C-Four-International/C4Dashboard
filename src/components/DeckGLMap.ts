@@ -709,6 +709,7 @@ export class DeckGLMap {
   private protestSC: Supercluster | null = null;
   private techHQSC: Supercluster | null = null;
   private techEventSC: Supercluster | null = null;
+  private techEventSuperclusterSource: TechEventMarker[] = [];
   private datacenterSC: Supercluster | null = null;
   private militaryFlightSC: Supercluster | null = null;
   private militaryVesselSC: Supercluster | null = null;
@@ -1623,6 +1624,7 @@ export class DeckGLMap {
   }
 
   private rebuildTechEventSupercluster(source: TechEventMarker[] = this.filterByTime(this.techEvents, e => e.startDate)): void {
+    this.techEventSuperclusterSource = source;
     const points = source.map((e, i) => ({
       type: 'Feature' as const,
       geometry: { type: 'Point' as const, coordinates: [e.lng, e.lat] as [number, number] },
@@ -1935,7 +1937,7 @@ export class DeckGLMap {
         if (f.properties.cluster) {
           const props = f.properties as Record<string, unknown>;
           const leaves = this.techEventSC!.getLeaves(f.properties.cluster_id!, DeckGLMap.MAX_CLUSTER_LEAVES);
-          const items = leaves.map(l => this.techEvents[l.properties.index]).filter((x): x is TechEventMarker => !!x);
+          const items = leaves.map(l => this.techEventSuperclusterSource[l.properties.index]).filter((x): x is TechEventMarker => !!x);
           const clusterCount = Number(f.properties.point_count ?? items.length);
           const soonestDaysUntil = Number(props.soonestDaysUntil ?? Number.MAX_SAFE_INTEGER);
           const soonCount = Number(props.soonCount ?? 0);
@@ -1951,7 +1953,8 @@ export class DeckGLMap {
             sampled: items.length < clusterCount,
           };
         }
-        const item = this.techEvents[f.properties.index]!;
+        const item = this.techEventSuperclusterSource[f.properties.index];
+        if (!item) return null;
         return {
           id: `ep-${f.properties.index}`, lat: item.lat, lon: item.lng,
           count: 1, items: [item], location: item.location, country: item.country,
@@ -1959,7 +1962,7 @@ export class DeckGLMap {
           soonCount: item.daysUntil <= 14 ? 1 : 0,
           sampled: false,
         };
-      });
+      }).filter((x): x is NonNullable<typeof x> => x !== null);
     } else {
       this.techEventClusters = [];
     }
@@ -2149,6 +2152,12 @@ export class DeckGLMap {
       if (alertLayer) layers.push(alertLayer);
     }
 
+    // Happiness choropleth — rendered early so point markers remain visible above it
+    if (mapLayers.happiness) {
+      const choropleth = this.createHappinessChoroplethLayer();
+      if (choropleth) layers.push(choropleth);
+    }
+
     if (mapLayers.agriculturalStressDI) {
       layers.push(this.createAgriculturalStressLayer('DI_A', 'di', AGRICULTURAL_LAYER_OPACITY));
     } else {
@@ -2235,10 +2244,15 @@ export class DeckGLMap {
       }
     }
 
-    // Earthquakes layer + ghost for easier picking
-    if (mapLayers.natural && filteredEarthquakes.length > 0) {
-      layers.push(this.createEarthquakesLayer(filteredEarthquakes));
-      layers.push(this.createGhostLayer('earthquakes-layer', filteredEarthquakes, d => [d.location?.longitude ?? 0, d.location?.latitude ?? 0], { radiusMinPixels: 12 }));
+    // Earthquakes layer + ghost for easier picking (filter out invalid / Null Island coords)
+    const validEarthquakes = filteredEarthquakes.filter((d) => {
+      const lat = d.location?.latitude;
+      const lon = d.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    });
+    if (mapLayers.natural && validEarthquakes.length > 0) {
+      layers.push(this.createEarthquakesLayer(validEarthquakes));
+      layers.push(this.createGhostLayer('earthquakes-layer', validEarthquakes, d => [d.location!.longitude, d.location!.latitude], { radiusMinPixels: 12 }));
     }
 
     // Natural events layer
@@ -2487,14 +2501,10 @@ export class DeckGLMap {
       layers.push(...this.createKindnessLayers());
     }
 
-    // Phase 8: Happiness choropleth (rendered below point markers)
-    if (mapLayers.happiness) {
-      const choropleth = this.createHappinessChoroplethLayer();
-      if (choropleth) layers.push(choropleth);
-    }
-    // Phase 8: Species recovery zones
-    if (mapLayers.speciesRecovery && filteredSpeciesRecovery.length > 0) {
-      layers.push(this.createSpeciesRecoveryLayer(filteredSpeciesRecovery));
+    // Phase 8: Species recovery zones (keep static dataset visible if finite timeRange matches 0 items)
+    const speciesRecoveryToRender = filteredSpeciesRecovery.length > 0 ? filteredSpeciesRecovery : this.speciesRecoveryZones;
+    if (mapLayers.speciesRecovery && speciesRecoveryToRender.length > 0) {
+      layers.push(this.createSpeciesRecoveryLayer(speciesRecoveryToRender));
     }
     // Phase 8: Renewable energy installations
     if (mapLayers.renewableInstallations && this.renewableInstallations.length > 0) {
@@ -3416,14 +3426,15 @@ export class DeckGLMap {
 
   // Layer creation methods
   private createThreatScoreLayer(): Layer[] {
-    const regionalThreats = calculateRegionalThreats(this.newsLocations);
+    const filteredNews = this.filterByTime(this.newsLocations, (loc) => loc.timestamp);
+    const regionalThreats = calculateRegionalThreats(filteredNews);
     if (regionalThreats.length === 0) return [];
 
     const isLight = getCurrentTheme() === 'light';
     const zoom = this.maplibreMap?.getZoom() ?? 2;
     // Keep beacons slightly tighter at wide global zoom so dense regions never clump
     const zoomFactor = zoom < 3 ? 0.82 : zoom < 5 ? 0.94 : 1.0;
-    const triggerKey = [this.newsLocations.length, isLight, Math.round(zoom * 2)];
+    const triggerKey = [filteredNews.length, isLight, Math.round(zoom * 2)];
 
     // 1. Soft atmospheric outer halo (subtle peripheral cue, non-pickable)
     const haloLayer = new ScatterplotLayer<RegionalThreat>({
@@ -4693,7 +4704,6 @@ export class DeckGLMap {
 
   private createMilitaryVesselsLayer(vessels: MilitaryVessel[], opacity = 1): IconLayer<MilitaryVessel> {
     const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
-    const isAnimating = Boolean(this.replayState?.active && this.replayState.isPlaying);
     const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryVessel>({
       id: 'military-vessels-layer',
@@ -4712,8 +4722,8 @@ export class DeckGLMap {
       opacity,
       getAngle: (d: MilitaryVessel) => {
         const h = typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0;
-        // DeckGL IconLayer rotates counter-clockwise; negate clockwise bearing while animating
-        return isAnimating ? -h : h;
+        // DeckGL IconLayer rotates counter-clockwise; negate clockwise geographic bearing
+        return -h;
       },
       sizeScale: 1,
       sizeMinPixels: 9,
@@ -4721,7 +4731,7 @@ export class DeckGLMap {
       pickable: opacity > 0.1,
       updateTriggers: {
         getPosition: [replayTick],
-        getAngle: [replayTick, isAnimating],
+        getAngle: [replayTick],
         getColor: [focused],
       },
     });
@@ -4748,7 +4758,6 @@ export class DeckGLMap {
 
   private createMilitaryFlightsLayer(flights: MilitaryFlight[], opacity = 1): IconLayer<MilitaryFlight> {
     const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
-    const isAnimating = Boolean(this.replayState?.active && this.replayState.isPlaying);
     const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryFlight>({
       id: 'military-flights-layer',
@@ -4767,8 +4776,8 @@ export class DeckGLMap {
       opacity,
       getAngle: (d: MilitaryFlight) => {
         const h = typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0;
-        // DeckGL IconLayer rotates counter-clockwise; negate clockwise bearing while animating
-        return isAnimating ? -h : h;
+        // DeckGL IconLayer rotates counter-clockwise; negate clockwise geographic bearing
+        return -h;
       },
       sizeScale: 1,
       sizeMinPixels: 8,
@@ -4776,7 +4785,7 @@ export class DeckGLMap {
       pickable: opacity > 0.1,
       updateTriggers: {
         getPosition: [replayTick],
-        getAngle: [replayTick, isAnimating],
+        getAngle: [replayTick],
         getColor: [focused],
       },
     });
@@ -5560,6 +5569,9 @@ export class DeckGLMap {
   private createHappinessChoroplethLayer(): GeoJsonLayer | null {
     if (!this.countriesGeoJsonData || this.happinessScores.size === 0) return null;
     const scores = this.happinessScores;
+    let scoreSum = 0;
+    for (const v of scores.values()) scoreSum += v;
+    const scoreTrigger = `${scores.size}:${scoreSum.toFixed(3)}:${this.happinessYear}`;
     return new GeoJsonLayer({
       id: 'happiness-choropleth-layer',
       data: this.countriesGeoJsonData,
@@ -5581,7 +5593,7 @@ export class DeckGLMap {
       getLineWidth: 1,
       lineWidthMinPixels: 0.5,
       pickable: true,
-      updateTriggers: { getFillColor: [scores.size] },
+      updateTriggers: { getFillColor: [scoreTrigger] },
     });
   }
 
@@ -6090,8 +6102,8 @@ export class DeckGLMap {
         const hcName = obj.properties?.name ?? 'Unknown';
         const hcCode = obj.properties?.['ISO3166-1-Alpha-2'];
         const hcScore = hcCode ? this.happinessScores.get(hcCode as string) : undefined;
-        const hcScoreStr = hcScore != null ? hcScore.toFixed(1) : 'No data';
-        return { html: `<div class="deckgl-tooltip"><strong>${text(hcName)}</strong><br/>Happiness: ${hcScoreStr}/10${hcScore != null ? `<br/><span style="opacity:.7">${text(this.happinessSource)} (${this.happinessYear})</span>` : ''}</div>` };
+        if (hcScore == null) return null;
+        return { html: `<div class="deckgl-tooltip"><strong>${text(hcName)}</strong><br/>Happiness: ${hcScore.toFixed(1)}/10<br/><span style="opacity:.7">${text(this.happinessSource)} (${this.happinessYear})</span></div>` };
       }
       case 'species-recovery-layer': {
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.commonName)}</strong><br/>${text(obj.recoveryZone?.name ?? obj.region)}<br/><span style="opacity:.7">Status: ${text(obj.recoveryStatus)}</span></div>` };
@@ -10874,7 +10886,9 @@ export class DeckGLMap {
   }
 
   private createDisplacementArcsLayer(): ArcLayer<DisplacementFlow> {
-    const withCoords = this.displacementFlows.filter(f => f.originLat != null && f.asylumLat != null);
+    const withCoords = this.displacementFlows.filter(
+      (f) => f.originLat != null && f.originLon != null && f.asylumLat != null && f.asylumLon != null,
+    );
     const top50 = withCoords.slice(0, 50);
     const maxCount = Math.max(1, ...top50.map(f => f.refugees));
     return new ArcLayer<DisplacementFlow>({
@@ -10895,8 +10909,12 @@ export class DeckGLMap {
     const layers: Layer[] = [];
     if (this.climateAnomalies.length === 0) return layers;
 
-    const warmAnomalies = this.climateAnomalies.filter(a => a.type === 'warm' || a.tempDelta > 0);
-    const coldAnomalies = this.climateAnomalies.filter(a => a.type === 'cold' || a.tempDelta < 0 || (a.type === 'wet' && a.tempDelta <= 0));
+    const warmAnomalies = this.climateAnomalies.filter(
+      (a) => a.type === 'warm' || (a.type !== 'cold' && a.type !== 'wet' && a.type !== 'dry' && a.tempDelta > 0),
+    );
+    const coldAnomalies = this.climateAnomalies.filter(
+      (a) => a.type === 'cold' || a.type === 'wet' || (a.type !== 'warm' && a.type !== 'dry' && a.tempDelta < 0),
+    );
 
     // Ambient warm glow for positive temperature anomalies
     if (warmAnomalies.length > 0) {
@@ -10955,14 +10973,14 @@ export class DeckGLMap {
       lineWidthMinPixels: 1.5,
       getLineColor: (d) => (d.severity === 'extreme' ? [255, 255, 255, 240] : [255, 255, 255, 180]),
       getFillColor: (d) => {
+        if (d.type === 'wet') return [20, 184, 166, 230];
+        if (d.type === 'dry') return [245, 158, 11, 230];
         if (d.type === 'warm' || d.tempDelta > 0) {
           return d.severity === 'extreme' ? [239, 68, 68, 240] : [249, 115, 22, 230];
         }
         if (d.type === 'cold' || d.tempDelta < 0) {
           return d.severity === 'extreme' ? [2, 132, 199, 240] : [14, 165, 233, 230];
         }
-        if (d.type === 'wet') return [20, 184, 166, 230];
-        if (d.type === 'dry') return [245, 158, 11, 230];
         return [168, 85, 247, 230];
       },
       pickable: true,
