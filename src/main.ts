@@ -1,7 +1,6 @@
 import './styles/base-layer.css';
 import './styles/happy-theme.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
-// Vercel analytics loaded lazily only on vercel.app hosts
 
 import { App } from './App';
 
@@ -217,7 +216,6 @@ const GOOGLE_ADS_ID = 'AW-18128324451';
 let gtagScriptLoaded = false;
 let ga4Configured = false;
 let googleAdsConfigured = false;
-let vercelAnalyticsLoaded = false;
 let apiKeysSnapshotSent = false;
 
 function ensureGtagScriptLoaded(): void {
@@ -287,12 +285,6 @@ function applyTrackingConsent(prefs: CookieConsentPreferences | null): void {
   }
 
   if (analyticsAllowed) {
-    if (!vercelAnalyticsLoaded && location.hostname.includes('vercel.app')) {
-      vercelAnalyticsLoaded = true;
-      void import('@vercel/analytics').then(({ inject }) => inject()).catch(() => {});
-      void import('@vercel/speed-insights').then(({ injectSpeedInsights }) => injectSpeedInsights()).catch(() => {});
-    }
-
     void initAnalytics().then(() => {
       if (!apiKeysSnapshotSent) {
         apiKeysSnapshotSent = true;

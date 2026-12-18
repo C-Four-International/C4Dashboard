@@ -281,7 +281,7 @@ export class CookieConsent {
             <div class="cookie-prefs-item-info">
               <div class="cookie-prefs-item-title">Analytics</div>
               <div class="cookie-prefs-item-desc">
-                Allows Google Analytics (GA4), PostHog, and Vercel Analytics to measure traffic and feature performance.
+                Allows Google Analytics (GA4) and PostHog to measure traffic and feature performance.
               </div>
             </div>
             <span class="cookie-switch">
