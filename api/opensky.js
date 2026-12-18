@@ -6,10 +6,10 @@ export const config = { runtime: 'edge' };
 let cachedToken = null;
 let tokenExpiresAt = 0;
 
-// In-memory raw text cache for states response to prevent duplicate upstream calls and eliminate JSON parse/stringify
-let cachedStatesText = null;
-let cachedStatesTimestamp = 0;
-const STATES_CACHE_TTL_MS = 60 * 1000; // 60 seconds
+// In-memory raw text cache keyed by query string to prevent duplicate upstream calls (including regional bboxes)
+const statesCache = new Map();
+const MAX_STATES_CACHE_ENTRIES = 24;
+const STATES_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes to protect OpenSky credit quota
 
 async function getOpenSkyToken() {
   if (cachedToken && Date.now() < tokenExpiresAt) {
@@ -103,12 +103,14 @@ export default async function handler(req, res) {
   try {
     const url = new URL(reqUrl, `http://${req.headers?.host || (req.headers?.get && req.headers.get('host')) || 'localhost'}`);
     const query = url.search;
+    const cacheKey = query && query !== '?' ? query : '__all__';
+    const cachedEntry = statesCache.get(cacheKey);
 
-    // Check warm cache for default/empty queries to save active CPU
+    // Check warm cache for any query (full or regional bbox) to protect OpenSky quota and CPU
     const now = Date.now();
-    if (!isDebug && (!query || query === '?') && cachedStatesText && (now - cachedStatesTimestamp < STATES_CACHE_TTL_MS)) {
-      return sendText(200, cachedStatesText, {
-        'Cache-Control': 'public, max-age=15, s-maxage=60, stale-while-revalidate=300',
+    if (!isDebug && cachedEntry && (now - cachedEntry.timestamp < STATES_CACHE_TTL_MS)) {
+      return sendText(200, cachedEntry.text, {
+        'Cache-Control': 'public, max-age=30, s-maxage=120, stale-while-revalidate=300',
         'X-Cache': 'HIT',
       });
     }
@@ -143,9 +145,9 @@ export default async function handler(req, res) {
     });
 
     if (!response.ok) {
-      if (cachedStatesText) {
-        return sendText(200, cachedStatesText, {
-          'Cache-Control': 'public, max-age=15, s-maxage=60, stale-while-revalidate=300',
+      if (cachedEntry) {
+        return sendText(200, cachedEntry.text, {
+          'Cache-Control': 'public, max-age=30, s-maxage=120, stale-while-revalidate=300',
           'X-Cache': 'STALE',
         });
       }
@@ -154,19 +156,28 @@ export default async function handler(req, res) {
 
     // Stream/read text directly to eliminate multi-megabyte JSON.parse & JSON.stringify Active CPU
     const text = await response.text();
-    if (!query || query === '?') {
-      cachedStatesText = text;
-      cachedStatesTimestamp = Date.now();
+    if (statesCache.size >= MAX_STATES_CACHE_ENTRIES && !statesCache.has(cacheKey)) {
+      const oldestKey = statesCache.keys().next().value;
+      if (oldestKey !== undefined) statesCache.delete(oldestKey);
     }
+    statesCache.set(cacheKey, { text, timestamp: Date.now() });
 
     return sendText(200, text, {
-      'Cache-Control': 'public, max-age=15, s-maxage=60, stale-while-revalidate=300',
+      'Cache-Control': 'public, max-age=30, s-maxage=120, stale-while-revalidate=300',
       'X-Cache': 'MISS',
     });
   } catch (error) {
-    if (cachedStatesText) {
-      return sendText(200, cachedStatesText, {
-        'Cache-Control': 'public, max-age=15, s-maxage=60, stale-while-revalidate=300',
+    const staleEntry = statesCache.get((() => {
+      try {
+        const u = new URL(reqUrl, `http://${req.headers?.host || (req.headers?.get && req.headers.get('host')) || 'localhost'}`);
+        return u.search && u.search !== '?' ? u.search : '__all__';
+      } catch {
+        return '__all__';
+      }
+    })());
+    if (staleEntry) {
+      return sendText(200, staleEntry.text, {
+        'Cache-Control': 'public, max-age=30, s-maxage=120, stale-while-revalidate=300',
         'X-Cache': 'STALE-ERROR',
       });
     }

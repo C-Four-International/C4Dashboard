@@ -503,6 +503,7 @@ export class App {
         { name: 'cables', fn: () => this.dataLoader.loadCableActivity(), intervalMs: 30 * 60 * 1000, condition: () => this.state.mapLayers.cables },
         { name: 'cableHealth', fn: () => this.dataLoader.loadCableHealth(), intervalMs: 5 * 60 * 1000, condition: () => this.state.mapLayers.cables },
         { name: 'flights', fn: () => this.dataLoader.loadFlightDelays(), intervalMs: 10 * 60 * 1000, condition: () => this.state.mapLayers.flights },
+        { name: 'militaryFlights', fn: () => this.dataLoader.refreshMilitaryFlights(), intervalMs: 30 * 1000, condition: () => this.state.mapLayers.military && !this.state.isPlaybackMode },
         { name: 'humanConflict', fn: () => this.dataLoader.loadHumanConflict(true), intervalMs: 24 * 60 * 60 * 1000, condition: () => this.state.mapLayers.humanConflict },
         /*  { name: 'cyberThreats', fn: () => {
             this.state.cyberThreatsCache = null;

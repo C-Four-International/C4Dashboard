@@ -2,11 +2,11 @@ import { getCorsHeaders, isDisallowedOrigin } from './_cors.js';
 
 export const config = { runtime: 'edge' };
 
-// In-memory raw text cache for warm edge/serverless instances (5 minutes TTL)
+// In-memory raw text cache for warm edge/serverless instances (30 seconds TTL)
 // Storing pre-serialized string eliminates megabytes of JSON.parse & JSON.stringify Active CPU
 let cachedText = null;
 let cacheTimestamp = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 30 * 1000;
 
 export default async function handler(req, res) {
   const corsHeaders = getCorsHeaders(req, 'GET, OPTIONS');
@@ -48,7 +48,7 @@ export default async function handler(req, res) {
   const now = Date.now();
   if (cachedText && (now - cacheTimestamp < CACHE_TTL_MS)) {
     return sendText(200, cachedText, {
-      'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=300',
+      'Cache-Control': 'public, max-age=15, s-maxage=30, stale-while-revalidate=120',
       'X-Cache': 'HIT',
     });
   }
@@ -90,7 +90,7 @@ export default async function handler(req, res) {
     if (mergedAc.length === 0) {
       if (cachedText) {
         return sendText(200, cachedText, {
-          'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=300',
+          'Cache-Control': 'public, max-age=15, s-maxage=30, stale-while-revalidate=120',
           'X-Cache': 'STALE',
         });
       }
@@ -107,13 +107,13 @@ export default async function handler(req, res) {
     cacheTimestamp = Date.now();
 
     return sendText(200, payload, {
-      'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=300',
+      'Cache-Control': 'public, max-age=15, s-maxage=30, stale-while-revalidate=120',
       'X-Cache': 'MISS',
     });
   } catch (error) {
     if (cachedText) {
       return sendText(200, cachedText, {
-        'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=300',
+        'Cache-Control': 'public, max-age=15, s-maxage=30, stale-while-revalidate=120',
         'X-Cache': 'STALE-ERROR',
       });
     }

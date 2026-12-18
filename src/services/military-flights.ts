@@ -27,6 +27,9 @@ const DIRECT_OPENSKY_BASE_URL = wsRelayUrl
 const isLocalhostRuntime = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
 let flightCache: { data: MilitaryFlight[]; expiresAt: number } | null = null;
+let openSkyCache: { data: MilitaryFlight[]; expiresAt: number } | null = null;
+const FLIGHT_CACHE_TTL_MS = 25 * 1000; // 25s client cache aligned with 30s ADS-B refresh
+const OPENSKY_CACHE_TTL_MS = 3 * 60 * 1000; // 3m OpenSky cache to protect credit quota
 
 // Track flight history for trails
 const flightHistory = new Map<string, { positions: [number, number][]; lastUpdate: number }>();
@@ -668,12 +671,14 @@ export async function fetchMilitaryFlights(): Promise<{
       return { flights: flightCache.data, clusters };
     }
 
-    // Query BOTH the dedicated military ADSB feeds AND OpenSky in parallel.
-    // Combining them gives comprehensive global coverage (OpenSky covers broad airspace,
-    // ADSB feeds provide real-time high-density tactical coverage).
+    // Query ADS-B on every refresh cycle (25-30s), while only querying OpenSky every ~3m
+    // to protect OpenSky credit quotas and avoid 429s.
+    const shouldFetchOpenSky = !openSkyCache || Date.now() >= openSkyCache.expiresAt;
     const [adsbResult, openSkyResult] = await Promise.allSettled([
       fetchFromFallbackSources(),
-      fetchFromOpenSky(),
+      shouldFetchOpenSky
+        ? fetchFromOpenSky()
+        : Promise.resolve(openSkyCache!.data),
     ]);
 
     const flightsMap = new Map<string, MilitaryFlight>();
@@ -688,8 +693,14 @@ export async function fetchMilitaryFlights(): Promise<{
       console.warn(`[Military Flights] ADSB feeds failed:`, adsbResult.reason);
     }
 
-    // 2. Ingest OpenSky regional queries and add unique flights
+    // 2. Ingest OpenSky regional queries (or cached OpenSky flights) and add unique contacts
     if (openSkyResult.status === 'fulfilled' && openSkyResult.value.length > 0) {
+      if (shouldFetchOpenSky) {
+        openSkyCache = {
+          data: openSkyResult.value,
+          expiresAt: Date.now() + OPENSKY_CACHE_TTL_MS,
+        };
+      }
       let addedFromOpenSky = 0;
       for (const flight of openSkyResult.value) {
         if (!flightsMap.has(flight.hexCode)) {
@@ -697,7 +708,7 @@ export async function fetchMilitaryFlights(): Promise<{
           addedFromOpenSky++;
         }
       }
-      console.log(`[Military Flights] Added ${addedFromOpenSky} additional unique flights from OpenSky (total: ${flightsMap.size})`);
+      console.log(`[Military Flights] Added ${addedFromOpenSky} additional unique flights from OpenSky (${shouldFetchOpenSky ? 'fresh' : 'cached'}, total: ${flightsMap.size})`);
     } else if (openSkyResult.status === 'rejected') {
       console.warn(`[Military Flights] OpenSky query failed:`, openSkyResult.reason);
     }
@@ -712,10 +723,9 @@ export async function fetchMilitaryFlights(): Promise<{
     flights = await enrichFlightsWithWingbits(flights);
     flights = flights.filter((f) => !shouldFilterOutAircraft(f));
 
-    // Cache for 3-5 minutes (base 3 min + up to 1 min jitter) to keep aircraft positions accurate
-    const jitter = Math.floor(Math.random() * 60 * 1000);
-    const cacheTtl = (3 * 60 * 1000) + jitter;
-    flightCache = { data: flights, expiresAt: Date.now() + cacheTtl };
+    // Cache combined snapshot briefly (25s + up to 5s jitter) so 30s ADS-B polling records dense frames
+    const jitter = Math.floor(Math.random() * 5 * 1000);
+    flightCache = { data: flights, expiresAt: Date.now() + FLIGHT_CACHE_TTL_MS + jitter };
 
     // Generate clusters
     const clusters = clusterFlights(flights);

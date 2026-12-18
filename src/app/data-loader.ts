@@ -1548,6 +1548,37 @@ export class DataLoaderManager implements AppModule {
     }
   }
 
+  /**
+   * Lightweight 30s refresh for military flights (ADS-B fresh every cycle; OpenSky cached ~3m).
+   * Records dense frames into MilitaryReplayStore without re-fetching vessels or triggering modals.
+   */
+  async refreshMilitaryFlights(): Promise<void> {
+    if (!this.ctx.mapLayers.military || this.ctx.isPlaybackMode) return;
+    try {
+      const flightData = await fetchMilitaryFlights();
+      if (flightData.flights.length === 0) return;
+
+      const existing = this.ctx.intelligenceCache.military;
+      const vessels = existing?.vessels ?? [];
+      const vesselClusters = existing?.vesselClusters ?? [];
+      this.ctx.intelligenceCache.military = {
+        flights: flightData.flights,
+        flightClusters: flightData.clusters,
+        vessels,
+        vesselClusters,
+      };
+      this.ctx.map?.setMilitaryFlights(flightData.flights, flightData.clusters);
+      dataFreshness.recordUpdate('opensky', flightData.flights.length);
+      const militaryCount = flightData.flights.length + vessels.length;
+      this.ctx.statusPanel?.updateFeed('Military', {
+        status: militaryCount > 0 ? 'ok' : 'warning',
+        itemCount: militaryCount,
+      });
+    } catch (error) {
+      console.warn('[DataLoader] Military flight refresh failed:', error);
+    }
+  }
+
   async loadMilitary(): Promise<void> {
     if (this.ctx.intelligenceCache.military) {
       const { flights, flightClusters, vessels, vesselClusters } = this.ctx.intelligenceCache.military;
