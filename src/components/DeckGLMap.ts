@@ -601,6 +601,7 @@ export class DeckGLMap {
   private usStateFeatures: any[] = [];
   private canadaProvinceFeatures: any[] = [];
   private aqiData: AQIStation[] = [];
+  private lastAqiMoveKey = '';
   private aqiStationCache = new Map<number, AQIStation>();
   private aqiUsingLiveFeed = false;
   private lastAqiBounds: string = '';
@@ -854,9 +855,16 @@ export class DeckGLMap {
 
     this.maplibreMap?.on('moveend', () => {
       this.updateScaleBar();
-      if (this.state.layers.aqi && this.isLayerVisible('aqi')) {
-        this.debouncedRebuildLayers();
-        this.scheduleAqiFetch();
+      if (this.state.layers.aqi && this.isLayerVisible('aqi') && this.maplibreMap) {
+        const c = this.maplibreMap.getCenter();
+        const z = this.maplibreMap.getZoom();
+        // Skip layer rebuild & refetch on pure tilt/rotate drags where center & zoom didn't move
+        const moveKey = `${c.lat.toFixed(3)}:${c.lng.toFixed(3)}:${z.toFixed(2)}`;
+        if (moveKey !== this.lastAqiMoveKey) {
+          this.lastAqiMoveKey = moveKey;
+          this.debouncedRebuildLayers();
+          this.scheduleAqiFetch();
+        }
       }
     });
 
@@ -2947,6 +2955,8 @@ export class DeckGLMap {
           getFillColor: (d) => getAqiColorRgba(d.aqi, 0.2),
           stroked: false,
           filled: true,
+          billboard: true,
+          parameters: { depthCompare: 'always' },
           pickable: false,
         }),
       );
@@ -2963,6 +2973,8 @@ export class DeckGLMap {
         radiusUnits: 'pixels',
         stroked: true,
         filled: true,
+        billboard: true,
+        parameters: { depthCompare: 'always' },
         getLineColor: [...strokeRgb, isLight ? 235 : 210],
         getLineWidth: 1.75,
         lineWidthUnits: 'pixels',
@@ -2982,6 +2994,7 @@ export class DeckGLMap {
         getColor: (d) => getAqiTextColorRgba(d.avgAqi),
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontWeight: 700,
+        billboard: true,
         getPixelOffset: [0, -5],
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
@@ -2999,6 +3012,7 @@ export class DeckGLMap {
         getColor: (d) => getAqiTextColorRgba(d.avgAqi, 0.9),
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontWeight: 600,
+        billboard: true,
         getPixelOffset: [0, 9],
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
@@ -3020,6 +3034,8 @@ export class DeckGLMap {
         radiusUnits: 'pixels',
         stroked: true,
         filled: true,
+        billboard: true,
+        parameters: { depthCompare: 'always' },
         getLineColor: [...strokeRgb, isLight ? 225 : 200],
         getLineWidth: 1.4,
         lineWidthUnits: 'pixels',
@@ -3044,6 +3060,7 @@ export class DeckGLMap {
         getColor: (d) => getAqiTextColorRgba(d.aqi),
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontWeight: 700,
+        billboard: true,
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
         parameters: { depthCompare: 'always' },
