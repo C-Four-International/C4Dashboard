@@ -196,6 +196,7 @@ import { initMetaTags } from '@/services/meta-tags';
 import { installRuntimeFetchPatch } from '@/services/runtime';
 import { loadDesktopSecrets } from '@/services/runtime-config';
 import { initAnalytics, disableAnalytics, trackApiKeysSnapshot } from '@/services/analytics';
+import { GA4_MEASUREMENT_ID } from '@/services/ga4-events';
 import { applyStoredTheme } from '@/utils/theme-manager';
 import { SITE_VARIANT } from '@/config/variant';
 import { clearChunkReloadGuard, installChunkReloadGuard } from '@/bootstrap/chunk-reload';
@@ -212,12 +213,12 @@ import { DiscordPopup } from './components/DiscordPopup';
 const chunkReloadStorageKey = installChunkReloadGuard(__APP_VERSION__);
 
 // Granular Consent-Gated Tracking Logic
-const GA4_MEASUREMENT_ID = 'G-WNGWLK05V3';
 const GOOGLE_ADS_ID = 'AW-18128324451';
 let gtagScriptLoaded = false;
 let ga4Configured = false;
 let googleAdsConfigured = false;
 let vercelAnalyticsLoaded = false;
+let apiKeysSnapshotSent = false;
 
 function ensureGtagScriptLoaded(): void {
   if (gtagScriptLoaded || typeof document === 'undefined') return;
@@ -269,7 +270,11 @@ function applyTrackingConsent(prefs: CookieConsentPreferences | null): void {
 
     if (analyticsAllowed && !ga4Configured) {
       ga4Configured = true;
-      gtag('config', GA4_MEASUREMENT_ID);
+      const isDebug =
+        location.hostname === 'localhost' ||
+        location.hostname === '127.0.0.1' ||
+        new URLSearchParams(location.search).get('ga_debug') === '1';
+      gtag('config', GA4_MEASUREMENT_ID, isDebug ? { debug_mode: true } : {});
     }
 
     if (advertisingAllowed && !googleAdsConfigured) {
@@ -289,7 +294,10 @@ function applyTrackingConsent(prefs: CookieConsentPreferences | null): void {
     }
 
     void initAnalytics().then(() => {
-      trackApiKeysSnapshot();
+      if (!apiKeysSnapshotSent) {
+        apiKeysSnapshotSent = true;
+        trackApiKeysSnapshot();
+      }
     });
   } else {
     disableAnalytics();
@@ -318,8 +326,7 @@ if (initialConsentPrefs !== null) {
 } else {
   const initBanner = () => {
     const banner = new CookieConsent({
-      onSave: (prefs) => {
-        applyTrackingConsent(prefs);
+      onSave: () => {
         showDiscordPopupIfNeeded();
       },
     });

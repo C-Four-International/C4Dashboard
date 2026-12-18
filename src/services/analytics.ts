@@ -1,14 +1,16 @@
 /**
- * PostHog Analytics Service
+ * Unified Analytics Service (GA4 + PostHog)
  *
- * Always active when VITE_POSTHOG_KEY is set. No consent gate.
- * All exports are no-ops when the key is absent (dev/local).
+ * Strictly gated behind the user's Analytics cookie consent choice.
+ * Forwards all allowlisted `wm_*` events (plus a normalized `tool_used` event
+ * for user-initiated interactions) to Google Analytics 4 (`G-WNGWLK05V3`),
+ * and optionally to PostHog when VITE_POSTHOG_KEY is configured.
  *
  * Data safety:
  * - Typed allowlists per event — unlisted properties silently dropped
- * - sanitize_properties callback strips strings matching API key prefixes
+ * - sanitize_properties strips strings matching API key prefixes
+ * - GA4 events route exclusively to `G-WNGWLK05V3` (never to Google Ads)
  * - No session recordings, no autocapture
- * - distinct_id is a random UUID — pseudonymous, not identifiable
  */
 
 import { isDesktopRuntime } from './runtime';
@@ -16,6 +18,12 @@ import { getRuntimeConfigSnapshot, type RuntimeSecretKey } from './runtime-confi
 import { SITE_VARIANT } from '@/config';
 import { isMobileDevice } from '@/utils';
 import { invokeTauri } from './tauri-bridge';
+import {
+  buildGA4EventParams,
+  GA4_MEASUREMENT_ID,
+  mapEventToToolUsed,
+  type ToolCategory,
+} from './ga4-events';
 
 // ── Installation identity ──
 
@@ -278,9 +286,58 @@ export function disableAnalytics(): void {
   } catch { /* ignore storage errors */ }
 }
 
+function sendGA4Event(
+  eventName: string,
+  safeProps: Record<string, unknown>,
+  useBeacon = false,
+): void {
+  if (!analyticsConsentGranted || typeof window === 'undefined') return;
+  const gtag = (window as unknown as { gtag?: (...args: unknown[]) => void }).gtag;
+  if (typeof gtag !== 'function') return;
+
+  try {
+    const specificParams = buildGA4EventParams(eventName, safeProps, {
+      sendTo: GA4_MEASUREMENT_ID,
+      useBeacon,
+    });
+    gtag('event', eventName, specificParams);
+
+    const toolUsed = mapEventToToolUsed(eventName, safeProps);
+    if (toolUsed) {
+      const toolParams = buildGA4EventParams('tool_used', { ...toolUsed }, {
+        sendTo: GA4_MEASUREMENT_ID,
+        useBeacon,
+      });
+      gtag('event', 'tool_used', toolParams);
+    }
+  } catch { /* ignore gtag errors */ }
+}
+
+export function trackToolUsed(
+  toolCategory: ToolCategory,
+  toolName: string,
+  toolAction: string,
+  toolTarget: string,
+  sourceEvent = 'custom_tool',
+): void {
+  if (!analyticsConsentGranted || typeof window === 'undefined') return;
+  const gtag = (window as unknown as { gtag?: (...args: unknown[]) => void }).gtag;
+  if (typeof gtag !== 'function') return;
+  try {
+    gtag('event', 'tool_used', buildGA4EventParams('tool_used', {
+      tool_category: toolCategory,
+      tool_name: toolName,
+      tool_action: toolAction,
+      tool_target: toolTarget,
+      source_event: sourceEvent,
+    }, { sendTo: GA4_MEASUREMENT_ID }));
+  } catch { /* ignore gtag errors */ }
+}
+
 export function trackEvent(name: string, props?: Record<string, unknown>): void {
   if (!analyticsConsentGranted) return;
   const safeProps = props ? sanitizeProps(name, props) : {};
+  sendGA4Event(name, safeProps, false);
   if (!posthogInstance) {
     if (isDesktopRuntime() && POSTHOG_KEY) enqueueOffline(name, safeProps);
     return;
@@ -290,8 +347,10 @@ export function trackEvent(name: string, props?: Record<string, unknown>): void 
 
 /** Use sendBeacon transport for events fired just before page reload. */
 export function trackEventBeforeUnload(name: string, props?: Record<string, unknown>): void {
-  if (!posthogInstance) return;
+  if (!analyticsConsentGranted) return;
   const safeProps = props ? sanitizeProps(name, props) : {};
+  sendGA4Event(name, safeProps, true);
+  if (!posthogInstance) return;
   posthogInstance.capture(name, safeProps, { transport: 'sendBeacon' });
 }
 
