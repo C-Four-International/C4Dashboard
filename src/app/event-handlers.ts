@@ -546,10 +546,21 @@ export class EventHandlerManager implements AppModule {
       }
     });
 
-    const langSelect = document.getElementById('headerLanguageSelect') as HTMLSelectElement | null;
-    langSelect?.addEventListener('change', () => {
-      const nextLang = langSelect.value;
-      if (nextLang && nextLang !== getCurrentLanguage()) {
+    const langDropdown = document.getElementById('headerLanguageSelect');
+    const langTrigger = document.getElementById('headerLanguageTrigger');
+    langTrigger?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!langDropdown) return;
+      const isOpen = langDropdown.classList.toggle('open');
+      langTrigger.setAttribute('aria-expanded', String(isOpen));
+    });
+    langDropdown?.addEventListener('click', (e) => {
+      const opt = (e.target as HTMLElement).closest<HTMLElement>('.header-settings-lang-option');
+      const nextLang = opt?.dataset.lang;
+      if (!nextLang) return;
+      langDropdown.classList.remove('open');
+      langTrigger?.setAttribute('aria-expanded', 'false');
+      if (nextLang !== getCurrentLanguage()) {
         const langHint = document.getElementById('headerLanguageCodeHint');
         if (langHint) {
           langHint.textContent = `${nextLang.toUpperCase()} · …`;
@@ -621,9 +632,13 @@ export class EventHandlerManager implements AppModule {
     });
 
     const currentLang = getCurrentLanguage();
-    const langSelect = document.getElementById('headerLanguageSelect') as HTMLSelectElement | null;
-    if (langSelect && langSelect.value !== currentLang) {
-      langSelect.value = currentLang;
+    const langDropdown = document.getElementById('headerLanguageSelect');
+    if (langDropdown) {
+      langDropdown.querySelectorAll<HTMLElement>('.header-settings-lang-option').forEach((opt) => {
+        const isSelected = opt.dataset.lang === currentLang;
+        opt.classList.toggle('selected', isSelected);
+        opt.setAttribute('aria-selected', String(isSelected));
+      });
     }
     const langHint = document.getElementById('headerLanguageCodeHint');
     if (langHint) {

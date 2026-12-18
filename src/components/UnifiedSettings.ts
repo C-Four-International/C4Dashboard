@@ -1,7 +1,7 @@
 import { FEEDS, INTEL_SOURCES, SOURCE_REGION_MAP } from '@/config/feeds';
 import { PANEL_CATEGORY_MAP } from '@/config/panels';
 import { SITE_VARIANT } from '@/config/variant';
-import { LANGUAGES, changeLanguage, getCurrentLanguage, t } from '@/services/i18n';
+import { LANGUAGES, changeLanguage, getCurrentLanguage, renderLanguageFlagHtml, t } from '@/services/i18n';
 import { getAiFlowSettings, setAiFlowSetting, getStreamQuality, setStreamQuality, STREAM_QUALITY_OPTIONS } from '@/services/ai-flow-settings';
 import type { StreamQuality } from '@/services/ai-flow-settings';
 import { escapeHtml } from '@/utils/sanitize';
@@ -24,48 +24,6 @@ export interface UnifiedSettingsConfig {
 }
 
 type TabId = 'general' | 'panels' | 'sources';
-
-const LANGUAGE_FLAG_SVGS: Record<string, string> = {
-  // GB
-  en: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#012169"/><path d="M0 0l20 14M20 0L0 14" stroke="#fff" stroke-width="2.6"/><path d="M0 0l20 14M20 0L0 14" stroke="#C8102E" stroke-width="1.3"/><path d="M10 0v14M0 7h20" stroke="#fff" stroke-width="4.2"/><path d="M10 0v14M0 7h20" stroke="#C8102E" stroke-width="2.5"/></svg>',
-  // SA
-  ar: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#006C35"/><rect x="4" y="4.5" width="12" height="2" rx="0.8" fill="#fff" opacity="0.9"/><rect x="5" y="9" width="10" height="1.2" rx="0.6" fill="#fff"/></svg>',
-  // CN
-  zh: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#DE2910"/><polygon points="4,2.2 4.6,4 6.5,4 5,5.1 5.6,6.9 4,5.8 2.4,6.9 3,5.1 1.5,4 3.4,4" fill="#FFDE00"/><circle cx="8" cy="2.1" r="0.6" fill="#FFDE00"/><circle cx="9.3" cy="3.5" r="0.6" fill="#FFDE00"/><circle cx="9.3" cy="5.4" r="0.6" fill="#FFDE00"/><circle cx="8" cy="6.8" r="0.6" fill="#FFDE00"/></svg>',
-  // FR
-  fr: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="6.67" height="14" fill="#0055A4"/><rect x="6.67" width="6.67" height="14" fill="#fff"/><rect x="13.33" width="6.67" height="14" fill="#EF4135"/></svg>',
-  // DE
-  de: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.67" fill="#000"/><rect y="4.67" width="20" height="4.67" fill="#DD0000"/><rect y="9.33" width="20" height="4.67" fill="#FFCE00"/></svg>',
-  // GR
-  el: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#0D5EAF"/><path d="M0 2.33h20M0 5.44h20M0 8.56h20M0 11.67h20" stroke="#fff" stroke-width="1.55"/><rect width="7.8" height="7.8" fill="#0D5EAF"/><path d="M3.9 0v7.8M0 3.9h7.8" stroke="#fff" stroke-width="1.6"/></svg>',
-  // ES
-  es: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#AA151B"/><rect y="3.5" width="20" height="7" fill="#F1BF00"/><rect x="4.6" y="5.3" width="1.8" height="3.2" rx="0.5" fill="#AA151B"/></svg>',
-  // IT
-  it: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="6.67" height="14" fill="#009246"/><rect x="6.67" width="6.67" height="14" fill="#fff"/><rect x="13.33" width="6.67" height="14" fill="#CE2B37"/></svg>',
-  // PL
-  pl: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="7" fill="#fff"/><rect y="7" width="20" height="7" fill="#DC143C"/></svg>',
-  // PT
-  pt: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="8" height="14" fill="#006600"/><rect x="8" width="12" height="14" fill="#FF0000"/><circle cx="8" cy="7" r="2.6" fill="#FFCC00"/><circle cx="8" cy="7" r="1.4" fill="#003399"/></svg>',
-  // NL
-  nl: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.67" fill="#AE1C28"/><rect y="4.67" width="20" height="4.67" fill="#fff"/><rect y="9.33" width="20" height="4.67" fill="#21468B"/></svg>',
-  // SE
-  sv: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#006AA7"/><path d="M7.2 0v14M0 7h20" stroke="#FECC00" stroke-width="2.8"/></svg>',
-  // RU
-  ru: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.67" fill="#fff"/><rect y="4.67" width="20" height="4.67" fill="#0039A6"/><rect y="9.33" width="20" height="4.67" fill="#D52B1E"/></svg>',
-  // JP
-  ja: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#fff"/><circle cx="10" cy="7" r="4" fill="#BC002D"/></svg>',
-  // TH
-  th: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#A51931"/><rect y="2.33" width="20" height="9.33" fill="#F4F5F8"/><rect y="4.67" width="20" height="4.67" fill="#2D2A4A"/></svg>',
-  // TR
-  tr: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#E30A17"/><circle cx="8" cy="7" r="3.4" fill="#fff"/><circle cx="8.9" cy="7" r="2.75" fill="#E30A17"/><polygon points="12.6,5.2 13.05,6.4 14.3,6.4 13.3,7.15 13.7,8.35 12.6,7.6 11.5,8.35 11.9,7.15 10.9,6.4 12.15,6.4" fill="#fff"/></svg>',
-  // VN
-  vi: '<svg viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#DA251D"/><polygon points="10,2.8 11.05,6.05 14.45,6.05 11.7,8.05 12.75,11.3 10,9.3 7.25,11.3 8.3,8.05 5.55,6.05 8.95,6.05" fill="#FFCD00"/></svg>',
-};
-
-function renderLangFlag(code: string, fallback: string): string {
-  const svg = LANGUAGE_FLAG_SVGS[code];
-  return svg ? `<span class="unified-settings-lang-flag">${svg}</span>` : `<span class="unified-settings-lang-flag">${fallback}</span>`;
-}
 
 export class UnifiedSettings {
   private overlay: HTMLElement;
@@ -400,13 +358,13 @@ export class UnifiedSettings {
     html += `<div class="ai-flow-section-label">${t('header.languageLabel')}</div>`;
     html += `<div class="unified-settings-lang-dropdown">`;
     html += `<button type="button" class="unified-settings-lang-trigger" aria-haspopup="listbox" aria-expanded="false">`;
-    html += `<span class="unified-settings-lang-value">${renderLangFlag(activeLang.code, activeLang.flag)}<span>${activeLang.label}</span></span>`;
+    html += `<span class="unified-settings-lang-value">${renderLanguageFlagHtml(activeLang.code, activeLang.flag)}<span>${activeLang.label}</span></span>`;
     html += `<span class="unified-settings-lang-chevron" aria-hidden="true">▾</span>`;
     html += `</button>`;
     html += `<div class="unified-settings-lang-menu" role="listbox">`;
     for (const lang of LANGUAGES) {
       const isSelected = lang.code === currentLang;
-      html += `<button type="button" class="unified-settings-lang-option${isSelected ? ' selected' : ''}" role="option" aria-selected="${isSelected}" data-lang="${lang.code}">${renderLangFlag(lang.code, lang.flag)}<span>${lang.label}</span></button>`;
+      html += `<button type="button" class="unified-settings-lang-option${isSelected ? ' selected' : ''}" role="option" aria-selected="${isSelected}" data-lang="${lang.code}">${renderLanguageFlagHtml(lang.code, lang.flag)}<span>${lang.label}</span></button>`;
     }
     html += `</div></div>`;
 

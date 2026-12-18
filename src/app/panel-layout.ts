@@ -16,7 +16,7 @@ import {
   SITE_VARIANT,
 } from '@/config';
 import { BETA_MODE } from '@/config/beta';
-import { LANGUAGES, getCurrentLanguage, t } from '@/services/i18n';
+import { LANGUAGES, getCurrentLanguage, renderLanguageFlagHtml, t } from '@/services/i18n';
 import { getCurrentTheme } from '@/utils';
 import { trackCriticalBannerAction } from '@/services/analytics';
 import {
@@ -248,16 +248,29 @@ export class PanelLayoutManager implements AppModule {
                       <span>${t('header.languageLabel') || 'Language'}</span>
                       <span class="header-settings-hint" id="headerLanguageCodeHint" translate="no" data-no-translate="true">${getCurrentLanguage().toUpperCase()}</span>
                     </div>
-                    <select
-                      class="header-settings-select"
-                      id="headerLanguageSelect"
-                      translate="no"
-                      data-no-translate="true"
-                      title="Translate entire page using Google pre-trained translation"
-                      aria-label="${t('header.languageLabel') || 'Language'}"
-                    >
-                      ${LANGUAGES.map(lang => `<option value="${lang.code}"${lang.code === getCurrentLanguage() ? ' selected' : ''}>${lang.flag} ${lang.label}</option>`).join('')}
-                    </select>
+                    <div class="header-settings-lang-dropdown" id="headerLanguageSelect" translate="no" data-no-translate="true">
+                      <button
+                        type="button"
+                        class="header-settings-lang-trigger"
+                        id="headerLanguageTrigger"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        title="Translate entire page using Google pre-trained translation"
+                        aria-label="${t('header.languageLabel') || 'Language'}"
+                      >
+                        <span class="header-settings-lang-value" id="headerLanguageValue">${(() => {
+                          const active = LANGUAGES.find(l => l.code === getCurrentLanguage()) ?? LANGUAGES[0]!;
+                          return `${renderLanguageFlagHtml(active.code, active.flag)}<span>${active.label}</span>`;
+                        })()}</span>
+                        <span class="header-settings-lang-chevron" aria-hidden="true">▾</span>
+                      </button>
+                      <div class="header-settings-lang-menu" id="headerLanguageMenu" role="listbox">
+                        ${LANGUAGES.map(lang => {
+                          const isSelected = lang.code === getCurrentLanguage();
+                          return `<button type="button" class="header-settings-lang-option${isSelected ? ' selected' : ''}" role="option" aria-selected="${isSelected}" data-lang="${lang.code}">${renderLanguageFlagHtml(lang.code, lang.flag)}<span>${lang.label}</span></button>`;
+                        }).join('')}
+                      </div>
+                    </div>
                   </div>
                   <div class="header-settings-divider"></div>
                   <div class="header-settings-section">

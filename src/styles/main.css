@@ -17109,6 +17109,106 @@ a.prediction-link:hover {
   border-color: var(--text-dim);
 }
 
+.lang-flag-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 13px;
+  flex: 0 0 18px;
+  border-radius: 2px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.lang-flag-svg svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Header display settings language dropdown */
+.header-settings-lang-dropdown {
+  position: relative;
+  width: 100%;
+}
+
+.header-settings-lang-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 5px 8px;
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.header-settings-lang-trigger:hover,
+.header-settings-lang-dropdown.open .header-settings-lang-trigger {
+  border-color: var(--accent);
+}
+
+.header-settings-lang-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.header-settings-lang-chevron {
+  font-size: 10px;
+  color: var(--text-dim);
+  transition: transform 0.15s ease;
+}
+
+.header-settings-lang-dropdown.open .header-settings-lang-chevron {
+  transform: rotate(180deg);
+}
+
+.header-settings-lang-menu {
+  display: none;
+  position: relative;
+  margin-top: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.header-settings-lang-dropdown.open .header-settings-lang-menu {
+  display: block;
+}
+
+.header-settings-lang-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.header-settings-lang-option:hover {
+  background: var(--overlay-subtle);
+}
+
+.header-settings-lang-option.selected {
+  background: rgba(68, 255, 136, 0.12);
+  color: var(--green);
+}
+
 /* Custom language dropdown with cross-platform inline SVG flags */
 .unified-settings-lang-dropdown {
   position: relative;
