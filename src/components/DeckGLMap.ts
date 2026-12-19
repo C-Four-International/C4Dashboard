@@ -2122,10 +2122,10 @@ export class DeckGLMap {
     const filteredFlightDelays = this.filterByTime(this.flightDelays, (delay) => delay.updatedAt);
     const replayMil = this.replayState?.active
       ? this.militaryReplayStore.evaluateAt(this.replayState.cursorMs, this.replayState.windowMs, {
-          filter: this.replayState.milFilter ?? 'all',
-          showProjected: this.replayState.showProjected ?? false,
-          focusedKey: this.focusedMilitaryKey,
-        })
+        filter: this.replayState.milFilter ?? 'all',
+        showProjected: this.replayState.showProjected ?? false,
+        focusedKey: this.focusedMilitaryKey,
+      })
       : null;
     const filteredMilitaryFlights = replayMil
       ? replayMil.flights.filter((flight) => !shouldFilterOutAircraft(flight))
@@ -11881,4 +11881,4 @@ export class DeckGLMap {
             if (map.getLayer('country-hover-fill')) {
               map.setFilter('country-hover-fill', ['==', ['get', 'name'], '']);
             }
-... [truncated for diff preview]
+...[truncated for diff preview]
