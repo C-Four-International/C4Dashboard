@@ -1587,7 +1587,43 @@ export class DataLoaderManager implements AppModule {
     }
   }
 
+  private serverReplayHydrated = false;
+
+  /**
+   * Hydrates up to 7 days of server-collected military replay frames from Upstash Redis.
+   * Safe no-op if the server collector / Redis env vars are not configured.
+   */
+  private async hydrateServerMilitaryReplay(): Promise<void> {
+    if (this.serverReplayHydrated) return;
+    this.serverReplayHydrated = true;
+    try {
+      const resp = await fetch('/api/military-replay?window=7d&limit=300');
+      if (!resp.ok) return;
+      const json = await resp.json();
+      if (!Array.isArray(json?.frames) || json.frames.length === 0) return;
+      const frames = json.frames.map((frame: any) => ({
+        timestamp: Number(frame.timestamp),
+        flights: Array.isArray(frame.flights)
+          ? frame.flights.map((f: any) => ({
+              ...f,
+              lastSeen: f.lastSeen ? new Date(f.lastSeen) : new Date(frame.timestamp),
+            }))
+          : [],
+        vessels: Array.isArray(frame.vessels)
+          ? frame.vessels.map((v: any) => ({
+              ...v,
+              lastAisUpdate: v.lastAisUpdate ? new Date(v.lastAisUpdate) : new Date(frame.timestamp),
+            }))
+          : [],
+      }));
+      this.ctx.map?.hydrateMilitaryReplaySnapshots(frames);
+    } catch {
+      // Non-fatal: replay still works from live client-captured frames and IndexedDB
+    }
+  }
+
   async loadMilitary(): Promise<void> {
+    void this.hydrateServerMilitaryReplay();
     if (this.ctx.intelligenceCache.military) {
       const { flights, flightClusters, vessels, vesselClusters } = this.ctx.intelligenceCache.military;
       this.ctx.map?.setMilitaryFlights(flights, flightClusters);
