@@ -6,6 +6,17 @@
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import type { Layer, LayersList, PickingInfo } from '@deck.gl/core';
 import { GeoJsonLayer, ScatterplotLayer, PathLayer, IconLayer, TextLayer, PolygonLayer, BitmapLayer } from '@deck.gl/layers';
+import {
+  MilitaryReplayStore,
+  type MilitaryReplayFrame,
+  type MilitaryReplayTrail,
+} from '@/services/military-replay';
+import {
+  ShipTrafficReplayStore,
+  type ShipTrafficReplayFrame,
+  type AnimatedAisDensityZone,
+  type AnimatedAisDisruption,
+} from '@/services/ship-traffic-replay';
 import { TileLayer } from '@deck.gl/geo-layers';
 import maplibregl from 'maplibre-gl';
 import * as maptilerSdk from '@maptiler/sdk';
@@ -81,10 +92,10 @@ import {
   CONFLICT_ZONES,
   MILITARY_BASES,
   UNDERSEA_CABLES,
+  getCableSegments,
   NUCLEAR_FACILITIES,
   GAMMA_IRRADIATORS,
   PIPELINES,
-  PIPELINE_COLORS,
   STRATEGIC_WATERWAYS,
   ECONOMIC_CENTERS,
   AI_DATA_CENTERS,
@@ -103,7 +114,49 @@ import {
   GULF_INVESTMENTS,
   MAP_URLS,
 } from '@/config';
-import type { GulfInvestment } from '@/types';
+import type { GulfInvestment, Pipeline } from '@/types';
+import { sharedPathCoverCounts } from '@/utils/shared-path-cover';
+import { excludeWholePipelineDuplicates } from '@/shared/pipeline-duplicates';
+import type { PipelinePublicBadge } from '@/shared/pipeline-evidence';
+import {
+  ensurePipelineRoutes,
+  getCachedPipelineRoutes,
+  resolvePipelineRoutes,
+  resolvePipelineSegmentColor,
+  STATIC_PIPELINE_ROUTE_IDS,
+  type PipelineRouteSet,
+} from '@/services/pipeline-routes';
+import pipelineStatusMap from '@/data/pipeline-status.json';
+
+type RenderedPipeline = Pipeline & {
+  badge: PipelinePublicBadge;
+  approximate: boolean;
+  coveredBy: number;
+};
+
+// Worse statuses draw later, so a shared corridor shows them on top (matches worldmonitor.app).
+const PIPELINE_BADGE_DRAW_ORDER: Record<PipelinePublicBadge, number> = {
+  cancelled: 0,
+  closed: 0,
+  flowing: 1,
+  reduced: 2,
+  disputed: 3,
+  offline: 4,
+};
+const SHARED_PATH_CASING_PX = 3;
+const PIPELINE_STATUS_MAP = pipelineStatusMap as Record<string, { badge: PipelinePublicBadge; note?: string }>;
+
+function formatPipelineBadgeLabel(badge: string): string {
+  switch (badge) {
+    case 'flowing': return 'Flowing';
+    case 'reduced': return 'Reduced';
+    case 'offline': return 'Offline';
+    case 'disputed': return 'Disputed';
+    case 'cancelled': return 'Cancelled';
+    case 'closed': return 'Closed';
+    default: return badge;
+  }
+}
 import * as topojson from 'topojson-client';
 import { AlertStatusService } from '@/services/alert-status';
 import { resolveTradeRouteSegments, TRADE_ROUTES as TRADE_ROUTES_LIST, type TradeRouteSegment } from '@/config/trade-routes';
@@ -129,12 +182,52 @@ import {
   computeDynamicMapScale,
   computeMultiPointMeasurement,
   formatMeasureCoord,
+  formatMeasuredDistance,
   getMeasurePointLabel,
   haversineMeters,
   interpolateGreatCirclePaths,
   metersPerPixelAtLatZoom,
   type MapScaleUnit,
 } from '@/utils/map-scale';
+import {
+  EDITOR_COLORS,
+  EDITOR_PIN_ICONS,
+  RANGE_RING_PRESETS,
+  buildEditorSummaryLines,
+  buildMapBriefPdf,
+  computeCircleAreaSqKm,
+  computePolygonAreaSqKm,
+  computePolygonCentroid,
+  computePolygonPerimeterMeters,
+  createEditorId,
+  createEmptyEditorStore,
+  destinationPoint,
+  formatAoiSitrepMarkdown,
+  formatArea,
+  formatRadiiForInput,
+  generateContinuousGeodesicCircle,
+  generateGeodesicCircle,
+  getEditorColor,
+  getEditorColorRgba,
+  getEditorTotalCount,
+  isPointInAoi,
+  loadEditorStore,
+  parseRadiiInput,
+  sanitizeEditorStore,
+  saveEditorStore,
+  splitRingAtAntimeridian,
+  type AoiInspectionCategory,
+  type AoiInspectionItem,
+  type AoiInspectionResult,
+  type MapEditorAoi,
+  type MapEditorColorKey,
+  type MapEditorNote,
+  type MapEditorPin,
+  type MapEditorRangeRing,
+  type MapEditorStore,
+  type MapEditorTool,
+  type MapPinIconKey,
+} from '@/utils/map-editor';
 import {
   fetchAsisTile,
   prewarmAsisOverviewTiles,
@@ -146,6 +239,35 @@ import type { FeatureCollection, Geometry } from 'geojson';
 export type TimeRange = '1h' | '6h' | '24h' | '48h' | '7d' | 'all';
 export type DeckMapView = 'global' | 'america' | 'mena' | 'eu' | 'asia' | 'latam' | 'africa' | 'oceania';
 type MapInteractionMode = 'flat' | '3d';
+
+export interface MapReplayState {
+  active: boolean;
+  cursorMs: number;
+  windowMs: number;
+  milFilter?: 'all' | 'air' | 'naval';
+  showProjected?: boolean;
+  isPlaying?: boolean;
+}
+
+export interface ReplayTimelineSummary {
+  windowMs: number;
+  startMs: number;
+  endMs: number;
+  buckets: number[];
+  maxBucket: number;
+  totalEvents: number;
+  layerCounts: {
+    flights: number;
+    vessels: number;
+    ships: number;
+    fires: number;
+    earthquakes: number;
+    conflicts: number;
+    protests: number;
+    outages: number;
+    news: number;
+  };
+}
 
 export interface CountryClickPayload {
   lat: number;
@@ -438,6 +560,7 @@ export class DeckGLMap {
   private bgpAnomaliesFetchPending: boolean = false;
   private aisDisruptions: AisDisruptionEvent[] = [];
   private aisDensity: AisDensityZone[] = [];
+  private shipTrafficReplayStore = new ShipTrafficReplayStore();
   private cableAdvisories: CableAdvisory[] = [];
   private repairShips: RepairShip[] = [];
   private weatherTimeBar: HTMLElement | null = null;
@@ -450,6 +573,7 @@ export class DeckGLMap {
   private militaryFlightClusters: MilitaryFlightCluster[] = [];
   private militaryVessels: MilitaryVessel[] = [];
   private militaryVesselClusters: MilitaryVesselCluster[] = [];
+  private militaryReplayStore = new MilitaryReplayStore();
   private naturalEvents: NaturalEvent[] = [];
   private firmsFireData: Array<{ lat: number; lon: number; brightness: number; frp: number; confidence: number; region: string; acq_date: string; daynight: string; detectedAt?: number }> = [];
   private radiationData: RadiationStation[] = [];
@@ -478,6 +602,7 @@ export class DeckGLMap {
   private usStateFeatures: any[] = [];
   private canadaProvinceFeatures: any[] = [];
   private aqiData: AQIStation[] = [];
+  private lastAqiMoveKey = '';
   private aqiStationCache = new Map<number, AQIStation>();
   private aqiUsingLiveFeed = false;
   private lastAqiBounds: string = '';
@@ -493,8 +618,8 @@ export class DeckGLMap {
     clusters: AQIClusterData[];
     stations: AQIStation[];
   } = { source: null, scZoom: -1, bboxKey: '', clusters: [], stations: [] };
-  private gpsJammingData: import('@/services/gps-jamming').GpsJammingPoint[] = [];
-  private gpsJammingLayerDataRef: import('@/services/gps-jamming').GpsJammingPoint[] | null = null;
+  private gpsJammingData: import('@/services/gps-jamming').GpsJammingCell[] = [];
+  private gpsJammingLayerDataRef: import('@/services/gps-jamming').GpsJammingCell[] | null = null;
   private gpsJammingFetchPending: boolean = false;
   private scaleControlEl: HTMLButtonElement | null = null;
   private scaleLabelEl: HTMLElement | null = null;
@@ -508,10 +633,40 @@ export class DeckGLMap {
   private measureHoverPoint: [number, number] | null = null;
   private scaleOutsideClickHandler: ((e: MouseEvent) => void) | null = null;
   private scaleKeydownHandler: ((e: KeyboardEvent) => void) | null = null;
+
+  // Map Editor (AOI radius/polygon inspection, pins, range rings, notes, PNG/PDF export)
+  private editorToggleBtnEl: HTMLButtonElement | null = null;
+  private editorMenuEl: HTMLElement | null = null;
+  private editorHudEl: HTMLElement | null = null;
+  private editorStore: MapEditorStore = loadEditorStore();
+  private editorTool: MapEditorTool = 'none';
+  private editorAnnotationsVisible: boolean = true;
+  private editorColor: MapEditorColorKey = 'green';
+  private editorPinIcon: MapPinIconKey = 'pin';
+  private editorRingPresetId: string = 's400';
+  private editorRingRadiiInput: string = '400';
+  private editorDraftCenter: [number, number] | null = null;
+  private editorDraftVertices: [number, number][] = [];
+  private editorHoverPoint: [number, number] | null = null;
+  private editorSelectedItem: { kind: 'pin' | 'range-ring' | 'note' | 'aoi'; id: string } | null = null;
+  private editorShowManager: boolean = false;
+  private editorAoiActiveOnly: boolean = true;
+  private editorAoiExpandedCats: Set<string> = new Set();
+  private editorStatusToast: string = '';
+  private editorStatusTimer: ReturnType<typeof setTimeout> | null = null;
+  private editorExportBusy: boolean = false;
+
+  // Multi-layer Timeline Replay state
+  private replayState: MapReplayState | null = null;
+  private lastHeavyReplaySyncMs = 0;
+  private lastMilClusterSyncMs = 0;
+  private lastReplayBannerSyncMs = 0;
+  private focusedMilitaryKey: string | null = null;
+  private replayBannerEl: HTMLElement | null = null;
+  private onExitReplayCallback: (() => void) | null = null;
   private mapBasemapStyle: MapBasemapStyle = getMapBasemapStyle();
   private currentMapTheme: 'dark' | 'light' = getCurrentTheme();
   private mapStyleChangeHandler: ((e: Event) => void) | null = null;
-  private pendingStyleLoadHandler: (() => void) | null = null;
   private attributionEl: HTMLElement | null = null;
   private searchIsolation: {
     mode: 'item' | 'items' | 'layer' | 'location';
@@ -556,6 +711,7 @@ export class DeckGLMap {
   private protestSC: Supercluster | null = null;
   private techHQSC: Supercluster | null = null;
   private techEventSC: Supercluster | null = null;
+  private techEventSuperclusterSource: TechEventMarker[] = [];
   private datacenterSC: Supercluster | null = null;
   private militaryFlightSC: Supercluster | null = null;
   private militaryVesselSC: Supercluster | null = null;
@@ -575,6 +731,16 @@ export class DeckGLMap {
   private lastCableHighlightSignature = '';
   private lastCableHealthSignature = '';
   private lastPipelineHighlightSignature = '';
+  private destroyed = false;
+  private unsubscribePipelineRoutes: (() => void) | null = null;
+  private cachedPipelineRouteSet: PipelineRouteSet | null = null;
+  private cachedRenderedPipelines: RenderedPipeline[] | null = null;
+  private readonly onPipelineRoutesLoaded = (): void => {
+    if (!this.destroyed) {
+      this.layerCache.delete('pipelines-layer');
+      this.render();
+    }
+  };
   private dayNightIntervalId: ReturnType<typeof setInterval> | null = null;
   private cachedNightPolygon: [number, number][][] | null = null;
   private cachedNightPolygonAt = 0;
@@ -656,13 +822,32 @@ export class DeckGLMap {
 
     this.maplibreMap?.on('movestart', () => {
       this.closeScaleContextMenu();
+      this.closeEditorMenu();
     });
 
     this.maplibreMap?.on('mousemove', (e) => {
-      if (!this.measureActive || this.measurePoints.length === 0 || this.measurePoints.length >= MAX_MEASURE_POINTS) return;
-      this.measureHoverPoint = [e.lngLat.lng, e.lngLat.lat];
-      this.updateMeasureHud();
-      this.rafUpdateLayers();
+      if (this.measureActive && this.measurePoints.length > 0 && this.measurePoints.length < MAX_MEASURE_POINTS) {
+        this.measureHoverPoint = [e.lngLat.lng, e.lngLat.lat];
+        this.updateMeasureHud();
+        this.rafUpdateLayers();
+        return;
+      }
+      if (
+        (this.editorTool === 'aoi-radius' && this.editorDraftCenter !== null) ||
+        (this.editorTool === 'range-ring' && this.editorDraftCenter !== null) ||
+        (this.editorTool === 'aoi-polygon' && this.editorDraftVertices.length > 0)
+      ) {
+        this.editorHoverPoint = [e.lngLat.lng, e.lngLat.lat];
+        this.updateEditorHud();
+        this.rafUpdateLayers();
+      }
+    });
+
+    this.maplibreMap?.on('dblclick', (e) => {
+      if (this.editorTool === 'aoi-polygon' && this.editorDraftVertices.length >= 3) {
+        e.preventDefault();
+        this.finishAoiPolygon();
+      }
     });
 
     this.maplibreMap?.on('resize', () => {
@@ -671,9 +856,16 @@ export class DeckGLMap {
 
     this.maplibreMap?.on('moveend', () => {
       this.updateScaleBar();
-      if (this.state.layers.aqi && this.isLayerVisible('aqi')) {
-        this.debouncedRebuildLayers();
-        this.scheduleAqiFetch();
+      if (this.state.layers.aqi && this.isLayerVisible('aqi') && this.maplibreMap) {
+        const c = this.maplibreMap.getCenter();
+        const z = this.maplibreMap.getZoom();
+        // Skip layer rebuild & refetch on pure tilt/rotate drags where center & zoom didn't move
+        const moveKey = `${c.lat.toFixed(3)}:${c.lng.toFixed(3)}:${z.toFixed(2)}`;
+        if (moveKey !== this.lastAqiMoveKey) {
+          this.lastAqiMoveKey = moveKey;
+          this.debouncedRebuildLayers();
+          this.scheduleAqiFetch();
+        }
       }
     });
 
@@ -712,11 +904,7 @@ export class DeckGLMap {
     theme: 'dark' | 'light' = this.currentMapTheme,
     basemap: MapBasemapStyle = this.mapBasemapStyle,
   ): string | maplibregl.StyleSpecification {
-    if (basemap === 'satellite') {
-      return typeof structuredClone === 'function'
-        ? structuredClone(SATELLITE_STYLE)
-        : (JSON.parse(JSON.stringify(SATELLITE_STYLE)) as maplibregl.StyleSpecification);
-    }
+    if (basemap === 'satellite') return SATELLITE_STYLE;
     return theme === 'dark' ? DARK_STYLE : LIGHT_STYLE;
   }
 
@@ -741,6 +929,7 @@ export class DeckGLMap {
       renderWorldCopies: false as false,
       attributionControl: false as false,
       interactive: true,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
       ...(MAP_INTERACTION_MODE === 'flat'
         ? {
           maxPitch: 0,
@@ -756,9 +945,10 @@ export class DeckGLMap {
       maptilerSdk.config.apiKey = apiKey;
       this.maplibreMap = new maptilerSdk.Map({
         ...mapOptions,
+        preserveDrawingBuffer: true,
         style: mapOptions.style as any,
         maptilerLogo: false,
-      }) as unknown as maplibregl.Map;
+      } as any) as unknown as maplibregl.Map;
     } else {
       this.maplibreMap = new maplibregl.Map(mapOptions);
     }
@@ -959,6 +1149,7 @@ export class DeckGLMap {
       onClick: (info: PickingInfo) => this.handleClick(info),
       pickingRadius: 2,
       useDevicePixels: false,
+      deviceProps: { webgl: { preserveDrawingBuffer: true } } as any,
       onError: (error: Error) => console.warn('[DeckGLMap] Render error (non-fatal):', error.message),
     });
 
@@ -1058,6 +1249,17 @@ export class DeckGLMap {
     items: T[],
     getTime: (item: T) => Date | string | number | undefined | null
   ): T[] {
+    if (this.replayState?.active) {
+      const endMs = this.replayState.cursorMs;
+      const startMs = endMs - this.replayState.windowMs;
+      const nearNow = endMs >= Date.now() - 60_000;
+      return items.filter((item) => {
+        const ts = this.parseTime(getTime(item));
+        if (ts == null) return nearNow;
+        return ts >= startMs && ts <= endMs;
+      });
+    }
+
     if (this.state.timeRange === 'all') return items;
 
     // Check memoization cache
@@ -1079,6 +1281,250 @@ export class DeckGLMap {
     });
 
     return result;
+  }
+
+  public setOnExitReplay(cb: (() => void) | null): void {
+    this.onExitReplayCallback = cb;
+  }
+
+  public setReplayState(state: MapReplayState | null): void {
+    const prev = this.replayState;
+    const next = state && state.active ? { ...state } : null;
+    this.replayState = next;
+
+    if (!next) {
+      this.focusedMilitaryKey = null;
+      this.lastHeavyReplaySyncMs = 0;
+      this.lastMilClusterSyncMs = 0;
+      this.lastReplayBannerSyncMs = 0;
+      this.timeFilterCache.clear();
+      this.cachedNightPolygon = null;
+      this.militaryFlightSuperclusterSource = [];
+      this.militaryVesselSuperclusterSource = [];
+      this.rebuildProtestSupercluster();
+      this.updateClusterData();
+      this.updateReplayBanner();
+      this.rafUpdateLayers();
+      return;
+    }
+
+    const now = performance.now();
+    const enteringReplay = !prev;
+    const configChanged = enteringReplay
+      || prev.windowMs !== next.windowMs
+      || prev.milFilter !== next.milFilter
+      || prev.showProjected !== next.showProjected
+      || Boolean(prev.isPlaying) !== Boolean(next.isPlaying);
+    const heavyDeltaExceeded = Math.abs(next.cursorMs - this.lastHeavyReplaySyncMs) >= 60_000;
+
+    if (configChanged || heavyDeltaExceeded) {
+      this.lastHeavyReplaySyncMs = next.cursorMs;
+      this.timeFilterCache.clear();
+      this.cachedNightPolygon = null;
+      this.rebuildProtestSupercluster();
+      this.updateClusterData();
+    }
+
+    const currentZoom = this.maplibreMap?.getZoom() ?? this.state.zoom ?? 3;
+    if (configChanged || (currentZoom < 5.2 && now - this.lastMilClusterSyncMs >= 1000)) {
+      this.lastMilClusterSyncMs = now;
+      this.militaryFlightSuperclusterSource = [];
+      this.militaryVesselSuperclusterSource = [];
+    }
+
+    if (configChanged || now - this.lastReplayBannerSyncMs >= 120) {
+      this.lastReplayBannerSyncMs = now;
+      this.updateReplayBanner();
+    }
+
+    this.rafUpdateLayers();
+  }
+
+  public hydrateMilitaryReplaySnapshots(frames: MilitaryReplayFrame[]): void {
+    this.militaryReplayStore.hydrateFrames(frames);
+    if (this.replayState?.active) {
+      this.militaryFlightSuperclusterSource = [];
+      this.militaryVesselSuperclusterSource = [];
+      this.rafUpdateLayers();
+    }
+  }
+
+  public hydrateShipTrafficReplaySnapshots(frames: ShipTrafficReplayFrame[]): void {
+    this.shipTrafficReplayStore.hydrateFrames(frames);
+    if (this.replayState?.active) {
+      this.rafUpdateLayers();
+    }
+  }
+
+  public getAisDataSnapshot(): { disruptions: AisDisruptionEvent[]; density: AisDensityZone[] } {
+    return {
+      disruptions: this.aisDisruptions,
+      density: this.aisDensity,
+    };
+  }
+
+  public getReplayTimelineSummary(windowMs: number, cursorMs?: number): ReplayTimelineSummary {
+    const bucketCount = 48;
+    const buckets = new Array<number>(bucketCount).fill(0);
+    const endMs = Date.now();
+    const startMs = endMs - Math.max(60_000, windowMs);
+    const activeEnd = cursorMs ?? endMs;
+    const activeStart = activeEnd - Math.max(60_000, windowMs);
+
+    const layerCounts = {
+      flights: 0,
+      vessels: 0,
+      ships: 0,
+      fires: 0,
+      earthquakes: 0,
+      conflicts: 0,
+      protests: 0,
+      outages: 0,
+      news: 0,
+    };
+
+    const record = (
+      ts: number | null,
+      key: keyof typeof layerCounts,
+      allowNearNowFallback = false,
+    ): void => {
+      if (ts == null) {
+        if (allowNearNowFallback && activeEnd >= endMs - 60_000) {
+          layerCounts[key]++;
+          buckets[bucketCount - 1]!++;
+        }
+        return;
+      }
+      if (ts >= startMs && ts <= endMs) {
+        const ratio = (ts - startMs) / Math.max(1, endMs - startMs);
+        const idx = Math.max(0, Math.min(bucketCount - 1, Math.floor(ratio * bucketCount)));
+        buckets[idx]!++;
+      }
+      if (ts >= activeStart && ts <= activeEnd) {
+        layerCounts[key]++;
+      }
+    };
+
+    const replayFrames = this.militaryReplayStore.getFrames();
+    if (replayFrames.length > 0) {
+      for (const frame of replayFrames) {
+        if (frame.timestamp >= startMs && frame.timestamp <= endMs) {
+          const ratio = (frame.timestamp - startMs) / Math.max(1, endMs - startMs);
+          const idx = Math.max(0, Math.min(bucketCount - 1, Math.floor(ratio * bucketCount)));
+          buckets[idx]! += frame.flights.length + frame.vessels.length;
+        }
+      }
+      const evaluatedMil = this.militaryReplayStore.evaluateAt(activeEnd, windowMs);
+      layerCounts.flights = evaluatedMil.flights.filter((flight) => !shouldFilterOutAircraft(flight)).length;
+      layerCounts.vessels = evaluatedMil.vessels.filter((vessel) => !shouldFilterOutShip(vessel)).length;
+    } else {
+      for (const f of this.militaryFlights) record(this.parseTime(f.lastSeen), 'flights', true);
+      for (const v of this.militaryVessels) record(this.parseTime(v.lastAisUpdate), 'vessels', true);
+    }
+    const shipFrames = this.shipTrafficReplayStore.getFrames();
+    if (shipFrames.length > 0) {
+      for (const frame of shipFrames) {
+        if (frame.timestamp >= startMs && frame.timestamp <= endMs) {
+          const ratio = (frame.timestamp - startMs) / Math.max(1, endMs - startMs);
+          const idx = Math.max(0, Math.min(bucketCount - 1, Math.floor(ratio * bucketCount)));
+          buckets[idx]! += frame.density.length + frame.disruptions.length;
+        }
+      }
+      const evaluatedShips = this.shipTrafficReplayStore.evaluateAt(activeEnd, windowMs);
+      layerCounts.ships = evaluatedShips.density.length + evaluatedShips.disruptions.length;
+    } else {
+      layerCounts.ships = this.aisDensity.length + this.aisDisruptions.length;
+    }
+
+    for (const fire of this.firmsFireData) record(this.parseTime(fire.detectedAt ?? fire.acq_date), 'fires');
+    for (const eq of this.earthquakes) record(this.parseTime(eq.occurredAt), 'earthquakes');
+    for (const ne of this.naturalEvents) record(this.parseTime(ne.date), 'earthquakes');
+    for (const ev of this.ucdpEvents) record(this.parseTime(ev.date_start), 'conflicts');
+    for (const ev of this.humanConflictEvents) record(this.parseTime(ev.date), 'conflicts');
+    for (const p of this.protests) record(this.parseTime(p.time), 'protests');
+    for (const o of this.outages) record(this.parseTime(o.pubDate || (o as any).detectedAt), 'outages', true);
+    for (const nl of this.newsLocations) record(this.parseTime(nl.timestamp), 'news');
+
+    let maxBucket = 0;
+    let totalEvents = 0;
+    for (const b of buckets) {
+      if (b > maxBucket) maxBucket = b;
+      totalEvents += b;
+    }
+
+    return {
+      windowMs,
+      startMs,
+      endMs,
+      buckets,
+      maxBucket,
+      totalEvents,
+      layerCounts,
+    };
+  }
+
+  public getFireDataSnapshot(): { total: number; byRegion: Record<string, number> } {
+    const byRegion: Record<string, number> = {};
+    for (const f of this.firmsFireData) {
+      const region = f.region || 'Other';
+      byRegion[region] = (byRegion[region] ?? 0) + 1;
+    }
+    return { total: this.firmsFireData.length, byRegion };
+  }
+
+  private updateReplayBanner(): void {
+    if (!this.replayState?.active) {
+      if (this.replayBannerEl) {
+        this.replayBannerEl.classList.add('hidden');
+      }
+      return;
+    }
+
+    if (!this.replayBannerEl) {
+      const el = document.createElement('div');
+      el.className = 'map-replay-banner';
+      el.innerHTML = `
+        <span class="map-replay-dot"></span>
+        <span class="map-replay-label">REPLAY</span>
+        <span class="map-replay-time"></span>
+        <span class="map-replay-offset"></span>
+        <button type="button" class="map-replay-exit" title="Return to live view">LIVE</button>
+      `;
+      el.querySelector('.map-replay-exit')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.onExitReplayCallback) {
+          this.onExitReplayCallback();
+        } else {
+          this.setReplayState(null);
+        }
+      });
+      this.container.appendChild(el);
+      this.replayBannerEl = el;
+    }
+
+    const d = new Date(this.replayState.cursorMs);
+    const utcStr = d.toLocaleString('en-US', {
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'UTC',
+    }) + ' UTC';
+    const diffMs = Math.max(0, Date.now() - this.replayState.cursorMs);
+    const diffHrs = Math.floor(diffMs / 3_600_000);
+    const diffMins = Math.floor((diffMs % 3_600_000) / 60_000);
+    const offsetStr = diffHrs >= 24
+      ? `-${Math.floor(diffHrs / 24)}d ${diffHrs % 24}h`
+      : diffHrs > 0
+        ? `-${diffHrs}h ${diffMins}m`
+        : `-${diffMins}m`;
+
+    const timeEl = this.replayBannerEl.querySelector('.map-replay-time');
+    const offsetEl = this.replayBannerEl.querySelector('.map-replay-offset');
+    if (timeEl) timeEl.textContent = utcStr;
+    if (offsetEl) offsetEl.textContent = offsetStr;
+    this.replayBannerEl.classList.remove('hidden');
   }
 
   private getFilteredProtests(): SocialUnrestEvent[] {
@@ -1187,6 +1633,7 @@ export class DeckGLMap {
   }
 
   private rebuildTechEventSupercluster(source: TechEventMarker[] = this.filterByTime(this.techEvents, e => e.startDate)): void {
+    this.techEventSuperclusterSource = source;
     const points = source.map((e, i) => ({
       type: 'Feature' as const,
       geometry: { type: 'Point' as const, coordinates: [e.lng, e.lat] as [number, number] },
@@ -1499,7 +1946,7 @@ export class DeckGLMap {
         if (f.properties.cluster) {
           const props = f.properties as Record<string, unknown>;
           const leaves = this.techEventSC!.getLeaves(f.properties.cluster_id!, DeckGLMap.MAX_CLUSTER_LEAVES);
-          const items = leaves.map(l => this.techEvents[l.properties.index]).filter((x): x is TechEventMarker => !!x);
+          const items = leaves.map(l => this.techEventSuperclusterSource[l.properties.index]).filter((x): x is TechEventMarker => !!x);
           const clusterCount = Number(f.properties.point_count ?? items.length);
           const soonestDaysUntil = Number(props.soonestDaysUntil ?? Number.MAX_SAFE_INTEGER);
           const soonCount = Number(props.soonCount ?? 0);
@@ -1515,7 +1962,8 @@ export class DeckGLMap {
             sampled: items.length < clusterCount,
           };
         }
-        const item = this.techEvents[f.properties.index]!;
+        const item = this.techEventSuperclusterSource[f.properties.index];
+        if (!item) return null;
         return {
           id: `ep-${f.properties.index}`, lat: item.lat, lon: item.lng,
           count: 1, items: [item], location: item.location, country: item.country,
@@ -1523,7 +1971,7 @@ export class DeckGLMap {
           soonCount: item.daysUntil <= 14 ? 1 : 0,
           sampled: false,
         };
-      });
+      }).filter((x): x is NonNullable<typeof x> => x !== null);
     } else {
       this.techEventClusters = [];
     }
@@ -1576,13 +2024,16 @@ export class DeckGLMap {
   // ---- Day/Night terminator ----
 
   private computeNightPolygon(): [number, number][][] {
-    const now = Date.now();
-    if (this.cachedNightPolygon && now - this.cachedNightPolygonAt < 5 * 60 * 1000) {
+    const targetTime = this.replayState?.active ? this.replayState.cursorMs : Date.now();
+    if (
+      this.cachedNightPolygon &&
+      Math.abs(targetTime - this.cachedNightPolygonAt) < (this.replayState?.active ? 60 * 1000 : 5 * 60 * 1000)
+    ) {
       return this.cachedNightPolygon;
     }
-    const polygons = computeNightPolygons(now);
+    const polygons = computeNightPolygons(targetTime);
     this.cachedNightPolygon = polygons;
-    this.cachedNightPolygonAt = now;
+    this.cachedNightPolygonAt = targetTime;
     return polygons;
   }
 
@@ -1647,20 +2098,42 @@ export class DeckGLMap {
     const filteredEarthquakes = this.filterByTime(this.earthquakes, (eq) => eq.occurredAt);
     const filteredNaturalEvents = this.filterByTime(this.naturalEvents, (event) => event.date);
     const filteredWeatherAlerts = this.filterByTime(this.weatherAlerts, (alert) => alert.onset);
-    const filteredOutages = this.state.timeRange === 'all'
-      ? this.outages
-      : this.outages.filter((outage) => {
-        // Ongoing disruptions are happening right now, always keep
-        if (!outage.endDate && !(outage as any).endedAt) return true;
-        const endTs = this.parseTime(outage.endDate || (outage as any).endedAt || outage.pubDate || (outage as any).detectedAt);
-        if (endTs == null) return true;
-        const cutoff = Date.now() - this.getTimeRangeMs();
-        return endTs >= cutoff;
-      });
+    const filteredOutages = this.replayState?.active
+      ? this.outages.filter((outage) => {
+        const endCursor = this.replayState!.cursorMs;
+        const startWindow = endCursor - this.replayState!.windowMs;
+        const startTs = this.parseTime(outage.pubDate || (outage as any).detectedAt);
+        const endTs = this.parseTime(outage.endDate || (outage as any).endedAt);
+        if (startTs != null && startTs > endCursor) return false;
+        if (endTs != null && endTs < startWindow) return false;
+        return true;
+      })
+      : this.state.timeRange === 'all'
+        ? this.outages
+        : this.outages.filter((outage) => {
+          // Ongoing disruptions are happening right now, always keep
+          if (!outage.endDate && !(outage as any).endedAt) return true;
+          const endTs = this.parseTime(outage.endDate || (outage as any).endedAt || outage.pubDate || (outage as any).detectedAt);
+          if (endTs == null) return true;
+          const cutoff = Date.now() - this.getTimeRangeMs();
+          return endTs >= cutoff;
+        });
     const filteredCableAdvisories = this.filterByTime(this.cableAdvisories, (advisory) => advisory.reported);
     const filteredFlightDelays = this.filterByTime(this.flightDelays, (delay) => delay.updatedAt);
-    const filteredMilitaryFlights = this.filterByTime(this.militaryFlights, (flight) => flight.lastSeen).filter((flight) => !shouldFilterOutAircraft(flight));
-    const filteredMilitaryVessels = this.filterByTime(this.militaryVessels, (vessel) => vessel.lastAisUpdate).filter((vessel) => !shouldFilterOutShip(vessel));
+    const replayMil = this.replayState?.active
+      ? this.militaryReplayStore.evaluateAt(this.replayState.cursorMs, this.replayState.windowMs, {
+          filter: this.replayState.milFilter ?? 'all',
+          showProjected: this.replayState.showProjected ?? false,
+          focusedKey: this.focusedMilitaryKey,
+        })
+      : null;
+    const filteredMilitaryFlights = replayMil
+      ? replayMil.flights.filter((flight) => !shouldFilterOutAircraft(flight))
+      : this.filterByTime(this.militaryFlights, (flight) => flight.lastSeen).filter((flight) => !shouldFilterOutAircraft(flight));
+    const filteredMilitaryVessels = replayMil
+      ? replayMil.vessels.filter((vessel) => !shouldFilterOutShip(vessel))
+      : this.filterByTime(this.militaryVessels, (vessel) => vessel.lastAisUpdate).filter((vessel) => !shouldFilterOutShip(vessel));
+    const militaryReplayTrails = replayMil ? this.cullTrailsToViewport(replayMil.trails) : [];
     const filteredUcdpEvents = this.filterByTime(this.ucdpEvents, (event) => event.date_start);
     const filteredHumanConflict = this.filterByTime(this.humanConflictEvents, (event) => event.date);
     const filteredCyberThreats = this.filterByTime(this.cyberThreats, (threat) => threat.lastSeen || threat.firstSeen);
@@ -1686,6 +2159,12 @@ export class DeckGLMap {
       this.ensureAlertStatusRegionData();
       const alertLayer = this.createAlertStatusLayer();
       if (alertLayer) layers.push(alertLayer);
+    }
+
+    // Happiness choropleth — rendered early so point markers remain visible above it
+    if (mapLayers.happiness) {
+      const choropleth = this.createHappinessChoroplethLayer();
+      if (choropleth) layers.push(choropleth);
     }
 
     if (mapLayers.agriculturalStressDI) {
@@ -1774,10 +2253,15 @@ export class DeckGLMap {
       }
     }
 
-    // Earthquakes layer + ghost for easier picking
-    if (mapLayers.natural && filteredEarthquakes.length > 0) {
-      layers.push(this.createEarthquakesLayer(filteredEarthquakes));
-      layers.push(this.createGhostLayer('earthquakes-layer', filteredEarthquakes, d => [d.location?.longitude ?? 0, d.location?.latitude ?? 0], { radiusMinPixels: 12 }));
+    // Earthquakes layer + ghost for easier picking (filter out invalid / Null Island coords)
+    const validEarthquakes = filteredEarthquakes.filter((d) => {
+      const lat = d.location?.latitude;
+      const lon = d.location?.longitude;
+      return typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
+    });
+    if (mapLayers.natural && validEarthquakes.length > 0) {
+      layers.push(this.createEarthquakesLayer(validEarthquakes));
+      layers.push(this.createGhostLayer('earthquakes-layer', validEarthquakes, d => [d.location!.longitude, d.location!.latitude], { radiusMinPixels: 12 }));
     }
 
     // Natural events layer
@@ -1812,14 +2296,26 @@ export class DeckGLMap {
       layers.push(...this.createBgpAnomaliesLayers());
     }
 
-    // AIS density layer
-    if (mapLayers.ais && this.aisDensity.length > 0) {
-      layers.push(this.createAisDensityLayer());
-    }
+    // AIS ship traffic (density + disruptions) — animated & pulsating during replay
+    if (mapLayers.ais) {
+      const replayShips = this.replayState?.active
+        ? this.shipTrafficReplayStore.evaluateAt(this.replayState.cursorMs, this.replayState.windowMs)
+        : null;
+      const densityData = replayShips ? replayShips.density : this.aisDensity;
+      const disruptionData = replayShips ? replayShips.disruptions : this.aisDisruptions;
 
-    // AIS disruptions layer (spoofing/jamming)
-    if (mapLayers.ais && this.aisDisruptions.length > 0) {
-      layers.push(this.createAisDisruptionsLayer());
+      if (replayShips && replayShips.density.length > 0) {
+        layers.push(this.createAisDensityPulseLayer(replayShips.density));
+      }
+      if (densityData.length > 0) {
+        layers.push(this.createAisDensityLayer(densityData));
+      }
+      if (replayShips && replayShips.disruptions.length > 0) {
+        layers.push(this.createAisDisruptionsPulseLayer(replayShips.disruptions));
+      }
+      if (disruptionData.length > 0) {
+        layers.push(this.createAisDisruptionsLayer(disruptionData));
+      }
     }
 
     // Strategic ports layer (shown with AIS)
@@ -1875,6 +2371,18 @@ export class DeckGLMap {
       // Between 4.0 and 5.2: smooth transition
       const clusterOpacity = Math.max(0, Math.min(1, (5.2 - currentZoom) / 1.2));
       const assetOpacity = Math.max(0, Math.min(1, (currentZoom - 4.0) / 1.2));
+      const trailOpacity = assetOpacity;
+
+      // 0. Comet-tail movement tracks during replay (aligned with icon zoom); origin dot only for focused contact
+      if (militaryReplayTrails.length > 0 && trailOpacity > 0.01) {
+        layers.push(this.createMilitaryReplayTrailsLayer(militaryReplayTrails, trailOpacity));
+        if (this.focusedMilitaryKey) {
+          const focusedTrails = militaryReplayTrails.filter((tr) => tr.key === this.focusedMilitaryKey);
+          if (focusedTrails.length > 0) {
+            layers.push(this.createMilitaryReplayOriginsLayer(focusedTrails, trailOpacity));
+          }
+        }
+      }
 
       // 1. Wide-zoom grouped circles
       if (clusterOpacity > 0.01) {
@@ -2002,14 +2510,10 @@ export class DeckGLMap {
       layers.push(...this.createKindnessLayers());
     }
 
-    // Phase 8: Happiness choropleth (rendered below point markers)
-    if (mapLayers.happiness) {
-      const choropleth = this.createHappinessChoroplethLayer();
-      if (choropleth) layers.push(choropleth);
-    }
-    // Phase 8: Species recovery zones
-    if (mapLayers.speciesRecovery && filteredSpeciesRecovery.length > 0) {
-      layers.push(this.createSpeciesRecoveryLayer(filteredSpeciesRecovery));
+    // Phase 8: Species recovery zones (keep static dataset visible if finite timeRange matches 0 items)
+    const speciesRecoveryToRender = filteredSpeciesRecovery.length > 0 ? filteredSpeciesRecovery : this.speciesRecoveryZones;
+    if (mapLayers.speciesRecovery && speciesRecoveryToRender.length > 0) {
+      layers.push(this.createSpeciesRecoveryLayer(speciesRecoveryToRender));
     }
     // Phase 8: Renewable energy installations
     if (mapLayers.renewableInstallations && this.renewableInstallations.length > 0) {
@@ -2035,12 +2539,17 @@ export class DeckGLMap {
     if (mapLayers.gpsJamming && this.gpsJammingData.length > 0) {
       layers.push(this.createGpsJammingLayer());
     } else if (!mapLayers.gpsJamming) {
-      this.layerCache.delete('gps-jamming-heatmap-layer');
+      this.layerCache.delete('gps-jamming-hex-layer');
       this.gpsJammingLayerDataRef = null;
     }
 
     if (this.measurePoints.length > 0) {
       layers.push(...this.createMeasureLayers());
+    }
+
+    const editorLayers = this.createEditorLayers();
+    if (editorLayers.length > 0) {
+      layers.push(...editorLayers);
     }
 
     if (this.searchIsolation && this.searchIsolation.items.length > 0) {
@@ -2053,7 +2562,7 @@ export class DeckGLMap {
     const collidableResult = result.map((layer: any) => {
       const type = layer?.constructor?.layerName;
       if (type === 'IconLayer' || type === 'TextLayer') {
-        const isExempt = layer.id === 'military-flights-layer' || layer.id === 'military-vessels-layer' || layer.id === 'threat-score-layer' || layer.id === 'military-clusters-badge' || layer.id.startsWith('aqi-') || layer.id.startsWith('measure-') || layer.id.startsWith('search-isolation-');
+        const isExempt = layer.id === 'military-flights-layer' || layer.id === 'military-vessels-layer' || layer.id === 'threat-score-layer' || layer.id === 'military-clusters-badge' || layer.id.startsWith('aqi-') || layer.id.startsWith('measure-') || layer.id.startsWith('editor-') || layer.id.startsWith('search-isolation-');
         if (isExempt) return layer;
         return layer.clone({
           extensions: [...(layer.props.extensions || []), collisionExt],
@@ -2447,6 +2956,8 @@ export class DeckGLMap {
           getFillColor: (d) => getAqiColorRgba(d.aqi, 0.2),
           stroked: false,
           filled: true,
+          billboard: true,
+          parameters: { depthCompare: 'always' },
           pickable: false,
         }),
       );
@@ -2463,6 +2974,8 @@ export class DeckGLMap {
         radiusUnits: 'pixels',
         stroked: true,
         filled: true,
+        billboard: true,
+        parameters: { depthCompare: 'always' },
         getLineColor: [...strokeRgb, isLight ? 235 : 210],
         getLineWidth: 1.75,
         lineWidthUnits: 'pixels',
@@ -2482,6 +2995,7 @@ export class DeckGLMap {
         getColor: (d) => getAqiTextColorRgba(d.avgAqi),
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontWeight: 700,
+        billboard: true,
         getPixelOffset: [0, -5],
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
@@ -2499,6 +3013,7 @@ export class DeckGLMap {
         getColor: (d) => getAqiTextColorRgba(d.avgAqi, 0.9),
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontWeight: 600,
+        billboard: true,
         getPixelOffset: [0, 9],
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
@@ -2520,6 +3035,8 @@ export class DeckGLMap {
         radiusUnits: 'pixels',
         stroked: true,
         filled: true,
+        billboard: true,
+        parameters: { depthCompare: 'always' },
         getLineColor: [...strokeRgb, isLight ? 225 : 200],
         getLineWidth: 1.4,
         lineWidthUnits: 'pixels',
@@ -2544,6 +3061,7 @@ export class DeckGLMap {
         getColor: (d) => getAqiTextColorRgba(d.aqi),
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontWeight: 700,
+        billboard: true,
         getAlignmentBaseline: 'center',
         getTextAnchor: 'middle',
         parameters: { depthCompare: 'always' },
@@ -2635,10 +3153,10 @@ export class DeckGLMap {
     });
   }
 
-  private updateWaterTemperatureLayer(enabled: boolean, skipStyleLoadedCheck = false): void {
+  private updateWaterTemperatureLayer(enabled: boolean): void {
     if (!this.maplibreMap) return;
-    if (!skipStyleLoadedCheck && !this.maplibreMap.isStyleLoaded()) {
-      this.maplibreMap.once('style.load', () => this.updateWaterTemperatureLayer(enabled, true));
+    if (!this.maplibreMap.isStyleLoaded()) {
+      this.maplibreMap.once('style.load', () => this.updateWaterTemperatureLayer(enabled));
       return;
     }
 
@@ -2731,29 +3249,39 @@ export class DeckGLMap {
     }
   }
 
-  private createGpsJammingLayer(): HeatmapLayer {
-    const cacheKey = 'gps-jamming-heatmap-layer';
-    const cached = this.layerCache.get(cacheKey) as HeatmapLayer | undefined;
+  private createGpsJammingLayer(): PolygonLayer<import('@/services/gps-jamming').GpsJammingCell> {
+    const cacheKey = 'gps-jamming-hex-layer';
+    const cached = this.layerCache.get(cacheKey) as PolygonLayer<import('@/services/gps-jamming').GpsJammingCell> | undefined;
     if (cached && this.gpsJammingLayerDataRef === this.gpsJammingData) {
       return cached;
     }
 
-    const layer = new HeatmapLayer<import('@/services/gps-jamming').GpsJammingPoint>({
+    const layer = new PolygonLayer<import('@/services/gps-jamming').GpsJammingCell>({
       id: cacheKey,
       data: this.gpsJammingData,
-      getPosition: d => [d[0], d[1]],
-      getWeight: d => d[2],
-      radiusPixels: 60,
-      intensity: 4,
-      threshold: 0.01,
-      colorRange: [
-        [255, 255, 178],
-        [254, 204, 92],
-        [253, 141, 60],
-        [240, 59, 32],
-        [189, 0, 38]
-      ],
-      pickable: false
+      getPolygon: (d) => d.polygon,
+      filled: true,
+      stroked: true,
+      lineWidthMinPixels: 1.25,
+      lineWidthMaxPixels: 2.5,
+      getFillColor: (d) => {
+        if (d.severity === 'high') {
+          const boost = Math.min(45, Math.round(d.ratio * 60));
+          return [220, 38, 38, 105 + boost] as [number, number, number, number];
+        }
+        if (d.severity === 'moderate') {
+          return [245, 158, 11, 95] as [number, number, number, number];
+        }
+        return [250, 204, 21, 55] as [number, number, number, number];
+      },
+      getLineColor: (d) => {
+        if (d.severity === 'high') return [248, 113, 113, 225] as [number, number, number, number];
+        if (d.severity === 'moderate') return [251, 191, 36, 205] as [number, number, number, number];
+        return [250, 204, 21, 145] as [number, number, number, number];
+      },
+      pickable: true,
+      autoHighlight: true,
+      highlightColor: [255, 255, 255, 55],
     });
 
     this.layerCache.set(cacheKey, layer);
@@ -2916,14 +3444,15 @@ export class DeckGLMap {
 
   // Layer creation methods
   private createThreatScoreLayer(): Layer[] {
-    const regionalThreats = calculateRegionalThreats(this.newsLocations);
+    const filteredNews = this.filterByTime(this.newsLocations, (loc) => loc.timestamp);
+    const regionalThreats = calculateRegionalThreats(filteredNews);
     if (regionalThreats.length === 0) return [];
 
     const isLight = getCurrentTheme() === 'light';
     const zoom = this.maplibreMap?.getZoom() ?? 2;
     // Keep beacons slightly tighter at wide global zoom so dense regions never clump
     const zoomFactor = zoom < 3 ? 0.82 : zoom < 5 ? 0.94 : 1.0;
-    const triggerKey = [this.newsLocations.length, isLight, Math.round(zoom * 2)];
+    const triggerKey = [filteredNews.length, isLight, Math.round(zoom * 2)];
 
     // 1. Soft atmospheric outer halo (subtle peripheral cue, non-pickable)
     const haloLayer = new ScatterplotLayer<RegionalThreat>({
@@ -3020,9 +3549,12 @@ export class DeckGLMap {
     if (cached && highlightSignature === this.lastCableHighlightSignature && healthSignature === this.lastCableHealthSignature) return cached;
 
     const health = this.healthByCableId;
+    const cableSegments = UNDERSEA_CABLES.flatMap((cable) =>
+      getCableSegments(cable).map((points) => ({ ...cable, points })),
+    );
     const layer = new PathLayer({
       id: cacheKey,
-      data: UNDERSEA_CABLES,
+      data: cableSegments,
       getPath: (d) => d.points,
       getColor: (d) => {
         if (highlightedCables.has(d.id)) return COLORS.cableHighlight;
@@ -3041,7 +3573,10 @@ export class DeckGLMap {
       widthMinPixels: 1,
       widthMaxPixels: 5,
       pickable: true,
-      updateTriggers: { highlighted: highlightSignature, health: healthSignature },
+      updateTriggers: {
+        getColor: [highlightSignature, healthSignature],
+        getWidth: [highlightSignature, healthSignature],
+      },
     });
 
     this.lastCableHighlightSignature = highlightSignature;
@@ -3050,30 +3585,115 @@ export class DeckGLMap {
     return layer;
   }
 
-  private createPipelinesLayer(): PathLayer {
+  private createPipelinesLayer(): PathLayer<RenderedPipeline> {
     const highlightedPipelines = this.highlightedAssets.pipeline;
     const cacheKey = 'pipelines-layer';
-    const cached = this.layerCache.get(cacheKey) as PathLayer | undefined;
     const highlightSignature = this.getSetSignature(highlightedPipelines);
-    if (cached && highlightSignature === this.lastPipelineHighlightSignature) return cached;
+    const routeSet = getCachedPipelineRoutes();
 
-    const layer = new PathLayer({
-      id: cacheKey,
-      data: PIPELINES,
-      getPath: (d) => d.points,
-      getColor: (d) => {
-        if (highlightedPipelines.has(d.id)) {
-          return [255, 100, 100, 200] as [number, number, number, number];
+    if (!this.destroyed) {
+      this.unsubscribePipelineRoutes = ensurePipelineRoutes(this.onPipelineRoutesLoaded);
+    }
+
+    const cached = this.layerCache.get(cacheKey) as PathLayer<RenderedPipeline> | undefined;
+    if (
+      cached &&
+      this.cachedRenderedPipelines !== null &&
+      routeSet === this.cachedPipelineRouteSet &&
+      highlightSignature === this.lastPipelineHighlightSignature
+    ) {
+      return cached;
+    }
+
+    let data = this.cachedRenderedPipelines;
+    if (data === null || routeSet !== this.cachedPipelineRouteSet) {
+      // Omit GEM whole-pipeline duplicates and legacy static aliases shadowed by registry entries
+      const deduped = excludeWholePipelineDuplicates(PIPELINES);
+      const presentIds = new Set(deduped.map((p) => p.id));
+      const hasDruzhbaBranches = presentIds.has('druzhba-north') || presentIds.has('druzhba-south');
+
+      const enriched = deduped
+        .filter((p) => {
+          if (p.id === 'druzhba' && hasDruzhbaBranches) return false;
+          const canonicalId = STATIC_PIPELINE_ROUTE_IDS[p.id];
+          if (canonicalId && canonicalId !== p.id && presentIds.has(canonicalId)) return false;
+          return true;
+        })
+        .map((p) => {
+          const statusEntry = PIPELINE_STATUS_MAP[p.id];
+          const badge: PipelinePublicBadge = statusEntry?.badge
+            ?? (p.status === 'construction' ? 'disputed' : 'flowing');
+          return {
+            ...p,
+            badge,
+            evidenceNote: statusEntry?.note ?? p.evidenceNote,
+          };
+        });
+
+      // Replace straight endpoint lines with real GEM multi-polyline routes where known
+      const augmentedRouteSet: PipelineRouteSet | null = routeSet
+        ? {
+          duplicates: routeSet.duplicates,
+          routes: (() => {
+            const merged = { ...routeSet.routes };
+            for (const [staticId, registryId] of Object.entries(STATIC_PIPELINE_ROUTE_IDS)) {
+              if (!merged[staticId] && merged[registryId]) {
+                merged[staticId] = merged[registryId]!;
+              }
+            }
+            return merged;
+          })(),
         }
-        const colorKey = d.type as keyof typeof PIPELINE_COLORS;
-        const hex = PIPELINE_COLORS[colorKey] || '#666666';
-        return this.hexToRgba(hex, 150);
+        : null;
+
+      const routed = resolvePipelineRoutes(enriched, augmentedRouteSet);
+      routed.sort((a, b) => PIPELINE_BADGE_DRAW_ORDER[a.badge] - PIPELINE_BADGE_DRAW_ORDER[b.badge]);
+      const coverCounts = sharedPathCoverCounts(routed.map((p) => p.points));
+      data = routed.map((p, i) => ({ ...p, coveredBy: coverCounts[i] ?? 0 }));
+      // Casings draw before every thin line so a widened path never covers a nearby separate pipeline.
+      data.sort((a, b) => b.coveredBy - a.coveredBy);
+
+      this.cachedPipelineRouteSet = routeSet;
+      this.cachedRenderedPipelines = data;
+    }
+
+    const HIGHLIGHT_COLOR: [number, number, number, number] = [255, 100, 100, 240];
+    const badgeColor = (b: PipelinePublicBadge): [number, number, number, number] => {
+      switch (b) {
+        case 'flowing': return [46, 204, 113, 200];  // green
+        case 'reduced': return [243, 156, 18, 220];  // amber
+        case 'offline': return [231, 76, 60, 230];   // red
+        case 'disputed': return [155, 89, 182, 220]; // purple
+        case 'cancelled':
+        case 'closed': return [127, 140, 141, 160];  // grey
+      }
+    };
+
+    const layer = new PathLayer<RenderedPipeline>({
+      id: cacheKey,
+      data,
+      getPath: (d) => d.points,
+      getColor: (d) => resolvePipelineSegmentColor(
+        d.id,
+        highlightedPipelines,
+        badgeColor(d.badge),
+        d.approximate,
+        HIGHLIGHT_COLOR,
+      ),
+      getWidth: (d) => {
+        const base = highlightedPipelines.has(d.id)
+          ? 4
+          : (d.badge === 'offline' || d.badge === 'disputed')
+            ? 3
+            : 2;
+        return base + d.coveredBy * SHARED_PATH_CASING_PX;
       },
-      getWidth: (d) => highlightedPipelines.has(d.id) ? 3 : 1.5,
-      widthMinPixels: 1,
-      widthMaxPixels: 4,
+      widthUnits: 'pixels',
       pickable: true,
-      updateTriggers: { highlighted: highlightSignature },
+      updateTriggers: {
+        getColor: highlightSignature,
+        getWidth: highlightSignature,
+      },
     });
 
     this.lastPipelineHighlightSignature = highlightSignature;
@@ -3787,51 +4407,135 @@ export class DeckGLMap {
     }
   }
 
-  private createAisDensityLayer(): ScatterplotLayer {
+  private createAisDensityPulseLayer(zones: AnimatedAisDensityZone[]): ScatterplotLayer<AnimatedAisDensityZone> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    return new ScatterplotLayer<AnimatedAisDensityZone>({
+      id: 'ais-density-pulse-layer',
+      data: zones,
+      getPosition: (d) => [d.lon, d.lat],
+      getRadius: (d) => (4000 + d.intensity * 8000) * d.haloScale,
+      getFillColor: (d) => {
+        const isSurging = d.changeRate > 0.08 || (d.deltaPct || 0) >= 15;
+        const fillAlpha = Math.round(d.haloAlpha * 65);
+        return isSurging
+          ? [255, 183, 3, fillAlpha] as [number, number, number, number]
+          : [0, 209, 255, fillAlpha] as [number, number, number, number];
+      },
+      getLineColor: (d) => {
+        const isSurging = d.changeRate > 0.08 || (d.deltaPct || 0) >= 15;
+        const lineAlpha = Math.round(d.haloAlpha * 230);
+        return isSurging
+          ? [255, 183, 3, lineAlpha] as [number, number, number, number]
+          : [0, 209, 255, lineAlpha] as [number, number, number, number];
+      },
+      stroked: true,
+      filled: true,
+      lineWidthMinPixels: 1.5,
+      radiusMinPixels: 6,
+      radiusMaxPixels: 34,
+      pickable: false,
+      updateTriggers: {
+        getRadius: [replayTick],
+        getFillColor: [replayTick],
+        getLineColor: [replayTick],
+      },
+    });
+  }
+
+  private createAisDensityLayer(zones: Array<AisDensityZone | AnimatedAisDensityZone> = this.aisDensity): ScatterplotLayer {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
     return new ScatterplotLayer({
       id: 'ais-density-layer',
-      data: this.aisDensity,
+      data: zones,
       getPosition: (d) => [d.lon, d.lat],
-      getRadius: (d) => 4000 + d.intensity * 8000,
+      getRadius: (d) => {
+        const scale = typeof d.radiusScale === 'number' ? d.radiusScale : 1;
+        return (4000 + d.intensity * 8000) * scale;
+      },
       getFillColor: (d) => {
         const intensity = Math.min(Math.max(d.intensity, 0.15), 1);
-        const isCongested = (d.deltaPct || 0) >= 15;
-        const alpha = Math.round(40 + intensity * 160);
-        // Orange for congested areas, cyan for normal traffic
+        const pulseBoost = typeof d.pulsePhase === 'number' ? d.pulsePhase * 45 : 0;
+        const isCongested = (d.deltaPct || 0) >= 15 || (typeof d.changeRate === 'number' && d.changeRate > 0.12);
+        const alpha = Math.min(255, Math.round(40 + intensity * 160 + pulseBoost));
+        // Orange for congested/surging areas, cyan for normal traffic
         if (isCongested) {
           return [255, 183, 3, alpha] as [number, number, number, number]; // #ffb703
         }
         return [0, 209, 255, alpha] as [number, number, number, number]; // #00d1ff
       },
       radiusMinPixels: 4,
-      radiusMaxPixels: 12,
+      radiusMaxPixels: 16,
       pickable: true,
+      updateTriggers: {
+        getRadius: [replayTick],
+        getFillColor: [replayTick],
+      },
     });
   }
 
-  private createAisDisruptionsLayer(): ScatterplotLayer {
+  private createAisDisruptionsPulseLayer(disruptions: AnimatedAisDisruption[]): ScatterplotLayer<AnimatedAisDisruption> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    return new ScatterplotLayer<AnimatedAisDisruption>({
+      id: 'ais-disruptions-pulse-layer',
+      data: disruptions,
+      getPosition: (d) => [d.lon, d.lat],
+      getRadius: (d) => 12000 * d.haloScale,
+      getFillColor: (d) => {
+        const alpha = Math.round(d.haloAlpha * 55);
+        if (d.severity === 'high' || d.type === 'gap_spike') return [255, 50, 50, alpha] as [number, number, number, number];
+        if (d.severity === 'elevated') return [255, 150, 0, alpha] as [number, number, number, number];
+        return [255, 200, 100, alpha] as [number, number, number, number];
+      },
+      getLineColor: (d) => {
+        const alpha = Math.round(d.haloAlpha * 235);
+        if (d.severity === 'high' || d.type === 'gap_spike') return [255, 80, 80, alpha] as [number, number, number, number];
+        if (d.severity === 'elevated') return [255, 165, 30, alpha] as [number, number, number, number];
+        return [255, 210, 110, alpha] as [number, number, number, number];
+      },
+      stroked: true,
+      filled: true,
+      lineWidthMinPixels: 1.5,
+      radiusMinPixels: 8,
+      radiusMaxPixels: 32,
+      pickable: false,
+      updateTriggers: {
+        getRadius: [replayTick],
+        getFillColor: [replayTick],
+        getLineColor: [replayTick],
+      },
+    });
+  }
+
+  private createAisDisruptionsLayer(disruptions: Array<AisDisruptionEvent | AnimatedAisDisruption> = this.aisDisruptions): ScatterplotLayer {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
     // AIS spoofing/jamming events
     return new ScatterplotLayer({
       id: 'ais-disruptions-layer',
-      data: this.aisDisruptions,
+      data: disruptions,
       getPosition: (d) => [d.lon, d.lat],
-      getRadius: 12000,
+      getRadius: (d) => {
+        const pulse = typeof d.pulsePhase === 'number' ? 1 + d.pulsePhase * 0.25 : 1;
+        return 12000 * pulse;
+      },
       getFillColor: (d) => {
         // Color by severity/type
         if (d.severity === 'high' || d.type === 'spoofing') {
           return [255, 50, 50, 220] as [number, number, number, number]; // Red
         }
-        if (d.severity === 'medium') {
+        if (d.severity === 'elevated' || d.severity === 'medium') {
           return [255, 150, 0, 200] as [number, number, number, number]; // Orange
         }
         return [255, 200, 100, 180] as [number, number, number, number]; // Yellow
       },
       radiusMinPixels: 6,
-      radiusMaxPixels: 14,
+      radiusMaxPixels: 16,
       pickable: true,
       stroked: true,
       getLineColor: [255, 255, 255, 150] as [number, number, number, number],
       lineWidthMinPixels: 1,
+      updateTriggers: {
+        getRadius: [replayTick],
+      },
     });
   }
 
@@ -3871,7 +4575,154 @@ export class DeckGLMap {
     });
   }
 
+  private cullTrailsToViewport(trails: MilitaryReplayTrail[]): MilitaryReplayTrail[] {
+    if (trails.length === 0 || !this.maplibreMap) return trails;
+    const bounds = this.maplibreMap.getBounds();
+    if (!bounds) return trails;
+    const west = bounds.getWest();
+    const east = bounds.getEast();
+    const south = bounds.getSouth();
+    const north = bounds.getNorth();
+    // Skip culling when viewport spans nearly the whole globe
+    if (east - west >= 300) return trails;
+    const padLon = Math.max(2, (east - west) * 0.2);
+    const padLat = Math.max(2, (north - south) * 0.2);
+    const minLon = west - padLon;
+    const maxLon = east + padLon;
+    const minLat = Math.max(-85, south - padLat);
+    const maxLat = Math.min(85, north + padLat);
+
+    return trails.filter((tr) => {
+      if (this.focusedMilitaryKey && tr.key === this.focusedMilitaryKey) return true;
+      for (const [lon, lat] of tr.path) {
+        if (lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  private createMilitaryReplayTrailsLayer(trails: MilitaryReplayTrail[], opacity = 1): PathLayer<{
+    path: [number, number][];
+    kind: 'flight' | 'vessel';
+    key: string;
+    operatorCountry: string;
+    operator: string;
+    originEstimated: boolean;
+    fadeFactor: number;
+  }> {
+    type TrailSeg = {
+      path: [number, number][];
+      kind: 'flight' | 'vessel';
+      key: string;
+      operatorCountry: string;
+      operator: string;
+      originEstimated: boolean;
+      fadeFactor: number;
+    };
+    const segments: TrailSeg[] = [];
+    const BANDS = 4;
+    const FADE_STOPS = [0.14, 0.36, 0.66, 0.96];
+
+    for (const tr of trails) {
+      const pts = tr.path;
+      if (pts.length < 2) continue;
+      if (pts.length === 2) {
+        segments.push({
+          path: pts,
+          kind: tr.kind,
+          key: tr.key,
+          operatorCountry: tr.operatorCountry,
+          operator: tr.operator,
+          originEstimated: tr.originEstimated,
+          fadeFactor: 0.72,
+        });
+        continue;
+      }
+      const totalSegs = pts.length - 1;
+      for (let b = 0; b < BANDS; b++) {
+        const startIdx = Math.floor((b * totalSegs) / BANDS);
+        const endIdx = Math.min(totalSegs, Math.ceil(((b + 1) * totalSegs) / BANDS));
+        if (endIdx <= startIdx) continue;
+        segments.push({
+          path: pts.slice(startIdx, endIdx + 1),
+          kind: tr.kind,
+          key: tr.key,
+          operatorCountry: tr.operatorCountry,
+          operator: tr.operator,
+          originEstimated: tr.originEstimated,
+          fadeFactor: FADE_STOPS[b] ?? 0.6,
+        });
+      }
+    }
+
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    const focused = this.focusedMilitaryKey;
+
+    return new PathLayer<TrailSeg>({
+      id: 'military-replay-trails-layer',
+      data: segments,
+      getPath: (d) => d.path,
+      getColor: (d) => {
+        const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        const isFocused = focused !== null && d.key === focused;
+        const focusMult = focused ? (isFocused ? 1.15 : 0.16) : 1.0;
+        const estMult = d.originEstimated && !isFocused ? 0.45 : 1.0;
+        const kindAlpha = d.kind === 'flight' ? 185 : 155;
+        const alpha = Math.min(255, Math.round(kindAlpha * opacity * d.fadeFactor * estMult * focusMult));
+        return [base[0], base[1], base[2], alpha] as [number, number, number, number];
+      },
+      getWidth: (d) => {
+        const isFocused = focused !== null && d.key === focused;
+        if (isFocused) return 3.0;
+        if (d.originEstimated) return 1.25;
+        return d.kind === 'flight' ? 2.1 : 1.85;
+      },
+      widthUnits: 'pixels',
+      widthMinPixels: 1,
+      widthMaxPixels: 3.5,
+      capRounded: true,
+      jointRounded: true,
+      pickable: false,
+      updateTriggers: {
+        getPath: [replayTick],
+        getColor: [replayTick, focused],
+        getWidth: [focused],
+      },
+    });
+  }
+
+  private createMilitaryReplayOriginsLayer(trails: MilitaryReplayTrail[], opacity = 1): ScatterplotLayer<MilitaryReplayTrail> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    return new ScatterplotLayer<MilitaryReplayTrail>({
+      id: 'military-replay-origins-layer',
+      data: trails,
+      getPosition: (d: MilitaryReplayTrail) => d.origin,
+      getRadius: (d: MilitaryReplayTrail) => (d.kind === 'flight' ? 9000 : 7500),
+      radiusMinPixels: 3.5,
+      radiusMaxPixels: 7,
+      filled: true,
+      stroked: true,
+      lineWidthMinPixels: 1.75,
+      getFillColor: (d: MilitaryReplayTrail) => {
+        const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        return [base[0], base[1], base[2], Math.round(70 * opacity)] as [number, number, number, number];
+      },
+      getLineColor: (d: MilitaryReplayTrail) => {
+        const base = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        return [base[0], base[1], base[2], Math.round(235 * opacity)] as [number, number, number, number];
+      },
+      pickable: opacity > 0.15,
+      updateTriggers: {
+        getPosition: [replayTick],
+      },
+    });
+  }
+
   private createMilitaryVesselsLayer(vessels: MilitaryVessel[], opacity = 1): IconLayer<MilitaryVessel> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryVessel>({
       id: 'military-vessels-layer',
       data: vessels,
@@ -3880,13 +4731,27 @@ export class DeckGLMap {
       iconAtlas: MARKER_ICONS.warship,
       iconMapping: { warship: { x: 0, y: 0, width: 32, height: 32, mask: true } },
       getSize: 14,
-      getColor: (d: MilitaryVessel) => getMilitaryCountryColor(d.operatorCountry, d.operator),
+      getColor: (d: MilitaryVessel) => {
+        const c = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        if (!focused) return c;
+        const k = d.mmsi || d.id;
+        return [c[0], c[1], c[2], k === focused ? 255 : 65] as [number, number, number, number];
+      },
       opacity,
-      getAngle: (d: MilitaryVessel) => (typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0),
+      getAngle: (d: MilitaryVessel) => {
+        const h = typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0;
+        // DeckGL IconLayer rotates counter-clockwise; negate clockwise geographic bearing
+        return -h;
+      },
       sizeScale: 1,
       sizeMinPixels: 9,
       sizeMaxPixels: 20,
       pickable: opacity > 0.1,
+      updateTriggers: {
+        getPosition: [replayTick],
+        getAngle: [replayTick],
+        getColor: [focused],
+      },
     });
   }
 
@@ -3910,6 +4775,8 @@ export class DeckGLMap {
   }
 
   private createMilitaryFlightsLayer(flights: MilitaryFlight[], opacity = 1): IconLayer<MilitaryFlight> {
+    const replayTick = this.replayState?.active ? this.replayState.cursorMs : 0;
+    const focused = this.replayState?.active ? this.focusedMilitaryKey : null;
     return new IconLayer<MilitaryFlight>({
       id: 'military-flights-layer',
       data: flights,
@@ -3918,13 +4785,27 @@ export class DeckGLMap {
       iconAtlas: MARKER_ICONS.delta,
       iconMapping: { delta: { x: 0, y: 0, width: 32, height: 32, mask: true } },
       getSize: 13,
-      getColor: (d: MilitaryFlight) => getMilitaryCountryColor(d.operatorCountry, d.operator),
+      getColor: (d: MilitaryFlight) => {
+        const c = getMilitaryCountryColor(d.operatorCountry, d.operator);
+        if (!focused) return c;
+        const k = d.hexCode || d.id;
+        return [c[0], c[1], c[2], k === focused ? 255 : 65] as [number, number, number, number];
+      },
       opacity,
-      getAngle: (d: MilitaryFlight) => (typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0),
+      getAngle: (d: MilitaryFlight) => {
+        const h = typeof d.heading === 'number' && !isNaN(d.heading) ? d.heading : 0;
+        // DeckGL IconLayer rotates counter-clockwise; negate clockwise geographic bearing
+        return -h;
+      },
       sizeScale: 1,
       sizeMinPixels: 8,
       sizeMaxPixels: 18,
       pickable: opacity > 0.1,
+      updateTriggers: {
+        getPosition: [replayTick],
+        getAngle: [replayTick],
+        getColor: [focused],
+      },
     });
   }
 
@@ -4706,6 +5587,9 @@ export class DeckGLMap {
   private createHappinessChoroplethLayer(): GeoJsonLayer | null {
     if (!this.countriesGeoJsonData || this.happinessScores.size === 0) return null;
     const scores = this.happinessScores;
+    let scoreSum = 0;
+    for (const v of scores.values()) scoreSum += v;
+    const scoreTrigger = `${scores.size}:${scoreSum.toFixed(3)}:${this.happinessYear}`;
     return new GeoJsonLayer({
       id: 'happiness-choropleth-layer',
       data: this.countriesGeoJsonData,
@@ -4727,7 +5611,7 @@ export class DeckGLMap {
       getLineWidth: 1,
       lineWidthMinPixels: 0.5,
       pickable: true,
-      updateTriggers: { getFillColor: [scores.size] },
+      updateTriggers: { getFillColor: [scoreTrigger] },
     });
   }
 
@@ -4776,7 +5660,7 @@ export class DeckGLMap {
   }
 
   private getTooltip(info: PickingInfo): { html: string } | null {
-    if (this.measureActive) return null;
+    if (this.isInteractiveDrawMode()) return null;
     if (!info.object) return null;
 
     const rawLayerId = info.layer?.id || '';
@@ -4786,6 +5670,38 @@ export class DeckGLMap {
     const text = (value: unknown): string => escapeHtml(String(value ?? ''));
 
     switch (layerId) {
+      case 'editor-pins-layer': {
+        const pin = obj as MapEditorPin;
+        const desc = pin.description ? `<br/>${text(pin.description.slice(0, 140))}` : '';
+        return {
+          html: `<div class="deckgl-tooltip"><strong>${text(pin.label || 'Pin')}</strong>${desc}<br/><span style="opacity:0.7;font-size:10px;">${text(formatMeasureCoord(pin.lon, pin.lat))} · Click to edit</span></div>`,
+        };
+      }
+      case 'editor-notes-layer':
+      case 'editor-notes-anchor-layer': {
+        const note = obj as MapEditorNote;
+        const body = note.body ? `<br/>${text(note.body.slice(0, 160))}` : '';
+        return {
+          html: `<div class="deckgl-tooltip"><strong>${text(note.title || 'Map Note')}</strong>${body}<br/><span style="opacity:0.7;font-size:10px;">Click to read / edit note</span></div>`,
+        };
+      }
+      case 'editor-ring-centers-layer': {
+        const ring = obj as MapEditorRangeRing;
+        const radiiStr = ring.radiiMeters.map((m) => formatMeasuredDistance(m, this.scaleUnit).primary).join(' / ');
+        return {
+          html: `<div class="deckgl-tooltip"><strong>${text(ring.label || 'Range Ring')}</strong><br/>Range: ${text(radiiStr)}<br/><span style="opacity:0.7;font-size:10px;">Click to edit ring</span></div>`,
+        };
+      }
+      case 'editor-aoi-fill-layer': {
+        const aoi = obj.aoi as MapEditorAoi | undefined;
+        if (!aoi) return null;
+        const areaStr = aoi.kind === 'radius'
+          ? `${formatMeasuredDistance(aoi.radiusMeters, this.scaleUnit).primary} radius · ${formatArea(computeCircleAreaSqKm(aoi.radiusMeters), this.scaleUnit)}`
+          : `${aoi.vertices.length} pts · ${formatArea(computePolygonAreaSqKm(aoi.vertices), this.scaleUnit)}`;
+        return {
+          html: `<div class="deckgl-tooltip"><strong>AOI: ${text(aoi.label)}</strong><br/>${text(areaStr)}<br/><span style="opacity:0.7;font-size:10px;">Click to inspect entities inside AOI</span></div>`,
+        };
+      }
       case 'threat-score-layer': {
         const score = typeof obj.threatScore === 'number' ? obj.threatScore.toFixed(2) : '0.00';
         const levelLabel = obj.threatScore < 0.5 ? 'Low' : obj.threatScore < 1.0 ? 'Medium' : obj.threatScore < 1.5 ? 'High' : obj.threatScore < 3.0 ? 'Critical' : 'Extreme';
@@ -4796,10 +5712,42 @@ export class DeckGLMap {
       case 'alert-status-layer':
         if (!obj.properties) return null;
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.properties.alertName)}</strong><br/>${text(obj.properties.alertStatusText)}<div style="opacity:0.7;font-size:10px;margin-top:2px;">Click for alert reason</div></div>` };
+      case 'gps-jamming-hex-layer': {
+        const cell = obj as import('@/services/gps-jamming').GpsJammingCell;
+        const pct = Math.round(cell.ratio * 100);
+        const sevLabel = cell.severity === 'high'
+          ? 'SEVERE GNSS JAMMING'
+          : cell.severity === 'moderate'
+            ? 'MODERATE INTERFERENCE'
+            : 'LOW INTERFERENCE';
+        const sevColor = cell.severity === 'high' ? '#f87171' : cell.severity === 'moderate' ? '#fbbf24' : '#fde047';
+        const sigParts: string[] = [];
+        if (cell.avgNic !== null) sigParts.push(`Avg NIC ${cell.avgNic}`);
+        if (cell.avgNacp !== null) sigParts.push(`Avg NACp ${cell.avgNacp}`);
+        if (cell.mlatFallback > 0) sigParts.push(`${cell.mlatFallback} MLAT GPS-loss`);
+        return {
+          html: `<div class="deckgl-tooltip"><strong style="color:${sevColor}">${sevLabel}</strong><br/>${text(cell.region)}<br/><strong>${cell.bad} / ${cell.total}</strong> airborne aircraft degraded (${pct}%)${sigParts.length ? `<br/><span style="font-size:10px;color:var(--text-dim, #94a3b8)">${text(sigParts.join(' · '))}</span>` : ''}<br/><span style="font-size:10px;opacity:0.7">Airborne ADS-B (NIC &lt; 7 / NACp &lt; 8) · 60m rolling</span></div>`,
+        };
+      }
       case 'hotspots-layer':
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${text(obj.subtext)}</div>` };
       case 'earthquakes-layer':
         return { html: `<div class="deckgl-tooltip"><strong>M${(obj.magnitude || 0).toFixed(1)} ${t('components.deckgl.tooltip.earthquake')}</strong><br/>${text(obj.place)}</div>` };
+      case 'military-replay-origins-layer': {
+        const trail = obj as MilitaryReplayTrail;
+        const originDate = new Date(trail.originTime);
+        const timeStr = !isNaN(originDate.getTime())
+          ? originDate.toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }) + ' UTC'
+          : '';
+        const country = trail.operatorCountry && trail.operatorCountry !== 'Unknown' ? trail.operatorCountry : '';
+        const op = trail.operator && trail.operator !== 'other' && trail.operator !== 'unknown' ? String(trail.operator).toUpperCase() : '';
+        const owner = country && op ? `${country} (${op})` : country || op;
+        const kindLabel = trail.kind === 'flight' ? 'Flight Origin' : 'Vessel Origin';
+        const basis = trail.originEstimated ? 'Estimated origin' : 'First observed';
+        return {
+          html: `<div class="deckgl-tooltip"><strong>${text(trail.label)}</strong> &bull; ${kindLabel}${owner ? `<br/>${text(owner)}` : ''}<br/><span style="font-size:10px;color:var(--text-dim, #94a3b8)">${basis}${timeStr ? ` · ${text(timeStr)}` : ''}</span></div>`,
+        };
+      }
       case 'military-vessels-layer': {
         const country = obj.operatorCountry || (obj.operator === 'usn' ? 'USA' : '');
         const op = obj.operator && obj.operator !== 'other' ? String(obj.operator).toUpperCase() : '';
@@ -4893,6 +5841,10 @@ export class DeckGLMap {
             : pipelineType === 'products'
               ? t('popups.pipeline.types.products')
               : `${text(obj.type)} ${t('components.deckgl.tooltip.pipeline')}`;
+        if (typeof obj.badge === 'string') {
+          const badgeLabel = formatPipelineBadgeLabel(obj.badge);
+          return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${pipelineTypeLabel} &middot; <strong>${text(badgeLabel)}</strong></div>` };
+        }
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${pipelineTypeLabel}</div>` };
       }
       case 'conflict-zones-layer': {
@@ -5168,8 +6120,8 @@ export class DeckGLMap {
         const hcName = obj.properties?.name ?? 'Unknown';
         const hcCode = obj.properties?.['ISO3166-1-Alpha-2'];
         const hcScore = hcCode ? this.happinessScores.get(hcCode as string) : undefined;
-        const hcScoreStr = hcScore != null ? hcScore.toFixed(1) : 'No data';
-        return { html: `<div class="deckgl-tooltip"><strong>${text(hcName)}</strong><br/>Happiness: ${hcScoreStr}/10${hcScore != null ? `<br/><span style="opacity:.7">${text(this.happinessSource)} (${this.happinessYear})</span>` : ''}</div>` };
+        if (hcScore == null) return null;
+        return { html: `<div class="deckgl-tooltip"><strong>${text(hcName)}</strong><br/>Happiness: ${hcScore.toFixed(1)}/10<br/><span style="opacity:.7">${text(this.happinessSource)} (${this.happinessYear})</span></div>` };
       }
       case 'species-recovery-layer': {
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.commonName)}</strong><br/>${text(obj.recoveryZone?.name ?? obj.region)}<br/><span style="opacity:.7">Status: ${text(obj.recoveryStatus)}</span></div>` };
@@ -5213,7 +6165,21 @@ export class DeckGLMap {
       return;
     }
 
+    if (this.editorTool !== 'none') {
+      this.handleEditorMapClick(info);
+      return;
+    }
+
+    if (info.object && info.layer?.id?.startsWith('editor-')) {
+      this.handleEditorObjectClick(info.layer.id, info.object);
+      return;
+    }
+
     if (!info.object) {
+      if (this.focusedMilitaryKey) {
+        this.focusedMilitaryKey = null;
+        this.rafUpdateLayers();
+      }
       // Empty map click → country detection
       if (info.coordinate && this.onCountryClick) {
         const [lon, lat] = info.coordinate as [number, number];
@@ -5426,6 +6392,18 @@ export class DeckGLMap {
       return;
     }
 
+    if (layerId === 'military-flights-layer' && info.object) {
+      const f = info.object as MilitaryFlight;
+      const nextKey = f.hexCode || f.id;
+      this.focusedMilitaryKey = this.focusedMilitaryKey === nextKey ? null : nextKey;
+      this.rafUpdateLayers();
+    } else if (layerId === 'military-vessels-layer' && info.object) {
+      const v = info.object as MilitaryVessel;
+      const nextKey = v.mmsi || v.id;
+      this.focusedMilitaryKey = this.focusedMilitaryKey === nextKey ? null : nextKey;
+      this.rafUpdateLayers();
+    }
+
     // Map layer IDs to popup types
     const layerToPopupType: Record<string, PopupType> = {
       'conflict-zones-layer': 'conflict',
@@ -5500,20 +6478,6 @@ export class DeckGLMap {
     });
   }
 
-  // Utility methods
-  private hexToRgba(hex: string, alpha: number): [number, number, number, number] {
-    const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-    if (result && result[1] && result[2] && result[3]) {
-      return [
-        parseInt(result[1], 16),
-        parseInt(result[2], 16),
-        parseInt(result[3], 16),
-        alpha,
-      ];
-    }
-    return [100, 100, 100, alpha];
-  }
-
   // UI Creation methods
   private createControls(): void {
     const controls = document.createElement('div');
@@ -5523,6 +6487,17 @@ export class DeckGLMap {
         <button class="map-btn zoom-in" title="${t('components.deckgl.zoomIn')}">+</button>
         <button class="map-btn zoom-out" title="${t('components.deckgl.zoomOut')}">-</button>
         <button class="map-btn zoom-reset" title="${t('components.deckgl.resetView')}">&#8962;</button>
+      </div>
+      <div class="map-editor-anchor">
+        <button type="button" class="map-btn map-editor-toggle" title="Map Editor (AOI Inspection, Pins, Range Rings, Notes, Export)" aria-label="Map Editor" aria-expanded="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9"/>
+            <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>
+          </svg>
+          <span class="map-editor-badge hidden"></span>
+        </button>
+        <div class="map-editor-menu hidden" role="menu" aria-label="Map Editor"></div>
+        <div class="map-editor-hud hidden" aria-live="polite"></div>
       </div>
       <button type="button" class="map-scale-control" title="Click to toggle km / mi · Right-click for tools" aria-label="Map scale">
         <span class="map-scale-label"></span>
@@ -5546,11 +6521,15 @@ export class DeckGLMap {
 
     this.container.appendChild(controls);
 
+    this.editorToggleBtnEl = controls.querySelector('.map-editor-toggle');
+    this.editorMenuEl = controls.querySelector('.map-editor-menu');
+    this.editorHudEl = controls.querySelector('.map-editor-hud');
     this.scaleControlEl = controls.querySelector('.map-scale-control');
     this.scaleLabelEl = controls.querySelector('.map-scale-label');
     this.scaleBarEl = controls.querySelector('.map-scale-bar');
     this.scaleMenuEl = controls.querySelector('.map-scale-menu');
     this.measureHudEl = controls.querySelector('.map-measure-hud');
+    this.updateEditorToggleButton();
 
     // Bind events - use event delegation for reliability
     controls.addEventListener('click', (e) => {
@@ -5587,14 +6566,46 @@ export class DeckGLMap {
         return;
       }
 
+      const editorMenuActionEl = target.closest('[data-editor-menu]') as HTMLElement | null;
+      if (editorMenuActionEl) {
+        e.stopPropagation();
+        const action = editorMenuActionEl.getAttribute('data-editor-menu');
+        if (action) this.handleEditorMenuAction(action);
+        return;
+      }
+
+      const editorHudActionEl = target.closest('[data-editor-action]') as HTMLElement | null;
+      if (editorHudActionEl) {
+        e.stopPropagation();
+        this.handleEditorHudAction(editorHudActionEl);
+        return;
+      }
+
+      if (target.closest('.map-editor-toggle')) {
+        e.stopPropagation();
+        this.closeScaleContextMenu();
+        this.toggleEditorMenu();
+        return;
+      }
+
       if (target.classList.contains('zoom-in')) this.zoomIn();
       else if (target.classList.contains('zoom-out')) this.zoomOut();
       else if (target.classList.contains('zoom-reset')) this.resetView();
       else if (target.closest('.map-scale-control')) {
         this.closeScaleContextMenu();
+        this.closeEditorMenu();
         this.setScaleUnit(this.scaleUnit === 'metric' ? 'imperial' : 'metric');
       }
     });
+
+    this.editorHudEl?.addEventListener('input', (e) => {
+      this.handleEditorHudInput(e.target as HTMLElement);
+    });
+    this.editorHudEl?.addEventListener('change', (e) => {
+      this.handleEditorHudInput(e.target as HTMLElement, true);
+    });
+    this.editorHudEl?.addEventListener('mousedown', (e) => e.stopPropagation());
+    this.editorHudEl?.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 
     this.scaleControlEl?.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -5603,19 +6614,41 @@ export class DeckGLMap {
     });
 
     this.scaleOutsideClickHandler = (e: MouseEvent) => {
-      if (!this.scaleMenuEl || this.scaleMenuEl.classList.contains('hidden')) return;
       const target = e.target as Node | null;
-      if (target && (this.scaleMenuEl.contains(target) || this.scaleControlEl?.contains(target))) {
-        return;
+      if (this.scaleMenuEl && !this.scaleMenuEl.classList.contains('hidden')) {
+        if (!target || (!this.scaleMenuEl.contains(target) && !this.scaleControlEl?.contains(target))) {
+          this.closeScaleContextMenu();
+        }
       }
-      this.closeScaleContextMenu();
+      if (this.editorMenuEl && !this.editorMenuEl.classList.contains('hidden')) {
+        if (!target || (!this.editorMenuEl.contains(target) && !this.editorToggleBtnEl?.contains(target))) {
+          this.closeEditorMenu();
+        }
+      }
     };
     document.addEventListener('mousedown', this.scaleOutsideClickHandler);
 
     this.scaleKeydownHandler = (e: KeyboardEvent) => {
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+
+      if (e.key === 'Enter' && !isTyping && this.editorTool === 'aoi-polygon' && this.editorDraftVertices.length >= 3) {
+        e.preventDefault();
+        this.finishAoiPolygon();
+        return;
+      }
+
       if (e.key !== 'Escape') return;
       if (this.scaleMenuEl && !this.scaleMenuEl.classList.contains('hidden')) {
         this.closeScaleContextMenu();
+        return;
+      }
+      if (this.editorMenuEl && !this.editorMenuEl.classList.contains('hidden')) {
+        this.closeEditorMenu();
+        return;
+      }
+      if (this.editorTool !== 'none') {
+        this.cancelEditorTool();
         return;
       }
       if (this.measureActive) {
@@ -5640,6 +6673,11 @@ export class DeckGLMap {
     this.updateScaleBar();
     if (this.measurePoints.length > 0) {
       this.updateMeasureHud();
+    }
+    if (this.editorTool !== 'none' || this.editorSelectedItem || this.editorShowManager || getEditorTotalCount(this.editorStore) > 0) {
+      this.updateEditorHud();
+      this.render();
+    } else if (this.measurePoints.length > 0) {
       this.render();
     }
   }
@@ -5715,6 +6753,9 @@ export class DeckGLMap {
   }
 
   private startMeasureMode(): void {
+    if (this.editorTool !== 'none') {
+      this.cancelEditorTool();
+    }
     this.measureActive = true;
     this.measurePoints = [];
     this.measureHoverPoint = null;
@@ -5920,6 +6961,2440 @@ export class DeckGLMap {
       ${actionsHtml}
     `;
   }
+
+  // =========================================================================
+  // Unified Map Editor (AOI Radius/Polygon Inspection, Pins, Range Rings, Notes, PNG/PDF Print)
+  // =========================================================================
+
+  private isInteractiveDrawMode(): boolean {
+    return this.measureActive || this.editorTool !== 'none';
+  }
+
+  private createEditorLayers(): Layer[] {
+    const layers: Layer[] = [];
+    const isLight = getCurrentTheme() === 'light';
+    const casingColor: [number, number, number, number] = isLight
+      ? [255, 255, 255, 225]
+      : [10, 12, 16, 215];
+
+    // 1. Saved AOIs (polygons + radius circles)
+    if (this.editorAnnotationsVisible && this.editorStore.aois.length > 0) {
+      const aoiPolygons: Array<{ id: string; aoi: MapEditorAoi; polygon: [number, number][]; color: MapEditorColorKey; selected: boolean }> = [];
+      const aoiBorderPaths: Array<{ id: string; path: [number, number][]; color: MapEditorColorKey; selected: boolean }> = [];
+      const aoiLabels: Array<{ id: string; position: [number, number]; text: string; color: MapEditorColorKey }> = [];
+
+      for (const aoi of this.editorStore.aois) {
+        const selected = this.editorSelectedItem?.kind === 'aoi' && this.editorSelectedItem.id === aoi.id;
+        if (aoi.kind === 'radius') {
+          const poly = generateContinuousGeodesicCircle(aoi.center[0], aoi.center[1], aoi.radiusMeters, 72);
+          aoiPolygons.push({ id: aoi.id, aoi, polygon: poly, color: aoi.color, selected });
+          const ring = generateGeodesicCircle(aoi.center[0], aoi.center[1], aoi.radiusMeters, 72);
+          splitRingAtAntimeridian(ring).forEach((seg, idx) => {
+            aoiBorderPaths.push({ id: `${aoi.id}-b-${idx}`, path: seg, color: aoi.color, selected });
+          });
+          const northPt = destinationPoint(aoi.center[0], aoi.center[1], 0, aoi.radiusMeters);
+          const dist = formatMeasuredDistance(aoi.radiusMeters, this.scaleUnit).primary;
+          aoiLabels.push({
+            id: aoi.id,
+            position: northPt,
+            text: `${aoi.label} (${dist})`,
+            color: aoi.color,
+          });
+        } else if (aoi.vertices.length >= 3) {
+          const closed: [number, number][] = [...aoi.vertices, aoi.vertices[0]!];
+          aoiPolygons.push({ id: aoi.id, aoi, polygon: closed, color: aoi.color, selected });
+          splitRingAtAntimeridian(closed).forEach((seg, idx) => {
+            aoiBorderPaths.push({ id: `${aoi.id}-b-${idx}`, path: seg, color: aoi.color, selected });
+          });
+          const centroid = computePolygonCentroid(aoi.vertices);
+          const area = formatArea(computePolygonAreaSqKm(aoi.vertices), this.scaleUnit);
+          aoiLabels.push({
+            id: aoi.id,
+            position: centroid,
+            text: `${aoi.label} (${area})`,
+            color: aoi.color,
+          });
+        }
+      }
+
+      if (aoiPolygons.length > 0) {
+        layers.push(
+          new PolygonLayer({
+            id: 'editor-aoi-fill-layer',
+            data: aoiPolygons,
+            getPolygon: (d: (typeof aoiPolygons)[number]) => d.polygon,
+            getFillColor: (d: (typeof aoiPolygons)[number]) => getEditorColorRgba(d.color, d.selected ? 58 : 34),
+            filled: true,
+            stroked: false,
+            pickable: this.editorTool === 'none',
+          }),
+          new PathLayer({
+            id: 'editor-aoi-border-casing',
+            data: aoiBorderPaths,
+            getPath: (d: (typeof aoiBorderPaths)[number]) => d.path,
+            getColor: casingColor,
+            getWidth: (d: (typeof aoiBorderPaths)[number]) => (d.selected ? 5 : 4),
+            widthUnits: 'pixels',
+            widthMinPixels: 3,
+            capRounded: true,
+            jointRounded: true,
+            pickable: false,
+          }),
+          new PathLayer({
+            id: 'editor-aoi-border-layer',
+            data: aoiBorderPaths,
+            getPath: (d: (typeof aoiBorderPaths)[number]) => d.path,
+            getColor: (d: (typeof aoiBorderPaths)[number]) => getEditorColorRgba(d.color, d.selected ? 255 : 225),
+            getWidth: (d: (typeof aoiBorderPaths)[number]) => (d.selected ? 2.8 : 2),
+            widthUnits: 'pixels',
+            widthMinPixels: 1.8,
+            capRounded: true,
+            jointRounded: true,
+            pickable: false,
+          }),
+          new TextLayer({
+            id: 'editor-aoi-labels-layer',
+            data: aoiLabels,
+            getPosition: (d: (typeof aoiLabels)[number]) => d.position,
+            getText: (d: (typeof aoiLabels)[number]) => d.text,
+            getPixelOffset: [0, -14],
+            getSize: 10.5,
+            sizeUnits: 'pixels',
+            fontFamily: 'Montserrat, system-ui, -apple-system, sans-serif',
+            fontWeight: 700,
+            characterSet: 'auto',
+            getColor: isLight ? [15, 23, 42, 245] : [238, 242, 246, 248],
+            background: true,
+            getBackgroundColor: isLight ? [255, 255, 255, 230] : [12, 16, 22, 232],
+            getBorderColor: (d: (typeof aoiLabels)[number]) => getEditorColorRgba(d.color, 210),
+            getBorderWidth: 1,
+            backgroundPadding: [6, 3, 6, 3],
+            getTextAnchor: 'middle',
+            getAlignmentBaseline: 'center',
+            pickable: false,
+          }),
+        );
+      }
+    }
+
+    // 2. Saved Range Rings (single or concentric geodesic rings + center markers + cardinal distance labels)
+    if (this.editorAnnotationsVisible && this.editorStore.rangeRings.length > 0) {
+      const ringPaths: Array<{ id: string; path: [number, number][]; color: MapEditorColorKey; selected: boolean }> = [];
+      const ringLabels: Array<{ id: string; position: [number, number]; text: string; color: MapEditorColorKey }> = [];
+
+      for (const ring of this.editorStore.rangeRings) {
+        const selected = this.editorSelectedItem?.kind === 'range-ring' && this.editorSelectedItem.id === ring.id;
+        ring.radiiMeters.forEach((radiusM, rIdx) => {
+          const pts = generateGeodesicCircle(ring.lon, ring.lat, radiusM, 72);
+          splitRingAtAntimeridian(pts).forEach((seg, sIdx) => {
+            ringPaths.push({ id: `${ring.id}-${rIdx}-${sIdx}`, path: seg, color: ring.color, selected });
+          });
+          const northPt = destinationPoint(ring.lon, ring.lat, 0, radiusM);
+          const distLabel = formatMeasuredDistance(radiusM, this.scaleUnit).primary;
+          const isOuter = rIdx === ring.radiiMeters.length - 1;
+          ringLabels.push({
+            id: `${ring.id}-lbl-${rIdx}`,
+            position: northPt,
+            text: isOuter && ring.label ? `${ring.label} · ${distLabel}` : distLabel,
+            color: ring.color,
+          });
+        });
+      }
+
+      layers.push(
+        new PathLayer({
+          id: 'editor-rings-casing',
+          data: ringPaths,
+          getPath: (d: (typeof ringPaths)[number]) => d.path,
+          getColor: casingColor,
+          getWidth: (d: (typeof ringPaths)[number]) => (d.selected ? 4.5 : 3.5),
+          widthUnits: 'pixels',
+          widthMinPixels: 3,
+          capRounded: true,
+          pickable: false,
+        }),
+        new PathLayer({
+          id: 'editor-rings-layer',
+          data: ringPaths,
+          getPath: (d: (typeof ringPaths)[number]) => d.path,
+          getColor: (d: (typeof ringPaths)[number]) => getEditorColorRgba(d.color, d.selected ? 255 : 225),
+          getWidth: (d: (typeof ringPaths)[number]) => (d.selected ? 2.6 : 1.8),
+          widthUnits: 'pixels',
+          widthMinPixels: 1.5,
+          capRounded: true,
+          pickable: false,
+        }),
+        new ScatterplotLayer({
+          id: 'editor-ring-centers-layer',
+          data: this.editorStore.rangeRings,
+          getPosition: (d: MapEditorRangeRing) => [d.lon, d.lat],
+          getFillColor: (d: MapEditorRangeRing) => getEditorColorRgba(d.color, 245),
+          getLineColor: isLight ? [255, 255, 255, 245] : [10, 12, 16, 245],
+          getRadius: (d: MapEditorRangeRing) => (this.editorSelectedItem?.kind === 'range-ring' && this.editorSelectedItem.id === d.id ? 7 : 5.5),
+          radiusUnits: 'pixels',
+          radiusMinPixels: 5,
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          getLineWidth: 2,
+          pickable: this.editorTool === 'none',
+        }),
+        new TextLayer({
+          id: 'editor-ring-labels-layer',
+          data: ringLabels,
+          getPosition: (d: (typeof ringLabels)[number]) => d.position,
+          getText: (d: (typeof ringLabels)[number]) => d.text,
+          getPixelOffset: [0, -10],
+          getSize: 10,
+          sizeUnits: 'pixels',
+          fontFamily: 'Montserrat, system-ui, -apple-system, sans-serif',
+          fontWeight: 600,
+          characterSet: 'auto',
+          getColor: isLight ? [15, 23, 42, 245] : [236, 240, 245, 248],
+          background: true,
+          getBackgroundColor: isLight ? [255, 255, 255, 225] : [12, 16, 22, 230],
+          getBorderColor: (d: (typeof ringLabels)[number]) => getEditorColorRgba(d.color, 200),
+          getBorderWidth: 1,
+          backgroundPadding: [5, 2, 5, 2],
+          getTextAnchor: 'middle',
+          getAlignmentBaseline: 'center',
+          pickable: false,
+        }),
+      );
+    }
+
+    // 3. Saved Tactical Pins (per icon type for crisp SVG IconLayer rendering)
+    if (this.editorAnnotationsVisible && this.editorStore.pins.length > 0) {
+      const pinsByIcon = new Map<MapPinIconKey, MapEditorPin[]>();
+      for (const pin of this.editorStore.pins) {
+        const list = pinsByIcon.get(pin.icon) ?? [];
+        list.push(pin);
+        pinsByIcon.set(pin.icon, list);
+      }
+
+      for (const [iconKey, pins] of pinsByIcon.entries()) {
+        layers.push(
+          new IconLayer({
+            id: `editor-pins-layer-${iconKey}`,
+            data: pins,
+            getPosition: (d: MapEditorPin) => [d.lon, d.lat],
+            getIcon: () => iconKey,
+            iconAtlas: EDITOR_PIN_ICONS[iconKey],
+            iconMapping: {
+              [iconKey]: {
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 32,
+                anchorY: iconKey === 'pin' ? 30 : 16,
+                mask: true,
+              },
+            },
+            getSize: (d: MapEditorPin) => (this.editorSelectedItem?.kind === 'pin' && this.editorSelectedItem.id === d.id ? 26 : 21),
+            sizeUnits: 'pixels',
+            sizeMinPixels: 18,
+            sizeMaxPixels: 30,
+            getColor: (d: MapEditorPin) => getEditorColorRgba(d.color, 250),
+            pickable: this.editorTool === 'none',
+          }),
+        );
+      }
+
+      // Unified pickable halo/click target for pins so tooltip & click always resolve cleanly
+      layers.push(
+        new ScatterplotLayer({
+          id: 'editor-pins-layer',
+          data: this.editorStore.pins,
+          getPosition: (d: MapEditorPin) => [d.lon, d.lat],
+          getFillColor: (d: MapEditorPin) => getEditorColorRgba(d.color, this.editorSelectedItem?.kind === 'pin' && this.editorSelectedItem.id === d.id ? 65 : 28),
+          getLineColor: (d: MapEditorPin) => getEditorColorRgba(d.color, this.editorSelectedItem?.kind === 'pin' && this.editorSelectedItem.id === d.id ? 245 : 130),
+          getRadius: (d: MapEditorPin) => (this.editorSelectedItem?.kind === 'pin' && this.editorSelectedItem.id === d.id ? 14 : 10),
+          radiusUnits: 'pixels',
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          getLineWidth: 1.5,
+          pickable: this.editorTool === 'none',
+        }),
+        new TextLayer({
+          id: 'editor-pin-labels-layer',
+          data: this.editorStore.pins.filter((p) => p.label.trim().length > 0),
+          getPosition: (d: MapEditorPin) => [d.lon, d.lat],
+          getText: (d: MapEditorPin) => d.label,
+          getPixelOffset: [0, 15],
+          getSize: 10.5,
+          sizeUnits: 'pixels',
+          fontFamily: 'Montserrat, system-ui, -apple-system, sans-serif',
+          fontWeight: 600,
+          characterSet: 'auto',
+          getColor: isLight ? [15, 23, 42, 245] : [240, 244, 248, 250],
+          background: true,
+          getBackgroundColor: isLight ? [255, 255, 255, 230] : [12, 16, 22, 232],
+          getBorderColor: (d: MapEditorPin) => getEditorColorRgba(d.color, 200),
+          getBorderWidth: 1,
+          backgroundPadding: [5, 2, 5, 2],
+          getTextAnchor: 'middle',
+          getAlignmentBaseline: 'top',
+          pickable: false,
+        }),
+      );
+    }
+
+    // 4. Saved Sticky Map Notes
+    if (this.editorAnnotationsVisible && this.editorStore.notes.length > 0) {
+      layers.push(
+        new ScatterplotLayer({
+          id: 'editor-notes-anchor-layer',
+          data: this.editorStore.notes,
+          getPosition: (d: MapEditorNote) => [d.lon, d.lat],
+          getFillColor: (d: MapEditorNote) => getEditorColorRgba(d.color, 245),
+          getLineColor: isLight ? [255, 255, 255, 245] : [10, 12, 16, 245],
+          getRadius: 4.5,
+          radiusUnits: 'pixels',
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          getLineWidth: 1.8,
+          pickable: this.editorTool === 'none',
+        }),
+        new TextLayer({
+          id: 'editor-notes-layer',
+          data: this.editorStore.notes,
+          getPosition: (d: MapEditorNote) => [d.lon, d.lat],
+          getText: (d: MapEditorNote) => {
+            const title = (d.title || 'Note').trim();
+            const snippet = d.body.trim().replace(/\s+/g, ' ');
+            if (!snippet) return title;
+            const clipped = snippet.length > 38 ? `${snippet.slice(0, 37)}…` : snippet;
+            return `${title}\n${clipped}`;
+          },
+          getPixelOffset: [0, -14],
+          getSize: 10.5,
+          sizeUnits: 'pixels',
+          fontFamily: 'Montserrat, system-ui, -apple-system, sans-serif',
+          fontWeight: 600,
+          characterSet: 'auto',
+          getColor: isLight ? [15, 23, 42, 250] : [242, 246, 250, 250],
+          background: true,
+          getBackgroundColor: isLight ? [255, 255, 255, 242] : [14, 18, 25, 242],
+          getBorderColor: (d: MapEditorNote) => getEditorColorRgba(
+            d.color,
+            this.editorSelectedItem?.kind === 'note' && this.editorSelectedItem.id === d.id ? 255 : 210,
+          ),
+          getBorderWidth: (d: MapEditorNote) => (this.editorSelectedItem?.kind === 'note' && this.editorSelectedItem.id === d.id ? 2 : 1.2),
+          backgroundPadding: [7, 4, 7, 4],
+          getTextAnchor: 'middle',
+          getAlignmentBaseline: 'bottom',
+          pickable: this.editorTool === 'none',
+        }),
+      );
+    }
+
+    // 5. Live interactive drawing previews (AOI Radius, AOI Polygon, Drag Range Ring)
+    if ((this.editorTool === 'aoi-radius' || this.editorTool === 'range-ring') && this.editorDraftCenter) {
+      const center = this.editorDraftCenter;
+      const radiusMeters = this.editorHoverPoint
+        ? Math.max(1000, haversineMeters(center[0], center[1], this.editorHoverPoint[0], this.editorHoverPoint[1]))
+        : 0;
+      const previewPoly = radiusMeters > 0
+        ? generateContinuousGeodesicCircle(center[0], center[1], radiusMeters, 72)
+        : [];
+      const previewPaths = radiusMeters > 0
+        ? splitRingAtAntimeridian(generateGeodesicCircle(center[0], center[1], radiusMeters, 72))
+        : [];
+
+      if (previewPoly.length >= 3 && this.editorTool === 'aoi-radius') {
+        layers.push(
+          new PolygonLayer({
+            id: 'editor-draft-fill',
+            data: [{ polygon: previewPoly }],
+            getPolygon: (d: { polygon: [number, number][] }) => d.polygon,
+            getFillColor: getEditorColorRgba(this.editorColor, 42),
+            filled: true,
+            stroked: false,
+            pickable: false,
+          }),
+        );
+      }
+
+      if (previewPaths.length > 0) {
+        layers.push(
+          new PathLayer({
+            id: 'editor-draft-ring',
+            data: previewPaths.map((path, i) => ({ id: i, path })),
+            getPath: (d: { path: [number, number][] }) => d.path,
+            getColor: getEditorColorRgba(this.editorColor, 235),
+            getWidth: 2.2,
+            widthUnits: 'pixels',
+            pickable: false,
+          }),
+        );
+      }
+
+      layers.push(
+        new ScatterplotLayer({
+          id: 'editor-draft-center',
+          data: [{ position: center }],
+          getPosition: (d: { position: [number, number] }) => d.position,
+          getFillColor: getEditorColorRgba(this.editorColor, 250),
+          getLineColor: isLight ? [255, 255, 255, 245] : [10, 12, 16, 245],
+          getRadius: 6,
+          radiusUnits: 'pixels',
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          getLineWidth: 2,
+          pickable: false,
+        }),
+      );
+    } else if (this.editorTool === 'aoi-polygon' && this.editorDraftVertices.length > 0) {
+      const verts = this.editorDraftVertices;
+      const previewVerts: [number, number][] = this.editorHoverPoint ? [...verts, this.editorHoverPoint] : [...verts];
+
+      if (previewVerts.length >= 3) {
+        layers.push(
+          new PolygonLayer({
+            id: 'editor-draft-poly-fill',
+            data: [{ polygon: [...previewVerts, previewVerts[0]!] }],
+            getPolygon: (d: { polygon: [number, number][] }) => d.polygon,
+            getFillColor: getEditorColorRgba(this.editorColor, 42),
+            filled: true,
+            stroked: false,
+            pickable: false,
+          }),
+        );
+      }
+
+      if (previewVerts.length >= 2) {
+        const lineRing = previewVerts.length >= 3 ? [...previewVerts, previewVerts[0]!] : previewVerts;
+        layers.push(
+          new PathLayer({
+            id: 'editor-draft-poly-border',
+            data: splitRingAtAntimeridian(lineRing).map((path, i) => ({ id: i, path })),
+            getPath: (d: { path: [number, number][] }) => d.path,
+            getColor: getEditorColorRgba(this.editorColor, 235),
+            getWidth: 2.2,
+            widthUnits: 'pixels',
+            pickable: false,
+          }),
+        );
+      }
+
+      layers.push(
+        new ScatterplotLayer({
+          id: 'editor-draft-vertices',
+          data: verts.map((position, idx) => ({ position, isFirst: idx === 0 })),
+          getPosition: (d: { position: [number, number] }) => d.position,
+          getFillColor: (d: { isFirst: boolean }) => (d.isFirst && verts.length >= 3 ? [255, 255, 255, 250] : getEditorColorRgba(this.editorColor, 245)),
+          getLineColor: (d: { isFirst: boolean }) => (d.isFirst && verts.length >= 3 ? getEditorColorRgba(this.editorColor, 255) : (isLight ? [255, 255, 255, 245] : [10, 12, 16, 245])),
+          getRadius: (d: { isFirst: boolean }) => (d.isFirst && verts.length >= 3 ? 7 : 5),
+          radiusUnits: 'pixels',
+          stroked: true,
+          filled: true,
+          lineWidthUnits: 'pixels',
+          getLineWidth: 2,
+          pickable: false,
+        }),
+      );
+    }
+
+    return layers;
+  }
+
+  private persistEditorStore(): void {
+    saveEditorStore(this.editorStore);
+    this.updateEditorToggleButton();
+  }
+
+  private setEditorToast(message: string): void {
+    this.editorStatusToast = message;
+    if (this.editorStatusTimer) clearTimeout(this.editorStatusTimer);
+    this.editorStatusTimer = setTimeout(() => {
+      this.editorStatusTimer = null;
+      this.editorStatusToast = '';
+      this.updateEditorHud();
+    }, 3200);
+    this.updateEditorHud();
+  }
+
+  private updateEditorToggleButton(): void {
+    if (!this.editorToggleBtnEl) return;
+    const total = getEditorTotalCount(this.editorStore);
+    const isMenuOpen = !!this.editorMenuEl && !this.editorMenuEl.classList.contains('hidden');
+    const isActive = this.editorTool !== 'none' || isMenuOpen || this.editorSelectedItem !== null || this.editorShowManager;
+    this.editorToggleBtnEl.classList.toggle('active', isActive);
+    this.editorToggleBtnEl.classList.toggle('drawing', this.editorTool !== 'none');
+    this.editorToggleBtnEl.setAttribute('aria-expanded', String(isMenuOpen));
+
+    const badge = this.editorToggleBtnEl.querySelector('.map-editor-badge') as HTMLElement | null;
+    if (badge) {
+      if (total > 0) {
+        badge.textContent = total > 99 ? '99+' : String(total);
+        badge.classList.remove('hidden');
+      } else {
+        badge.textContent = '';
+        badge.classList.add('hidden');
+      }
+    }
+  }
+
+  private toggleEditorMenu(): void {
+    if (!this.editorMenuEl) return;
+    if (!this.editorMenuEl.classList.contains('hidden')) {
+      this.closeEditorMenu();
+      return;
+    }
+    this.renderEditorMenu();
+    this.editorMenuEl.classList.remove('hidden');
+    this.updateEditorToggleButton();
+  }
+
+  private closeEditorMenu(): void {
+    if (!this.editorMenuEl) return;
+    this.editorMenuEl.classList.add('hidden');
+    this.updateEditorToggleButton();
+  }
+
+  private renderEditorMenu(): void {
+    if (!this.editorMenuEl) return;
+    const total = getEditorTotalCount(this.editorStore);
+    const hasEdits = total > 0;
+
+    const circleIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2" fill="currentColor"/><line x1="12" y1="12" x2="19" y2="8"/></svg>';
+    const polyIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 3 21 9 18 20 6 20 3 9"/></svg>';
+    const pinIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
+    const ringIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>';
+    const noteIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>';
+    const listIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>';
+    const pngIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
+    const pdfIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15h6"/><path d="M12 12v6"/></svg>';
+    const printIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>';
+    const eyeIcon = this.editorAnnotationsVisible
+      ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
+      : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+    this.editorMenuEl.innerHTML = `
+      <div class="map-editor-menu-header">
+        <span>MAP EDITOR</span>
+        <div class="map-editor-menu-header-right">
+          ${hasEdits ? `<span class="map-measure-count">${total}</span>` : ''}
+          <button type="button" class="map-editor-icon-btn ${!this.editorAnnotationsVisible ? 'muted' : ''}" data-editor-menu="toggle-visibility" title="${this.editorAnnotationsVisible ? 'Hide edits on map' : 'Show edits on map'}" aria-label="Toggle edits visibility">${eyeIcon}</button>
+        </div>
+      </div>
+
+      <div class="map-editor-section-label">AOI Inspection</div>
+      <button type="button" class="map-scale-menu-item ${this.editorTool === 'aoi-radius' ? 'active' : ''}" role="menuitem" data-editor-menu="tool-aoi-radius">
+        <span class="map-scale-menu-icon">${circleIcon}</span>
+        <span>AOI Radius</span>
+        <span class="map-editor-item-hint">Inspect</span>
+      </button>
+      <button type="button" class="map-scale-menu-item ${this.editorTool === 'aoi-polygon' ? 'active' : ''}" role="menuitem" data-editor-menu="tool-aoi-polygon">
+        <span class="map-scale-menu-icon">${polyIcon}</span>
+        <span>AOI Polygon</span>
+        <span class="map-editor-item-hint">Inspect</span>
+      </button>
+
+      <div class="map-scale-menu-divider"></div>
+      <div class="map-editor-section-label">Annotate</div>
+      <button type="button" class="map-scale-menu-item ${this.editorTool === 'pin' ? 'active' : ''}" role="menuitem" data-editor-menu="tool-pin">
+        <span class="map-scale-menu-icon">${pinIcon}</span>
+        <span>Drop Pin</span>
+        ${this.editorStore.pins.length > 0 ? `<span class="map-editor-item-count">${this.editorStore.pins.length}</span>` : ''}
+      </button>
+      <button type="button" class="map-scale-menu-item ${this.editorTool === 'range-ring' ? 'active' : ''}" role="menuitem" data-editor-menu="tool-range-ring">
+        <span class="map-scale-menu-icon">${ringIcon}</span>
+        <span>Range Rings</span>
+        ${this.editorStore.rangeRings.length > 0 ? `<span class="map-editor-item-count">${this.editorStore.rangeRings.length}</span>` : ''}
+      </button>
+      <button type="button" class="map-scale-menu-item ${this.editorTool === 'note' ? 'active' : ''}" role="menuitem" data-editor-menu="tool-note">
+        <span class="map-scale-menu-icon">${noteIcon}</span>
+        <span>Add Note</span>
+        ${this.editorStore.notes.length > 0 ? `<span class="map-editor-item-count">${this.editorStore.notes.length}</span>` : ''}
+      </button>
+
+      <div class="map-scale-menu-divider"></div>
+      <div class="map-editor-section-label">Print &amp; Export</div>
+      <button type="button" class="map-scale-menu-item ${hasEdits ? 'selected' : ''}" role="menuitem" data-editor-menu="export-png" ${this.editorExportBusy ? 'disabled' : ''}>
+        <span class="map-scale-menu-icon">${pngIcon}</span>
+        <span>Export Map as PNG</span>
+      </button>
+      <button type="button" class="map-scale-menu-item ${hasEdits ? 'selected' : ''}" role="menuitem" data-editor-menu="export-pdf" ${this.editorExportBusy ? 'disabled' : ''}>
+        <span class="map-scale-menu-icon">${pdfIcon}</span>
+        <span>Export Map as PDF</span>
+      </button>
+      <button type="button" class="map-scale-menu-item" role="menuitem" data-editor-menu="print-map" ${this.editorExportBusy ? 'disabled' : ''}>
+        <span class="map-scale-menu-icon">${printIcon}</span>
+        <span>Print Edited Map...</span>
+      </button>
+
+      <div class="map-scale-menu-divider"></div>
+      <button type="button" class="map-scale-menu-item ${this.editorShowManager ? 'active' : ''}" role="menuitem" data-editor-menu="open-manager">
+        <span class="map-scale-menu-icon">${listIcon}</span>
+        <span>Manage Edits</span>
+        <span class="map-editor-item-count">${total}</span>
+      </button>
+      <div class="map-editor-menu-footer">
+        <button type="button" class="map-editor-mini-btn" data-editor-menu="export-json" title="Export edits as JSON">JSON</button>
+        <button type="button" class="map-editor-mini-btn" data-editor-menu="import-json" title="Import edits from JSON">Import</button>
+        ${hasEdits ? '<button type="button" class="map-editor-mini-btn danger" data-editor-menu="clear-all" title="Delete all map edits">Clear</button>' : ''}
+      </div>
+    `;
+  }
+
+  private handleEditorMenuAction(action: string): void {
+    if (action === 'toggle-visibility') {
+      this.editorAnnotationsVisible = !this.editorAnnotationsVisible;
+      this.renderEditorMenu();
+      this.render();
+      return;
+    }
+
+    this.closeEditorMenu();
+
+    switch (action) {
+      case 'tool-aoi-radius':
+        this.startEditorTool('aoi-radius');
+        break;
+      case 'tool-aoi-polygon':
+        this.startEditorTool('aoi-polygon');
+        break;
+      case 'tool-pin':
+        this.startEditorTool('pin');
+        break;
+      case 'tool-range-ring':
+        this.startEditorTool('range-ring');
+        break;
+      case 'tool-note':
+        this.startEditorTool('note');
+        break;
+      case 'open-manager':
+        this.cancelEditorTool(false);
+        this.editorSelectedItem = null;
+        this.editorShowManager = true;
+        this.updateEditorHud();
+        this.updateEditorToggleButton();
+        break;
+      case 'export-png':
+        void this.exportEditedMap('png');
+        break;
+      case 'export-pdf':
+        void this.exportEditedMap('pdf');
+        break;
+      case 'print-map':
+        void this.exportEditedMap('print');
+        break;
+      case 'export-json':
+        this.exportEditorJson();
+        break;
+      case 'import-json':
+        this.promptImportEditorJson();
+        break;
+      case 'clear-all':
+        this.clearAllEditorItems();
+        break;
+    }
+  }
+
+  private startEditorTool(tool: MapEditorTool): void {
+    if (this.measureActive) {
+      this.stopMeasureMode(this.measurePoints.length < 2);
+    }
+    this.editorAnnotationsVisible = true;
+    this.editorTool = tool;
+    this.editorDraftCenter = null;
+    this.editorDraftVertices = [];
+    this.editorHoverPoint = null;
+    this.editorSelectedItem = null;
+    this.editorShowManager = false;
+
+    // Sensible default accent color per tool
+    if (tool === 'aoi-radius' || tool === 'aoi-polygon') this.editorColor = 'green';
+    else if (tool === 'pin') this.editorColor = 'amber';
+    else if (tool === 'range-ring') this.editorColor = 'red';
+    else if (tool === 'note') this.editorColor = 'cyan';
+
+    this.popup.hide();
+    if (this.maplibreMap) {
+      try {
+        if (this.maplibreMap.getLayer('country-hover-fill')) {
+          this.maplibreMap.setFilter('country-hover-fill', ['==', ['get', 'name'], '']);
+        }
+      } catch { /* ignore */ }
+      this.maplibreMap.getCanvas().style.cursor = 'crosshair';
+    }
+
+    this.updateEditorToggleButton();
+    this.updateEditorHud();
+    this.render();
+  }
+
+  private cancelEditorTool(updateUi = true): void {
+    this.editorTool = 'none';
+    this.editorDraftCenter = null;
+    this.editorDraftVertices = [];
+    this.editorHoverPoint = null;
+    if (this.maplibreMap && !this.measureActive) {
+      this.maplibreMap.getCanvas().style.cursor = '';
+    }
+    if (updateUi) {
+      this.updateEditorToggleButton();
+      this.updateEditorHud();
+      this.render();
+    }
+  }
+
+  private extractClickCoord(info: PickingInfo): [number, number] | null {
+    if (info.coordinate && info.coordinate.length >= 2) {
+      const [lon, lat] = info.coordinate as [number, number];
+      if (Number.isFinite(lon) && Number.isFinite(lat)) {
+        return [lon, lat];
+      }
+    }
+    if (this.maplibreMap && Number.isFinite(info.x) && Number.isFinite(info.y)) {
+      const lngLat = this.maplibreMap.unproject([info.x, info.y]);
+      if (Number.isFinite(lngLat.lng) && Number.isFinite(lngLat.lat)) {
+        return [lngLat.lng, lngLat.lat];
+      }
+    }
+    return null;
+  }
+
+  private handleEditorMapClick(info: PickingInfo): void {
+    const coord = this.extractClickCoord(info);
+    if (!coord) return;
+    const [lon, lat] = coord;
+
+    if (this.editorTool === 'pin') {
+      const pin: MapEditorPin = {
+        id: createEditorId('pin'),
+        lon,
+        lat,
+        label: `Pin ${this.editorStore.pins.length + 1}`,
+        description: '',
+        color: this.editorColor,
+        icon: this.editorPinIcon,
+        createdAt: Date.now(),
+      };
+      this.editorStore.pins.push(pin);
+      this.persistEditorStore();
+      this.cancelEditorTool(false);
+      this.editorSelectedItem = { kind: 'pin', id: pin.id };
+      this.updateEditorToggleButton();
+      this.updateEditorHud();
+      this.render();
+      return;
+    }
+
+    if (this.editorTool === 'note') {
+      const note: MapEditorNote = {
+        id: createEditorId('note'),
+        lon,
+        lat,
+        title: `Note ${this.editorStore.notes.length + 1}`,
+        body: '',
+        color: this.editorColor,
+        createdAt: Date.now(),
+      };
+      this.editorStore.notes.push(note);
+      this.persistEditorStore();
+      this.cancelEditorTool(false);
+      this.editorSelectedItem = { kind: 'note', id: note.id };
+      this.updateEditorToggleButton();
+      this.updateEditorHud();
+      this.render();
+      return;
+    }
+
+    if (this.editorTool === 'range-ring') {
+      const preset = RANGE_RING_PRESETS.find((p) => p.id === this.editorRingPresetId);
+      const isDragMode = this.editorRingPresetId === 'custom-drag';
+
+      if (!isDragMode) {
+        const parsedRadii = parseRadiiInput(this.editorRingRadiiInput, this.scaleUnit);
+        const radiiMeters = parsedRadii.length > 0
+          ? parsedRadii
+          : (preset && preset.radiiMeters.length > 0 ? [...preset.radiiMeters] : [300_000]);
+        const ring: MapEditorRangeRing = {
+          id: createEditorId('ring'),
+          lon,
+          lat,
+          label: preset && preset.id !== 'custom-drag' ? preset.label.split(' (')[0]! : `Range ${this.editorStore.rangeRings.length + 1}`,
+          radiiMeters,
+          color: this.editorColor,
+          createdAt: Date.now(),
+        };
+        this.editorStore.rangeRings.push(ring);
+        this.persistEditorStore();
+        this.cancelEditorTool(false);
+        this.editorSelectedItem = { kind: 'range-ring', id: ring.id };
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+        return;
+      }
+
+      if (!this.editorDraftCenter) {
+        this.editorDraftCenter = coord;
+        this.editorHoverPoint = coord;
+        this.updateEditorHud();
+        this.render();
+      } else {
+        const radiusMeters = Math.max(1000, Math.round(haversineMeters(this.editorDraftCenter[0], this.editorDraftCenter[1], lon, lat)));
+        const ring: MapEditorRangeRing = {
+          id: createEditorId('ring'),
+          lon: this.editorDraftCenter[0],
+          lat: this.editorDraftCenter[1],
+          label: `Range ${this.editorStore.rangeRings.length + 1}`,
+          radiiMeters: [radiusMeters],
+          color: this.editorColor,
+          createdAt: Date.now(),
+        };
+        this.editorStore.rangeRings.push(ring);
+        this.persistEditorStore();
+        this.cancelEditorTool(false);
+        this.editorSelectedItem = { kind: 'range-ring', id: ring.id };
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+      }
+      return;
+    }
+
+    if (this.editorTool === 'aoi-radius') {
+      if (!this.editorDraftCenter) {
+        this.editorDraftCenter = coord;
+        this.editorHoverPoint = coord;
+        this.updateEditorHud();
+        this.render();
+      } else {
+        const radiusMeters = Math.max(2000, Math.round(haversineMeters(this.editorDraftCenter[0], this.editorDraftCenter[1], lon, lat)));
+        const aoi: MapEditorAoi = {
+          id: createEditorId('aoi'),
+          kind: 'radius',
+          center: [this.editorDraftCenter[0], this.editorDraftCenter[1]],
+          radiusMeters,
+          label: `AOI ${this.editorStore.aois.length + 1}`,
+          color: this.editorColor,
+          createdAt: Date.now(),
+        };
+        this.editorStore.aois.push(aoi);
+        this.persistEditorStore();
+        this.cancelEditorTool(false);
+        this.editorAoiExpandedCats.clear();
+        this.editorSelectedItem = { kind: 'aoi', id: aoi.id };
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+      }
+      return;
+    }
+
+    if (this.editorTool === 'aoi-polygon') {
+      // Snap-to-close if clicking near the first vertex with >= 3 points
+      if (this.editorDraftVertices.length >= 3 && this.maplibreMap) {
+        const firstPx = this.maplibreMap.project(this.editorDraftVertices[0]!);
+        const clickPx = this.maplibreMap.project(coord);
+        const distPx = Math.hypot(firstPx.x - clickPx.x, firstPx.y - clickPx.y);
+        if (distPx <= 14) {
+          this.finishAoiPolygon();
+          return;
+        }
+      }
+      if (this.editorDraftVertices.length < 40) {
+        this.editorDraftVertices = [...this.editorDraftVertices, coord];
+        this.editorHoverPoint = coord;
+        this.updateEditorHud();
+        this.render();
+      }
+    }
+  }
+
+  private finishAoiPolygon(): void {
+    if (this.editorDraftVertices.length < 3) return;
+    const aoi: MapEditorAoi = {
+      id: createEditorId('aoi'),
+      kind: 'polygon',
+      vertices: [...this.editorDraftVertices],
+      label: `AOI ${this.editorStore.aois.length + 1}`,
+      color: this.editorColor,
+      createdAt: Date.now(),
+    };
+    this.editorStore.aois.push(aoi);
+    this.persistEditorStore();
+    this.cancelEditorTool(false);
+    this.editorAoiExpandedCats.clear();
+    this.editorSelectedItem = { kind: 'aoi', id: aoi.id };
+    this.updateEditorToggleButton();
+    this.updateEditorHud();
+    this.render();
+  }
+
+  private handleEditorObjectClick(layerId: string, obj: any): void {
+    this.popup.hide();
+    this.closeEditorMenu();
+    this.editorShowManager = false;
+
+    if (layerId === 'editor-pins-layer' || layerId.startsWith('editor-pins-layer-')) {
+      const pin = obj as MapEditorPin;
+      if (pin?.id) {
+        this.editorSelectedItem = { kind: 'pin', id: pin.id };
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+      }
+    } else if (layerId === 'editor-notes-layer' || layerId === 'editor-notes-anchor-layer') {
+      const note = obj as MapEditorNote;
+      if (note?.id) {
+        this.editorSelectedItem = { kind: 'note', id: note.id };
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+      }
+    } else if (layerId === 'editor-ring-centers-layer') {
+      const ring = obj as MapEditorRangeRing;
+      if (ring?.id) {
+        this.editorSelectedItem = { kind: 'range-ring', id: ring.id };
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+      }
+    } else if (layerId === 'editor-aoi-fill-layer') {
+      const aoi = obj?.aoi as MapEditorAoi | undefined;
+      if (aoi?.id) {
+        this.editorAoiExpandedCats.clear();
+        this.editorSelectedItem = { kind: 'aoi', id: aoi.id };
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+      }
+    }
+  }
+
+  /**
+   * Queries every active (or all loaded) map layer for entities falling within the given AOI.
+   */
+  private inspectAoi(aoi: MapEditorAoi, activeOnly = this.editorAoiActiveOnly): AoiInspectionResult {
+    const layers = this.state.layers;
+    const include = (enabled: boolean | undefined): boolean => !activeOnly || enabled === true;
+    const categories: AoiInspectionCategory[] = [];
+
+    const pushCat = (key: string, label: string, color: string, items: AoiInspectionItem[]): void => {
+      if (items.length === 0) return;
+      categories.push({ key, label, color, count: items.length, items });
+    };
+
+    // Military Flights
+    if (include(layers.military) && this.militaryFlights.length > 0) {
+      const items: AoiInspectionItem[] = [];
+      for (const f of this.militaryFlights) {
+        if (isPointInAoi(f.lon, f.lat, aoi)) {
+          items.push({
+            id: f.id,
+            name: f.callsign || f.registration || 'Military Aircraft',
+            detail: [f.operatorCountry, f.aircraftModel || f.aircraftType].filter(Boolean).join(' · '),
+            lat: f.lat,
+            lon: f.lon,
+            severity: 'high',
+          });
+        }
+      }
+      pushCat('mil-flights', 'Military Flights', '#ef4444', items);
+    }
+
+    // Military Vessels
+    if (include(layers.military) && this.militaryVessels.length > 0) {
+      const items: AoiInspectionItem[] = [];
+      for (const v of this.militaryVessels) {
+        if (isPointInAoi(v.lon, v.lat, aoi)) {
+          items.push({
+            id: v.id,
+            name: v.name || 'Naval Contact',
+            detail: [v.operatorCountry, v.vesselType].filter(Boolean).join(' · '),
+            lat: v.lat,
+            lon: v.lon,
+            severity: 'high',
+          });
+        }
+      }
+      pushCat('mil-vessels', 'Military Vessels', '#f97316', items);
+    }
+
+    // UCDP & Human Conflict Events
+    if (include(layers.ucdpEvents || layers.humanConflict)) {
+      const items: AoiInspectionItem[] = [];
+      if (include(layers.ucdpEvents)) {
+        for (const ev of this.ucdpEvents) {
+          if (isPointInAoi(ev.longitude, ev.latitude, aoi)) {
+            items.push({
+              id: ev.id,
+              name: `${ev.side_a || 'Conflict'}${ev.side_b ? ` vs ${ev.side_b}` : ''}`,
+              detail: `${ev.country} · ${ev.deaths_best || 0} fatalities`,
+              lat: ev.latitude,
+              lon: ev.longitude,
+              severity: (ev.deaths_best || 0) >= 10 ? 'high' : 'medium',
+            });
+          }
+        }
+      }
+      if (include(layers.humanConflict)) {
+        for (const ev of this.humanConflictEvents) {
+          const lon = Number(ev.lon);
+          const lat = Number(ev.lat);
+          if (isPointInAoi(lon, lat, aoi)) {
+            items.push({
+              id: ev.id,
+              name: ev.title || ev.category || 'Conflict Event',
+              detail: [ev.country, ev.fatalities ? `${ev.fatalities} fatalities` : ev.category].filter(Boolean).join(' · '),
+              lat,
+              lon,
+              severity: 'high',
+            });
+          }
+        }
+      }
+      pushCat('conflict', 'Armed Conflict', '#dc2626', items);
+    }
+
+    // Protests & Social Unrest
+    if (include(layers.protests) && this.protests.length > 0) {
+      const items: AoiInspectionItem[] = [];
+      for (const p of this.protests) {
+        if (isPointInAoi(p.lon, p.lat, aoi)) {
+          items.push({
+            id: p.id,
+            name: p.title || p.city || p.country || 'Unrest Event',
+            detail: [p.city, p.country, p.severity].filter(Boolean).join(' · '),
+            lat: p.lat,
+            lon: p.lon,
+            severity: p.severity === 'high' ? 'high' : 'medium',
+          });
+        }
+      }
+      pushCat('protests', 'Protests & Unrest', '#f59e0b', items);
+    }
+
+    // Intel Hotspots
+    if (include(layers.hotspots) && this.hotspots.length > 0) {
+      const items: AoiInspectionItem[] = [];
+      for (const h of this.hotspots) {
+        if (isPointInAoi(h.lon, h.lat, aoi)) {
+          items.push({
+            id: h.id,
+            name: h.name,
+            detail: h.subtext || h.status || '',
+            lat: h.lat,
+            lon: h.lon,
+            severity: h.level === 'high' ? 'high' : 'medium',
+          });
+        }
+      }
+      pushCat('hotspots', 'Intel Hotspots', '#fb7185', items);
+    }
+
+    // Wildfires / FIRMS
+    if (include(layers.fires) && this.firmsFireData.length > 0) {
+      const items: AoiInspectionItem[] = [];
+      for (let i = 0; i < this.firmsFireData.length; i++) {
+        const f = this.firmsFireData[i]!;
+        if (isPointInAoi(f.lon, f.lat, aoi)) {
+          items.push({
+            id: `fire-${i}`,
+            name: f.region || 'Thermal Anomaly',
+            detail: `FRP ${Math.round(f.frp || 0)} MW · ${Math.round(f.brightness || 0)}K`,
+            lat: f.lat,
+            lon: f.lon,
+            severity: (f.brightness || 0) > 380 ? 'high' : 'medium',
+          });
+        }
+      }
+      pushCat('fires', 'Satellite Fires (FIRMS)', '#ff6b35', items);
+    }
+
+    // Earthquakes & Natural Events
+    if (include(layers.natural)) {
+      const items: AoiInspectionItem[] = [];
+      for (const eq of this.earthquakes) {
+        const lon = eq.location?.longitude;
+        const lat = eq.location?.latitude;
+        if (lon != null && lat != null && isPointInAoi(lon, lat, aoi)) {
+          items.push({
+            id: eq.id,
+            name: `M${(eq.magnitude || 0).toFixed(1)} Earthquake`,
+            detail: eq.place || '',
+            lat,
+            lon,
+            severity: eq.magnitude >= 5.5 ? 'high' : 'medium',
+          });
+        }
+      }
+      for (const ne of this.naturalEvents) {
+        if (isPointInAoi(ne.lon, ne.lat, aoi)) {
+          items.push({
+            id: ne.id,
+            name: ne.title,
+            detail: ne.category || 'Natural Event',
+            lat: ne.lat,
+            lon: ne.lon,
+            severity: 'medium',
+          });
+        }
+      }
+      pushCat('natural', 'Earthquakes & Natural', '#eab308', items);
+    }
+
+    // Aviation: NOTAMs, Flight Delays & Airports
+    if (include(layers.flights)) {
+      const items: AoiInspectionItem[] = [];
+      for (const n of filterActiveNotams(this.notams)) {
+        if (isPointInAoi(n.lon, n.lat, aoi)) {
+          items.push({
+            id: n.id,
+            name: `NOTAM ${n.notamNumber || n.name}`,
+            detail: [n.typeLabel, n.reason || n.locationName].filter(Boolean).join(' · ').slice(0, 80),
+            lat: n.lat,
+            lon: n.lon,
+            severity: 'medium',
+          });
+        }
+      }
+      for (const d of this.flightDelays) {
+        if (isPointInAoi(d.lon, d.lat, aoi)) {
+          items.push({
+            id: d.id || d.iata,
+            name: `${d.iata} Delay (${d.avgDelayMinutes}m)`,
+            detail: d.reason || d.name || '',
+            lat: d.lat,
+            lon: d.lon,
+            severity: d.severity === 'severe' ? 'high' : 'medium',
+          });
+        }
+      }
+      for (const ap of getLoadedInternationalAirports()) {
+        if (isPointInAoi(ap.lon, ap.lat, aoi)) {
+          items.push({
+            id: `ap-${ap.iata || ap.icao}`,
+            name: `${ap.iata || ap.icao} — ${ap.name}`,
+            detail: [ap.city, ap.country].filter(Boolean).join(', '),
+            lat: ap.lat,
+            lon: ap.lon,
+            severity: 'info',
+          });
+        }
+      }
+      pushCat('aviation', 'Aviation, NOTAMs & Airports', '#38bdf8', items);
+    }
+
+    // AIS Maritime Disruptions & Density
+    if (include(layers.ais)) {
+      const items: AoiInspectionItem[] = [];
+      for (const d of this.aisDisruptions) {
+        if (isPointInAoi(d.lon, d.lat, aoi)) {
+          items.push({
+            id: d.id,
+            name: d.name,
+            detail: d.description || d.type,
+            lat: d.lat,
+            lon: d.lon,
+            severity: d.severity === 'high' ? 'high' : 'medium',
+          });
+        }
+      }
+      for (const z of this.aisDensity) {
+        if (isPointInAoi(z.lon, z.lat, aoi)) {
+          items.push({
+            id: z.id,
+            name: z.name,
+            detail: `${z.shipsPerDay != null ? `${z.shipsPerDay} ships/day · ` : ''}Intensity ${Math.round((z.intensity || 0) * 100)}%`,
+            lat: z.lat,
+            lon: z.lon,
+            severity: 'info',
+          });
+        }
+      }
+      pushCat('maritime', 'Maritime / AIS Activity', '#06b6d4', items);
+    }
+
+    // GPS Jamming (hexagonal cell grid)
+    if (include(layers.gpsJamming) && this.gpsJammingData.length > 0) {
+      const items: AoiInspectionItem[] = [];
+      for (const cell of this.gpsJammingData) {
+        if (isPointInAoi(cell.lon, cell.lat, aoi)) {
+          const pct = Math.round(cell.ratio * 100);
+          items.push({
+            id: cell.id,
+            name: `GNSS Interference · ${cell.region}`,
+            detail: `${cell.bad}/${cell.total} airborne aircraft degraded (${pct}%)`,
+            lat: cell.lat,
+            lon: cell.lon,
+            severity: cell.severity === 'high' ? 'high' : cell.severity === 'moderate' ? 'medium' : 'info',
+          });
+        }
+      }
+      pushCat('gps-jamming', 'GPS Jamming', '#a855f7', items);
+    }
+
+    // Outages, Cyber Threats & BGP Anomalies
+    if (include(layers.outages || layers.cyberThreats || layers.bgpAnomalies)) {
+      const items: AoiInspectionItem[] = [];
+      if (include(layers.outages)) {
+        for (const o of this.outages) {
+          const lon = (o as any).lon ?? (o as any).location?.longitude;
+          const lat = (o as any).lat ?? (o as any).location?.latitude;
+          if (lon != null && lat != null && isPointInAoi(lon, lat, aoi)) {
+            items.push({
+              id: o.id,
+              name: o.title || o.country || 'Internet Outage',
+              detail: o.severity || 'outage',
+              lat,
+              lon,
+              severity: o.severity === 'total' ? 'high' : 'medium',
+            });
+          }
+        }
+      }
+      if (include(layers.cyberThreats)) {
+        for (const c of this.cyberThreats) {
+          if (isPointInAoi(c.lon, c.lat, aoi)) {
+            items.push({
+              id: c.id,
+              name: c.indicator || c.type || 'Cyber Threat',
+              detail: [c.country, c.severity].filter(Boolean).join(' · '),
+              lat: c.lat,
+              lon: c.lon,
+              severity: c.severity === 'critical' || c.severity === 'high' ? 'high' : 'medium',
+            });
+          }
+        }
+      }
+      if (include(layers.bgpAnomalies)) {
+        for (const b of this.bgpAnomalies) {
+          if (isPointInAoi(b.lon, b.lat, aoi)) {
+            items.push({
+              id: b.id,
+              name: b.originOrg || `AS${b.originAsn}` || 'BGP Anomaly',
+              detail: [b.originCountry, b.type, b.severity].filter(Boolean).join(' · '),
+              lat: b.lat,
+              lon: b.lon,
+              severity: b.severity === 'critical' || b.severity === 'high' ? 'high' : 'medium',
+            });
+          }
+        }
+      }
+      pushCat('cyber-net', 'Cyber, Outages & BGP', '#c084fc', items);
+    }
+
+    // Weather Alerts & AQI
+    if (include(layers.weather || layers.aqi)) {
+      const items: AoiInspectionItem[] = [];
+      if (include(layers.weather)) {
+        for (const w of this.weatherAlerts) {
+          if (w.centroid && w.centroid.length === 2 && isPointInAoi(w.centroid[0], w.centroid[1], aoi)) {
+            items.push({
+              id: w.id,
+              name: w.event || 'Weather Alert',
+              detail: [w.severity, w.areaDesc].filter(Boolean).join(' · ').slice(0, 80),
+              lat: w.centroid[1],
+              lon: w.centroid[0],
+              severity: w.severity === 'Extreme' || w.severity === 'Severe' ? 'high' : 'medium',
+            });
+          }
+        }
+      }
+      if (include(layers.aqi)) {
+        for (const s of this.aqiData) {
+          if (isPointInAoi(s.lon, s.lat, aoi)) {
+            const aqiNum = Number.parseInt(s.aqi, 10);
+            const aqiVal = Number.isFinite(aqiNum) ? aqiNum : 0;
+            items.push({
+              id: `aqi-${s.uid}`,
+              name: s.station?.name || 'AQI Station',
+              detail: `AQI ${s.aqi} (${getAqiCategory(aqiVal).label})`,
+              lat: s.lat,
+              lon: s.lon,
+              severity: aqiVal >= 151 ? 'high' : aqiVal >= 101 ? 'medium' : 'low',
+            });
+          }
+        }
+      }
+      pushCat('env', 'Weather & Air Quality', '#2dd4bf', items);
+    }
+
+    // Radiation & Disease Outbreaks
+    if (include(layers.radiation || layers.outbreaks)) {
+      const items: AoiInspectionItem[] = [];
+      if (include(layers.radiation)) {
+        for (const r of this.radiationData) {
+          if (isPointInAoi(r.lon, r.lat, aoi)) {
+            items.push({
+              id: r.id,
+              name: r.name || 'Radiation Monitor',
+              detail: `${r.cpm} ${r.unit || 'CPM'}${r.doseRate != null ? ` · ${r.doseRate} nSv/h` : ''}`,
+              lat: r.lat,
+              lon: r.lon,
+              severity: r.status === 'elevated' || r.status === 'high' ? 'high' : 'info',
+            });
+          }
+        }
+      }
+      if (include(layers.outbreaks)) {
+        for (const o of this.outbreaksData) {
+          if (isPointInAoi(o.lon, o.lat, aoi)) {
+            items.push({
+              id: o.id,
+              name: o.disease || o.title || 'Outbreak',
+              detail: o.country || '',
+              lat: o.lat,
+              lon: o.lon,
+              severity: 'medium',
+            });
+          }
+        }
+      }
+      pushCat('cbrn-bio', 'Radiation & Outbreaks', '#84cc16', items);
+    }
+
+    // Strategic Infrastructure (Bases, Nuclear, Datacenters, Ports, Waterways, Spaceports, Minerals, Cables, Pipelines)
+    const infraItems: AoiInspectionItem[] = [];
+    if (include(layers.bases)) {
+      for (const b of MILITARY_BASES) {
+        if (isPointInAoi(b.lon, b.lat, aoi)) {
+          infraItems.push({ id: b.id, name: b.name, detail: `Base · ${b.country || b.type}`, lat: b.lat, lon: b.lon, severity: 'info' });
+        }
+      }
+    }
+    if (include(layers.nuclear)) {
+      for (const n of NUCLEAR_FACILITIES) {
+        if (isPointInAoi(n.lon, n.lat, aoi)) {
+          infraItems.push({ id: n.id, name: n.name, detail: `Nuclear · ${n.type}`, lat: n.lat, lon: n.lon, severity: 'medium' });
+        }
+      }
+    }
+    if (include(layers.irradiators)) {
+      for (const g of GAMMA_IRRADIATORS) {
+        if (isPointInAoi(g.lon, g.lat, aoi)) {
+          infraItems.push({ id: g.id, name: g.city, detail: `Gamma Irradiator · ${g.country}`, lat: g.lat, lon: g.lon, severity: 'info' });
+        }
+      }
+    }
+    if (include(layers.datacenters)) {
+      for (const dc of AI_DATA_CENTERS) {
+        if (isPointInAoi(dc.lon, dc.lat, aoi)) {
+          infraItems.push({ id: dc.id, name: dc.name, detail: `AI Datacenter · ${dc.owner}`, lat: dc.lat, lon: dc.lon, severity: 'info' });
+        }
+      }
+    }
+    if (include(layers.waterways)) {
+      for (const w of STRATEGIC_WATERWAYS) {
+        if (isPointInAoi(w.lon, w.lat, aoi)) {
+          infraItems.push({ id: w.id, name: w.name, detail: 'Strategic Waterway', lat: w.lat, lon: w.lon, severity: 'info' });
+        }
+      }
+      for (const p of PORTS) {
+        if (isPointInAoi(p.lon, p.lat, aoi)) {
+          infraItems.push({ id: p.id, name: p.name, detail: `Port · ${p.country}`, lat: p.lat, lon: p.lon, severity: 'info' });
+        }
+      }
+    }
+    if (include(layers.spaceports)) {
+      for (const sp of SPACEPORTS) {
+        if (isPointInAoi(sp.lon, sp.lat, aoi)) {
+          infraItems.push({ id: sp.id, name: sp.name, detail: `Spaceport · ${sp.country}`, lat: sp.lat, lon: sp.lon, severity: 'info' });
+        }
+      }
+    }
+    if (include(layers.minerals)) {
+      for (const m of CRITICAL_MINERALS) {
+        if (isPointInAoi(m.lon, m.lat, aoi)) {
+          infraItems.push({ id: m.id, name: m.name, detail: `${m.mineral} · ${m.country}`, lat: m.lat, lon: m.lon, severity: 'info' });
+        }
+      }
+    }
+    if (include(layers.cables)) {
+      for (const cable of UNDERSEA_CABLES) {
+        const hitPt = cable.points.find(([lon, lat]) => isPointInAoi(lon, lat, aoi));
+        if (hitPt) {
+          infraItems.push({ id: cable.id, name: cable.name, detail: 'Undersea Cable corridor', lat: hitPt[1], lon: hitPt[0], severity: 'info' });
+        }
+      }
+    }
+    if (include(layers.pipelines)) {
+      for (const pipe of PIPELINES) {
+        const hitPt = pipe.points.find(([lon, lat]) => isPointInAoi(lon, lat, aoi));
+        if (hitPt) {
+          infraItems.push({ id: pipe.id, name: pipe.name, detail: `${pipe.type} pipeline`, lat: hitPt[1], lon: hitPt[0], severity: 'info' });
+        }
+      }
+    }
+    pushCat('infra', 'Strategic Infrastructure', '#60a5fa', infraItems);
+
+    // Geo-located News
+    if (this.newsLocations.length > 0) {
+      const items: AoiInspectionItem[] = [];
+      for (let i = 0; i < this.newsLocations.length; i++) {
+        const nl = this.newsLocations[i]!;
+        if (isPointInAoi(nl.lon, nl.lat, aoi)) {
+          items.push({
+            id: `news-${i}`,
+            name: nl.title,
+            detail: nl.threatLevel ? `Threat: ${nl.threatLevel}` : 'News report',
+            lat: nl.lat,
+            lon: nl.lon,
+            severity: nl.threatLevel === 'critical' || nl.threatLevel === 'high' ? 'high' : 'info',
+          });
+        }
+      }
+      pushCat('news', 'Geo-Located News', '#94a3b8', items);
+    }
+
+    // User Map Annotations inside AOI
+    const userItems: AoiInspectionItem[] = [];
+    for (const pin of this.editorStore.pins) {
+      if (isPointInAoi(pin.lon, pin.lat, aoi)) {
+        userItems.push({ id: pin.id, name: `Pin: ${pin.label}`, detail: pin.description || pin.icon, lat: pin.lat, lon: pin.lon, severity: 'info' });
+      }
+    }
+    for (const note of this.editorStore.notes) {
+      if (isPointInAoi(note.lon, note.lat, aoi)) {
+        userItems.push({ id: note.id, name: `Note: ${note.title}`, detail: note.body.slice(0, 60), lat: note.lat, lon: note.lon, severity: 'info' });
+      }
+    }
+    for (const ring of this.editorStore.rangeRings) {
+      if (isPointInAoi(ring.lon, ring.lat, aoi)) {
+        const rStr = ring.radiiMeters.map((m) => formatMeasuredDistance(m, this.scaleUnit).primary).join('/');
+        userItems.push({ id: ring.id, name: `Ring: ${ring.label}`, detail: rStr, lat: ring.lat, lon: ring.lon, severity: 'info' });
+      }
+    }
+    pushCat('annotations', 'User Annotations', '#22c55e', userItems);
+
+    const totalCount = categories.reduce((sum, c) => sum + c.count, 0);
+    const areaSqKm = aoi.kind === 'radius'
+      ? computeCircleAreaSqKm(aoi.radiusMeters)
+      : computePolygonAreaSqKm(aoi.vertices);
+    const perimeterMeters = aoi.kind === 'radius'
+      ? 2 * Math.PI * aoi.radiusMeters
+      : computePolygonPerimeterMeters(aoi.vertices);
+    const center = aoi.kind === 'radius'
+      ? aoi.center
+      : computePolygonCentroid(aoi.vertices);
+
+    return {
+      aoiId: aoi.id,
+      totalCount,
+      categories,
+      areaSqKm,
+      perimeterMeters,
+      ...(aoi.kind === 'radius' ? { radiusMeters: aoi.radiusMeters } : {}),
+      center,
+      activeOnly,
+      generatedAt: Date.now(),
+    };
+  }
+
+  private renderColorSwatchesHtml(activeColor: MapEditorColorKey, dataAttr: string): string {
+    return `<div class="map-editor-swatches">${EDITOR_COLORS.map((c) => `
+      <button type="button" class="map-editor-swatch ${c.key === activeColor ? 'active' : ''}" data-editor-action="${dataAttr}" data-color="${c.key}" style="background:${c.hex}" title="${c.label}" aria-label="${c.label}"></button>
+    `).join('')}</div>`;
+  }
+
+  private renderPinIconsHtml(activeIcon: MapPinIconKey, dataAttr: string): string {
+    const iconLabels: Array<{ key: MapPinIconKey; label: string }> = [
+      { key: 'pin', label: 'Pin' },
+      { key: 'flag', label: 'Flag' },
+      { key: 'target', label: 'Target' },
+      { key: 'warning', label: 'Alert' },
+      { key: 'star', label: 'Star' },
+      { key: 'anchor', label: 'Naval' },
+    ];
+    return `<div class="map-editor-icon-picker">${iconLabels.map((ic) => `
+      <button type="button" class="map-editor-icon-choice ${ic.key === activeIcon ? 'active' : ''}" data-editor-action="${dataAttr}" data-icon="${ic.key}" title="${ic.label}">
+        <img src="${EDITOR_PIN_ICONS[ic.key]}" alt="" width="13" height="13" />
+      </button>
+    `).join('')}</div>`;
+  }
+
+  private updateEditorHud(): void {
+    if (!this.editorHudEl) return;
+
+    const show = this.editorTool !== 'none' || this.editorSelectedItem !== null || this.editorShowManager;
+    if (!show) {
+      this.editorHudEl.classList.add('hidden');
+      this.editorHudEl.innerHTML = '';
+      return;
+    }
+
+    this.editorHudEl.classList.remove('hidden');
+    const toastHtml = this.editorStatusToast
+      ? `<div class="map-editor-toast">${escapeHtml(this.editorStatusToast)}</div>`
+      : '';
+
+    // Mode 1: Active Drawing / Placement Tool
+    if (this.editorTool !== 'none') {
+      const toolTitles: Record<MapEditorTool, string> = {
+        none: 'MAP EDITOR',
+        'aoi-radius': 'AOI RADIUS INSPECT',
+        'aoi-polygon': 'AOI POLYGON INSPECT',
+        pin: 'DROP TACTICAL PIN',
+        'range-ring': 'PLACE RANGE RINGS',
+        note: 'ADD MAP NOTE',
+      };
+      const unitLabel = this.scaleUnit === 'imperial' ? 'mi' : 'km';
+      let bodyHtml = '';
+      let actionsHtml = '';
+
+      if (this.editorTool === 'aoi-radius') {
+        if (!this.editorDraftCenter) {
+          bodyHtml = `
+            <div class="map-measure-hint">Click map to set AOI center</div>
+            <div class="map-measure-sub">Move cursor to size radius, click to inspect</div>
+            <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(this.editorColor, 'draft-color')}</div>
+          `;
+        } else {
+          const radiusM = this.editorHoverPoint
+            ? Math.max(1000, haversineMeters(this.editorDraftCenter[0], this.editorDraftCenter[1], this.editorHoverPoint[0], this.editorHoverPoint[1]))
+            : 0;
+          const dist = formatMeasuredDistance(radiusM, this.scaleUnit);
+          const area = formatArea(computeCircleAreaSqKm(radiusM), this.scaleUnit);
+          bodyHtml = `
+            <div class="map-measure-primary">${escapeHtml(dist.primary)} radius</div>
+            <div class="map-measure-sub">${escapeHtml(dist.secondary)} · ${escapeHtml(dist.nautical)} · Area ${escapeHtml(area)}</div>
+            <div class="map-measure-hint-inline">Click map to lock &amp; inspect AOI · ESC cancel</div>
+            <div class="map-measure-coords">
+              <span><strong>C</strong> ${escapeHtml(formatMeasureCoord(this.editorDraftCenter[0], this.editorDraftCenter[1]))}</span>
+            </div>
+          `;
+        }
+        actionsHtml = `
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn" data-editor-action="cancel-tool">Cancel</button>
+          </div>
+        `;
+      } else if (this.editorTool === 'aoi-polygon') {
+        const count = this.editorDraftVertices.length;
+        const previewVerts = this.editorHoverPoint && count > 0
+          ? [...this.editorDraftVertices, this.editorHoverPoint]
+          : this.editorDraftVertices;
+        const area = previewVerts.length >= 3
+          ? formatArea(computePolygonAreaSqKm(previewVerts), this.scaleUnit)
+          : '—';
+        bodyHtml = `
+          <div class="map-measure-hint">${count === 0 ? 'Click map to start polygon' : count < 3 ? `Add ${3 - count} more point${3 - count === 1 ? '' : 's'} to form AOI` : `${count} vertices · Click first dot, double-click, or Finish`}</div>
+          ${count >= 2 ? `<div class="map-measure-sub">Preview Area: <strong>${escapeHtml(area)}</strong></div>` : ''}
+          <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(this.editorColor, 'draft-color')}</div>
+        `;
+        actionsHtml = `
+          <div class="map-measure-hud-actions">
+            ${count >= 3 ? '<button type="button" class="map-measure-action-btn primary" data-editor-action="finish-poly">Finish &amp; Inspect</button>' : ''}
+            ${count > 0 ? '<button type="button" class="map-measure-action-btn" data-editor-action="undo-poly">Undo</button>' : ''}
+            <button type="button" class="map-measure-action-btn" data-editor-action="cancel-tool">Cancel</button>
+          </div>
+        `;
+      } else if (this.editorTool === 'pin') {
+        bodyHtml = `
+          <div class="map-measure-hint">Click map to drop pin</div>
+          <div class="map-editor-field"><label>Icon</label>${this.renderPinIconsHtml(this.editorPinIcon, 'draft-icon')}</div>
+          <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(this.editorColor, 'draft-color')}</div>
+        `;
+        actionsHtml = `
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn" data-editor-action="cancel-tool">Cancel</button>
+          </div>
+        `;
+      } else if (this.editorTool === 'range-ring') {
+        const isDrag = this.editorRingPresetId === 'custom-drag';
+        const presetOptions = RANGE_RING_PRESETS.map((p) =>
+          `<option value="${p.id}" ${p.id === this.editorRingPresetId ? 'selected' : ''}>${escapeHtml(p.label)}</option>`,
+        ).join('');
+        let dragInfo = '';
+        if (isDrag && this.editorDraftCenter) {
+          const radiusM = this.editorHoverPoint
+            ? Math.max(1000, haversineMeters(this.editorDraftCenter[0], this.editorDraftCenter[1], this.editorHoverPoint[0], this.editorHoverPoint[1]))
+            : 0;
+          const dist = formatMeasuredDistance(radiusM, this.scaleUnit);
+          dragInfo = `
+            <div class="map-measure-primary">${escapeHtml(dist.primary)}</div>
+            <div class="map-measure-sub">${escapeHtml(dist.secondary)} · ${escapeHtml(dist.nautical)}</div>
+            <div class="map-measure-hint-inline">Click map to lock range ring</div>
+          `;
+        }
+        bodyHtml = `
+          <div class="map-measure-hint">${isDrag ? (this.editorDraftCenter ? 'Move cursor to size ring' : 'Click map to set ring center') : 'Click map to place range ring(s)'}</div>
+          ${dragInfo}
+          <div class="map-editor-field">
+            <label>Preset</label>
+            <select class="map-editor-input" data-editor-input="draft-ring-preset">${presetOptions}</select>
+          </div>
+          ${!isDrag ? `
+            <div class="map-editor-field">
+              <label>Radii (${unitLabel}, comma-separated)</label>
+              <input type="text" class="map-editor-input" data-editor-input="draft-ring-radii" value="${escapeHtml(this.editorRingRadiiInput)}" placeholder="e.g. 100, 250, 500" />
+            </div>
+          ` : ''}
+          <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(this.editorColor, 'draft-color')}</div>
+        `;
+        actionsHtml = `
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn" data-editor-action="cancel-tool">Cancel</button>
+          </div>
+        `;
+      } else if (this.editorTool === 'note') {
+        bodyHtml = `
+          <div class="map-measure-hint">Click map to place a note callout</div>
+          <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(this.editorColor, 'draft-color')}</div>
+        `;
+        actionsHtml = `
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn" data-editor-action="cancel-tool">Cancel</button>
+          </div>
+        `;
+      }
+
+      this.editorHudEl.innerHTML = `
+        <div class="map-measure-hud-header">
+          <span class="map-measure-hud-title">
+            <span class="map-measure-dot pulsing"></span>
+            ${toolTitles[this.editorTool]}
+          </span>
+          <button type="button" class="map-measure-close" data-editor-action="cancel-tool" title="Cancel" aria-label="Cancel">×</button>
+        </div>
+        <div class="map-measure-hud-body">${bodyHtml}${toastHtml}</div>
+        ${actionsHtml}
+      `;
+      return;
+    }
+
+    // Mode 2: Selected Item (AOI Sitrep Inspector / Pin Editor / Range Ring Editor / Note Editor)
+    if (this.editorSelectedItem) {
+      const sel = this.editorSelectedItem;
+
+      if (sel.kind === 'aoi') {
+        const aoi = this.editorStore.aois.find((a) => a.id === sel.id);
+        if (!aoi) {
+          this.editorSelectedItem = null;
+          this.updateEditorHud();
+          return;
+        }
+        const result = this.inspectAoi(aoi, this.editorAoiActiveOnly);
+        const areaStr = formatArea(result.areaSqKm, this.scaleUnit);
+        const perimStr = formatMeasuredDistance(result.perimeterMeters, this.scaleUnit).primary;
+        const geomLine = aoi.kind === 'radius'
+          ? `Radius ${formatMeasuredDistance(aoi.radiusMeters, this.scaleUnit).primary} · Area ${areaStr}`
+          : `${aoi.vertices.length} pts · Area ${areaStr} · Perim ${perimStr}`;
+
+        const categoriesHtml = result.categories.length === 0
+          ? `<div class="map-editor-empty">No entities found in this AOI (${this.editorAoiActiveOnly ? 'active layers' : 'all loaded data'}).</div>`
+          : `<div class="map-editor-aoi-cats">${result.categories.map((cat) => {
+            const expanded = this.editorAoiExpandedCats.has(cat.key) || result.categories.length <= 2;
+            const rowsHtml = expanded
+              ? `<div class="map-editor-aoi-items">${cat.items.slice(0, 30).map((it) => `
+                  <button type="button" class="map-editor-aoi-item" data-editor-action="fly-to" data-lon="${it.lon}" data-lat="${it.lat}" title="Fly to ${escapeHtml(it.name)}">
+                    <span class="map-editor-aoi-item-name">${escapeHtml(it.name)}</span>
+                    ${it.detail ? `<span class="map-editor-aoi-item-detail">${escapeHtml(it.detail)}</span>` : ''}
+                  </button>
+                `).join('')}${cat.count > 30 ? `<div class="map-editor-aoi-more">+${cat.count - 30} more in export</div>` : ''}</div>`
+              : '';
+            return `
+              <div class="map-editor-aoi-cat">
+                <button type="button" class="map-editor-aoi-cat-header" data-editor-action="toggle-aoi-cat" data-cat="${cat.key}">
+                  <span class="map-editor-cat-dot" style="background:${cat.color}"></span>
+                  <span class="map-editor-cat-name">${escapeHtml(cat.label)}</span>
+                  <span class="map-measure-count">${cat.count}</span>
+                  <span class="map-editor-cat-chevron">${expanded ? '▾' : '▸'}</span>
+                </button>
+                ${rowsHtml}
+              </div>
+            `;
+          }).join('')}</div>`;
+
+        this.editorHudEl.innerHTML = `
+          <div class="map-measure-hud-header">
+            <span class="map-measure-hud-title">
+              <span class="map-measure-dot" style="background:${getEditorColor(aoi.color).hex}"></span>
+              AOI SITREP <span class="map-measure-count">${result.totalCount}</span>
+            </span>
+            <button type="button" class="map-measure-close" data-editor-action="close-hud" title="Close" aria-label="Close">×</button>
+          </div>
+          <div class="map-measure-hud-body">
+            <input type="text" class="map-editor-input map-editor-title-input" data-editor-input="aoi-label" value="${escapeHtml(aoi.label)}" placeholder="AOI name" />
+            <div class="map-measure-sub">${escapeHtml(geomLine)}</div>
+            <div class="map-measure-sub">Center: ${escapeHtml(formatMeasureCoord(result.center[0], result.center[1]))}</div>
+            <div class="map-editor-inline-row">
+              ${this.renderColorSwatchesHtml(aoi.color, 'item-color')}
+              <button type="button" class="map-editor-pill-btn ${this.editorAoiActiveOnly ? 'active' : ''}" data-editor-action="toggle-aoi-scope" title="Toggle Active Layers vs All Loaded Data">
+                ${this.editorAoiActiveOnly ? 'Active Layers' : 'All Loaded'}
+              </button>
+            </div>
+            ${categoriesHtml}
+            ${toastHtml}
+          </div>
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn primary" data-editor-action="copy-sitrep" title="Copy Markdown Sitrep">Copy MD</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-png" title="Save edited map as PNG">PNG</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-pdf" title="Save edited map &amp; Sitrep as PDF">PDF</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="print-map" title="Print edited map">Print</button>
+            <button type="button" class="map-measure-action-btn danger" data-editor-action="delete-selected" title="Delete AOI">Delete</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (sel.kind === 'pin') {
+        const pin = this.editorStore.pins.find((p) => p.id === sel.id);
+        if (!pin) {
+          this.editorSelectedItem = null;
+          this.updateEditorHud();
+          return;
+        }
+        this.editorHudEl.innerHTML = `
+          <div class="map-measure-hud-header">
+            <span class="map-measure-hud-title">
+              <span class="map-measure-dot" style="background:${getEditorColor(pin.color).hex}"></span>
+              TACTICAL PIN
+            </span>
+            <button type="button" class="map-measure-close" data-editor-action="close-hud" title="Close" aria-label="Close">×</button>
+          </div>
+          <div class="map-measure-hud-body">
+            <div class="map-measure-sub">${escapeHtml(formatMeasureCoord(pin.lon, pin.lat))}</div>
+            <div class="map-editor-field">
+              <label>Label</label>
+              <input type="text" class="map-editor-input" data-editor-input="pin-label" value="${escapeHtml(pin.label)}" placeholder="Pin label" />
+            </div>
+            <div class="map-editor-field">
+              <label>Details</label>
+              <textarea class="map-editor-input map-editor-textarea" rows="2" data-editor-input="pin-desc" placeholder="Optional tactical details...">${escapeHtml(pin.description)}</textarea>
+            </div>
+            <div class="map-editor-field"><label>Icon</label>${this.renderPinIconsHtml(pin.icon, 'item-icon')}</div>
+            <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(pin.color, 'item-color')}</div>
+            ${toastHtml}
+          </div>
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn primary" data-editor-action="add-another-pin">+ Pin</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-png" title="Export PNG">PNG</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-pdf" title="Export PDF">PDF</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="print-map" title="Print map">Print</button>
+            <button type="button" class="map-measure-action-btn danger" data-editor-action="delete-selected">Delete</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (sel.kind === 'range-ring') {
+        const ring = this.editorStore.rangeRings.find((r) => r.id === sel.id);
+        if (!ring) {
+          this.editorSelectedItem = null;
+          this.updateEditorHud();
+          return;
+        }
+        const unitLabel = this.scaleUnit === 'imperial' ? 'mi' : 'km';
+        this.editorHudEl.innerHTML = `
+          <div class="map-measure-hud-header">
+            <span class="map-measure-hud-title">
+              <span class="map-measure-dot" style="background:${getEditorColor(ring.color).hex}"></span>
+              RANGE RING
+            </span>
+            <button type="button" class="map-measure-close" data-editor-action="close-hud" title="Close" aria-label="Close">×</button>
+          </div>
+          <div class="map-measure-hud-body">
+            <div class="map-measure-sub">Center: ${escapeHtml(formatMeasureCoord(ring.lon, ring.lat))}</div>
+            <div class="map-editor-field">
+              <label>Label</label>
+              <input type="text" class="map-editor-input" data-editor-input="ring-label" value="${escapeHtml(ring.label)}" placeholder="e.g. S-400 Battery" />
+            </div>
+            <div class="map-editor-field">
+              <label>Radii (${unitLabel}, comma-separated)</label>
+              <input type="text" class="map-editor-input" data-editor-input="ring-radii" value="${escapeHtml(formatRadiiForInput(ring.radiiMeters, this.scaleUnit))}" placeholder="e.g. 100, 250, 400" />
+            </div>
+            <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(ring.color, 'item-color')}</div>
+            ${toastHtml}
+          </div>
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn primary" data-editor-action="add-another-ring">+ Ring</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-png" title="Export PNG">PNG</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-pdf" title="Export PDF">PDF</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="print-map" title="Print map">Print</button>
+            <button type="button" class="map-measure-action-btn danger" data-editor-action="delete-selected">Delete</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (sel.kind === 'note') {
+        const note = this.editorStore.notes.find((n) => n.id === sel.id);
+        if (!note) {
+          this.editorSelectedItem = null;
+          this.updateEditorHud();
+          return;
+        }
+        this.editorHudEl.innerHTML = `
+          <div class="map-measure-hud-header">
+            <span class="map-measure-hud-title">
+              <span class="map-measure-dot" style="background:${getEditorColor(note.color).hex}"></span>
+              MAP NOTE
+            </span>
+            <button type="button" class="map-measure-close" data-editor-action="close-hud" title="Close" aria-label="Close">×</button>
+          </div>
+          <div class="map-measure-hud-body">
+            <div class="map-measure-sub">${escapeHtml(formatMeasureCoord(note.lon, note.lat))}</div>
+            <div class="map-editor-field">
+              <label>Title</label>
+              <input type="text" class="map-editor-input" data-editor-input="note-title" value="${escapeHtml(note.title)}" placeholder="Note heading" />
+            </div>
+            <div class="map-editor-field">
+              <label>Note</label>
+              <textarea class="map-editor-input map-editor-textarea" rows="3" data-editor-input="note-body" placeholder="Write map annotation...">${escapeHtml(note.body)}</textarea>
+            </div>
+            <div class="map-editor-field"><label>Color</label>${this.renderColorSwatchesHtml(note.color, 'item-color')}</div>
+            ${toastHtml}
+          </div>
+          <div class="map-measure-hud-actions">
+            <button type="button" class="map-measure-action-btn primary" data-editor-action="add-another-note">+ Note</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-png" title="Export PNG">PNG</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="export-pdf" title="Export PDF">PDF</button>
+            <button type="button" class="map-measure-action-btn" data-editor-action="print-map" title="Print map">Print</button>
+            <button type="button" class="map-measure-action-btn danger" data-editor-action="delete-selected">Delete</button>
+          </div>
+        `;
+        return;
+      }
+    }
+
+    // Mode 3: Saved Edits Manager
+    const total = getEditorTotalCount(this.editorStore);
+    const listRows: string[] = [];
+
+    for (const aoi of this.editorStore.aois) {
+      const sub = aoi.kind === 'radius'
+        ? `Radius ${formatMeasuredDistance(aoi.radiusMeters, this.scaleUnit).primary}`
+        : `Polygon (${aoi.vertices.length} pts)`;
+      listRows.push(`
+        <div class="map-editor-mgr-row">
+          <button type="button" class="map-editor-mgr-select" data-editor-action="select-item" data-kind="aoi" data-id="${aoi.id}">
+            <span class="map-editor-cat-dot" style="background:${getEditorColor(aoi.color).hex}"></span>
+            <span class="map-editor-mgr-text"><strong>${escapeHtml(aoi.label)}</strong><small>AOI · ${escapeHtml(sub)}</small></span>
+          </button>
+          <button type="button" class="map-editor-mgr-del" data-editor-action="delete-item" data-kind="aoi" data-id="${aoi.id}" title="Delete">×</button>
+        </div>
+      `);
+    }
+    for (const pin of this.editorStore.pins) {
+      listRows.push(`
+        <div class="map-editor-mgr-row">
+          <button type="button" class="map-editor-mgr-select" data-editor-action="select-item" data-kind="pin" data-id="${pin.id}">
+            <span class="map-editor-cat-dot" style="background:${getEditorColor(pin.color).hex}"></span>
+            <span class="map-editor-mgr-text"><strong>${escapeHtml(pin.label || 'Pin')}</strong><small>Pin · ${escapeHtml(formatMeasureCoord(pin.lon, pin.lat))}</small></span>
+          </button>
+          <button type="button" class="map-editor-mgr-del" data-editor-action="delete-item" data-kind="pin" data-id="${pin.id}" title="Delete">×</button>
+        </div>
+      `);
+    }
+    for (const ring of this.editorStore.rangeRings) {
+      const radiiStr = ring.radiiMeters.map((m) => formatMeasuredDistance(m, this.scaleUnit).primary).join(' / ');
+      listRows.push(`
+        <div class="map-editor-mgr-row">
+          <button type="button" class="map-editor-mgr-select" data-editor-action="select-item" data-kind="range-ring" data-id="${ring.id}">
+            <span class="map-editor-cat-dot" style="background:${getEditorColor(ring.color).hex}"></span>
+            <span class="map-editor-mgr-text"><strong>${escapeHtml(ring.label || 'Range Ring')}</strong><small>Ring · ${escapeHtml(radiiStr)}</small></span>
+          </button>
+          <button type="button" class="map-editor-mgr-del" data-editor-action="delete-item" data-kind="range-ring" data-id="${ring.id}" title="Delete">×</button>
+        </div>
+      `);
+    }
+    for (const note of this.editorStore.notes) {
+      listRows.push(`
+        <div class="map-editor-mgr-row">
+          <button type="button" class="map-editor-mgr-select" data-editor-action="select-item" data-kind="note" data-id="${note.id}">
+            <span class="map-editor-cat-dot" style="background:${getEditorColor(note.color).hex}"></span>
+            <span class="map-editor-mgr-text"><strong>${escapeHtml(note.title || 'Note')}</strong><small>Note · ${escapeHtml(note.body.slice(0, 32) || formatMeasureCoord(note.lon, note.lat))}</small></span>
+          </button>
+          <button type="button" class="map-editor-mgr-del" data-editor-action="delete-item" data-kind="note" data-id="${note.id}" title="Delete">×</button>
+        </div>
+      `);
+    }
+
+    this.editorHudEl.innerHTML = `
+      <div class="map-measure-hud-header">
+        <span class="map-measure-hud-title">
+          <span class="map-measure-dot"></span>
+          SAVED EDITS <span class="map-measure-count">${total}</span>
+        </span>
+        <button type="button" class="map-measure-close" data-editor-action="close-hud" title="Close" aria-label="Close">×</button>
+      </div>
+      <div class="map-measure-hud-body">
+        ${listRows.length > 0 ? `<div class="map-editor-mgr-list">${listRows.join('')}</div>` : '<div class="map-editor-empty">No edits yet. Pick a tool from the Map Editor menu to add AOIs, pins, range rings, or notes.</div>'}
+        ${toastHtml}
+      </div>
+      <div class="map-measure-hud-actions">
+        <button type="button" class="map-measure-action-btn primary" data-editor-action="export-png">Save PNG</button>
+        <button type="button" class="map-measure-action-btn primary" data-editor-action="export-pdf">Save PDF</button>
+        <button type="button" class="map-measure-action-btn" data-editor-action="print-map">Print</button>
+        ${total > 0 ? '<button type="button" class="map-measure-action-btn danger" data-editor-action="clear-all">Clear</button>' : ''}
+      </div>
+    `;
+  }
+
+  private handleEditorHudAction(el: HTMLElement): void {
+    const action = el.getAttribute('data-editor-action');
+    if (!action) return;
+
+    switch (action) {
+      case 'cancel-tool':
+        this.cancelEditorTool();
+        break;
+      case 'close-hud':
+        this.editorSelectedItem = null;
+        this.editorShowManager = false;
+        this.updateEditorToggleButton();
+        this.updateEditorHud();
+        this.render();
+        break;
+      case 'finish-poly':
+        this.finishAoiPolygon();
+        break;
+      case 'undo-poly':
+        if (this.editorDraftVertices.length > 0) {
+          this.editorDraftVertices = this.editorDraftVertices.slice(0, -1);
+          this.updateEditorHud();
+          this.render();
+        }
+        break;
+      case 'draft-color': {
+        const color = el.getAttribute('data-color') as MapEditorColorKey | null;
+        if (color) {
+          this.editorColor = color;
+          this.updateEditorHud();
+          this.render();
+        }
+        break;
+      }
+      case 'draft-icon': {
+        const icon = el.getAttribute('data-icon') as MapPinIconKey | null;
+        if (icon) {
+          this.editorPinIcon = icon;
+          this.updateEditorHud();
+        }
+        break;
+      }
+      case 'item-color': {
+        const color = el.getAttribute('data-color') as MapEditorColorKey | null;
+        if (!color || !this.editorSelectedItem) break;
+        const { kind, id } = this.editorSelectedItem;
+        if (kind === 'pin') {
+          const item = this.editorStore.pins.find((p) => p.id === id);
+          if (item) item.color = color;
+        } else if (kind === 'range-ring') {
+          const item = this.editorStore.rangeRings.find((r) => r.id === id);
+          if (item) item.color = color;
+        } else if (kind === 'note') {
+          const item = this.editorStore.notes.find((n) => n.id === id);
+          if (item) item.color = color;
+        } else if (kind === 'aoi') {
+          const item = this.editorStore.aois.find((a) => a.id === id);
+          if (item) item.color = color;
+        }
+        this.persistEditorStore();
+        this.updateEditorHud();
+        this.render();
+        break;
+      }
+      case 'item-icon': {
+        const icon = el.getAttribute('data-icon') as MapPinIconKey | null;
+        if (!icon || this.editorSelectedItem?.kind !== 'pin') break;
+        const pin = this.editorStore.pins.find((p) => p.id === this.editorSelectedItem?.id);
+        if (pin) {
+          pin.icon = icon;
+          this.persistEditorStore();
+          this.updateEditorHud();
+          this.render();
+        }
+        break;
+      }
+      case 'toggle-aoi-scope':
+        this.editorAoiActiveOnly = !this.editorAoiActiveOnly;
+        this.updateEditorHud();
+        break;
+      case 'toggle-aoi-cat': {
+        const cat = el.getAttribute('data-cat');
+        if (cat) {
+          if (this.editorAoiExpandedCats.has(cat)) this.editorAoiExpandedCats.delete(cat);
+          else this.editorAoiExpandedCats.add(cat);
+          this.updateEditorHud();
+        }
+        break;
+      }
+      case 'fly-to': {
+        const lon = Number(el.getAttribute('data-lon'));
+        const lat = Number(el.getAttribute('data-lat'));
+        if (Number.isFinite(lon) && Number.isFinite(lat) && this.maplibreMap) {
+          this.maplibreMap.flyTo({
+            center: [lon, lat],
+            zoom: Math.max(this.maplibreMap.getZoom(), 6),
+            duration: 650,
+          });
+        }
+        break;
+      }
+      case 'copy-sitrep': {
+        if (this.editorSelectedItem?.kind !== 'aoi') break;
+        const aoi = this.editorStore.aois.find((a) => a.id === this.editorSelectedItem?.id);
+        if (!aoi) break;
+        const result = this.inspectAoi(aoi, this.editorAoiActiveOnly);
+        const md = formatAoiSitrepMarkdown(aoi, result, this.scaleUnit);
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(md).then(
+            () => this.setEditorToast('Sitrep copied to clipboard'),
+            () => this.downloadTextFile(md, `c4-monitoring-dashboard-sitrep-${Date.now()}.md`, 'text/markdown'),
+          );
+        } else {
+          this.downloadTextFile(md, `c4-monitoring-dashboard-sitrep-${Date.now()}.md`, 'text/markdown');
+          this.setEditorToast('Sitrep downloaded (.md)');
+        }
+        break;
+      }
+      case 'add-another-pin':
+        this.startEditorTool('pin');
+        break;
+      case 'add-another-ring':
+        this.startEditorTool('range-ring');
+        break;
+      case 'add-another-note':
+        this.startEditorTool('note');
+        break;
+      case 'select-item': {
+        const kind = el.getAttribute('data-kind') as 'pin' | 'range-ring' | 'note' | 'aoi' | null;
+        const id = el.getAttribute('data-id');
+        if (!kind || !id) break;
+        this.editorShowManager = false;
+        this.editorSelectedItem = { kind, id };
+        this.editorAnnotationsVisible = true;
+        this.flyToEditorItem(kind, id);
+        this.updateEditorHud();
+        this.render();
+        break;
+      }
+      case 'delete-selected':
+        if (this.editorSelectedItem) {
+          this.deleteEditorItem(this.editorSelectedItem.kind, this.editorSelectedItem.id);
+        }
+        break;
+      case 'delete-item': {
+        const kind = el.getAttribute('data-kind') as 'pin' | 'range-ring' | 'note' | 'aoi' | null;
+        const id = el.getAttribute('data-id');
+        if (kind && id) this.deleteEditorItem(kind, id);
+        break;
+      }
+      case 'export-png':
+        void this.exportEditedMap('png');
+        break;
+      case 'export-pdf':
+        void this.exportEditedMap('pdf');
+        break;
+      case 'print-map':
+        void this.exportEditedMap('print');
+        break;
+      case 'clear-all':
+        this.clearAllEditorItems();
+        break;
+    }
+  }
+
+  private handleEditorHudInput(target: HTMLElement, isChange = false): void {
+    const field = target.getAttribute('data-editor-input');
+    if (!field) return;
+    const value = (target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value;
+
+    if (field === 'draft-ring-preset') {
+      this.editorRingPresetId = value;
+      const preset = RANGE_RING_PRESETS.find((p) => p.id === value);
+      if (preset && preset.radiiMeters.length > 0) {
+        this.editorRingRadiiInput = formatRadiiForInput(preset.radiiMeters, this.scaleUnit);
+      }
+      this.editorDraftCenter = null;
+      this.editorHoverPoint = null;
+      this.updateEditorHud();
+      this.render();
+      return;
+    }
+
+    if (field === 'draft-ring-radii') {
+      this.editorRingRadiiInput = value;
+      return;
+    }
+
+    if (!this.editorSelectedItem) return;
+    const { kind, id } = this.editorSelectedItem;
+
+    if (field === 'pin-label' && kind === 'pin') {
+      const pin = this.editorStore.pins.find((p) => p.id === id);
+      if (pin) {
+        pin.label = value.slice(0, 80);
+        this.persistEditorStore();
+        this.rafUpdateLayers();
+      }
+    } else if (field === 'pin-desc' && kind === 'pin') {
+      const pin = this.editorStore.pins.find((p) => p.id === id);
+      if (pin) {
+        pin.description = value.slice(0, 500);
+        this.persistEditorStore();
+      }
+    } else if (field === 'note-title' && kind === 'note') {
+      const note = this.editorStore.notes.find((n) => n.id === id);
+      if (note) {
+        note.title = value.slice(0, 80);
+        this.persistEditorStore();
+        this.rafUpdateLayers();
+      }
+    } else if (field === 'note-body' && kind === 'note') {
+      const note = this.editorStore.notes.find((n) => n.id === id);
+      if (note) {
+        note.body = value.slice(0, 600);
+        this.persistEditorStore();
+        this.rafUpdateLayers();
+      }
+    } else if (field === 'ring-label' && kind === 'range-ring') {
+      const ring = this.editorStore.rangeRings.find((r) => r.id === id);
+      if (ring) {
+        ring.label = value.slice(0, 80);
+        this.persistEditorStore();
+        this.rafUpdateLayers();
+      }
+    } else if (field === 'ring-radii' && kind === 'range-ring') {
+      const parsed = parseRadiiInput(value, this.scaleUnit);
+      if (parsed.length > 0) {
+        const ring = this.editorStore.rangeRings.find((r) => r.id === id);
+        if (ring) {
+          ring.radiiMeters = parsed;
+          this.persistEditorStore();
+          this.rafUpdateLayers();
+        }
+      } else if (isChange) {
+        this.updateEditorHud();
+      }
+    } else if (field === 'aoi-label' && kind === 'aoi') {
+      const aoi = this.editorStore.aois.find((a) => a.id === id);
+      if (aoi) {
+        aoi.label = value.slice(0, 80);
+        this.persistEditorStore();
+        this.rafUpdateLayers();
+      }
+    }
+  }
+
+  private flyToEditorItem(kind: 'pin' | 'range-ring' | 'note' | 'aoi', id: string): void {
+    if (!this.maplibreMap) return;
+    let target: [number, number] | null = null;
+    if (kind === 'pin') {
+      const p = this.editorStore.pins.find((x) => x.id === id);
+      if (p) target = [p.lon, p.lat];
+    } else if (kind === 'range-ring') {
+      const r = this.editorStore.rangeRings.find((x) => x.id === id);
+      if (r) target = [r.lon, r.lat];
+    } else if (kind === 'note') {
+      const n = this.editorStore.notes.find((x) => x.id === id);
+      if (n) target = [n.lon, n.lat];
+    } else if (kind === 'aoi') {
+      const a = this.editorStore.aois.find((x) => x.id === id);
+      if (a) target = a.kind === 'radius' ? a.center : computePolygonCentroid(a.vertices);
+    }
+    if (target) {
+      this.maplibreMap.flyTo({
+        center: target,
+        zoom: Math.max(this.maplibreMap.getZoom(), 4.5),
+        duration: 650,
+      });
+    }
+  }
+
+  private deleteEditorItem(kind: 'pin' | 'range-ring' | 'note' | 'aoi', id: string): void {
+    if (kind === 'pin') this.editorStore.pins = this.editorStore.pins.filter((p) => p.id !== id);
+    else if (kind === 'range-ring') this.editorStore.rangeRings = this.editorStore.rangeRings.filter((r) => r.id !== id);
+    else if (kind === 'note') this.editorStore.notes = this.editorStore.notes.filter((n) => n.id !== id);
+    else if (kind === 'aoi') this.editorStore.aois = this.editorStore.aois.filter((a) => a.id !== id);
+
+    if (this.editorSelectedItem?.kind === kind && this.editorSelectedItem.id === id) {
+      this.editorSelectedItem = null;
+    }
+    this.persistEditorStore();
+    this.updateEditorHud();
+    this.render();
+  }
+
+  private clearAllEditorItems(): void {
+    this.editorStore = createEmptyEditorStore();
+    this.editorSelectedItem = null;
+    this.cancelEditorTool(false);
+    this.persistEditorStore();
+    this.updateEditorHud();
+    this.render();
+  }
+
+  private exportEditorJson(): void {
+    const json = JSON.stringify(this.editorStore, null, 2);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
+    this.downloadTextFile(json, `c4-monitoring-dashboard-edits-${stamp}.json`, 'application/json');
+    this.editorShowManager = true;
+    this.setEditorToast('Exported edits JSON');
+  }
+
+  private promptImportEditorJson(): void {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = sanitizeEditorStore(JSON.parse(String(reader.result || '{}')));
+          this.editorStore = {
+            version: 1,
+            pins: [...this.editorStore.pins, ...parsed.pins].slice(0, 200),
+            rangeRings: [...this.editorStore.rangeRings, ...parsed.rangeRings].slice(0, 100),
+            notes: [...this.editorStore.notes, ...parsed.notes].slice(0, 200),
+            aois: [...this.editorStore.aois, ...parsed.aois].slice(0, 50),
+          };
+          this.editorAnnotationsVisible = true;
+          this.editorShowManager = true;
+          this.persistEditorStore();
+          this.setEditorToast(`Imported ${getEditorTotalCount(parsed)} edits`);
+          this.render();
+        } catch {
+          this.editorShowManager = true;
+          this.setEditorToast('Invalid JSON file');
+        }
+      };
+      reader.readAsText(file);
+    });
+    input.click();
+  }
+
+  private downloadBlob(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  private downloadTextFile(content: string, filename: string, mimeType: string): void {
+    this.downloadBlob(new Blob([content], { type: mimeType }), filename);
+  }
+
+  /**
+   * Composites the MapLibre basemap canvas + Deck.gl overlay canvas (including all active
+   * Map Editor annotations, AOIs, range rings, pins, notes, and measurement lines) with
+   * a crisp cartographic metadata footer bar.
+   */
+  private async captureCompositeMapCanvas(): Promise<HTMLCanvasElement> {
+    if (!this.maplibreMap) {
+      throw new Error('Map is not initialized');
+    }
+
+    // Ensure latest MapLibre + Deck.gl frames are flushed into their WebGL buffers
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      this.maplibreMap?.once('render', finish);
+      this.maplibreMap?.triggerRepaint();
+      setTimeout(finish, 220);
+    });
+
+    const deckInternal = (this.deckOverlay as any)?._deck;
+    if (deckInternal && typeof deckInternal.redraw === 'function') {
+      try { deckInternal.redraw('export'); } catch { /* ignore */ }
+    }
+
+    const baseCanvas = this.maplibreMap.getCanvas();
+    const deckCanvas: HTMLCanvasElement | null =
+      this.deckOverlay?.getCanvas?.() ??
+      deckInternal?.canvas ??
+      (this.container.querySelector('#deckgl-overlay') as HTMLCanvasElement | null);
+
+    const width = Math.max(640, baseCanvas.width || baseCanvas.clientWidth || 1280);
+    const height = Math.max(360, baseCanvas.height || baseCanvas.clientHeight || 720);
+    const footerH = 44;
+
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = height + footerH;
+    const ctx = out.getContext('2d');
+    if (!ctx) throw new Error('Could not initialize 2D export context');
+
+    const isLight = getCurrentTheme() === 'light';
+    ctx.fillStyle = isLight ? '#f1f5f9' : '#0a0e14';
+    ctx.fillRect(0, 0, out.width, out.height);
+
+    // 1. Draw MapLibre basemap
+    ctx.drawImage(baseCanvas, 0, 0, width, height);
+
+    // 2. Draw Deck.gl overlay (all data layers + Map Editor AOIs, rings, pins, notes)
+    if (deckCanvas && deckCanvas !== baseCanvas && deckCanvas.width > 0 && deckCanvas.height > 0) {
+      ctx.drawImage(deckCanvas, 0, 0, width, height);
+    }
+
+    // 3. Draw cartographic footer strip
+    ctx.fillStyle = isLight ? '#ffffff' : '#0b0f17';
+    ctx.fillRect(0, height, width, footerH);
+    ctx.strokeStyle = isLight ? '#cbd5e1' : '#1e293b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, height + 0.5);
+    ctx.lineTo(width, height + 0.5);
+    ctx.stroke();
+
+    const center = this.maplibreMap.getCenter();
+    const zoom = this.maplibreMap.getZoom();
+    const iso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const editParts: string[] = [];
+    if (this.editorStore.aois.length) editParts.push(`${this.editorStore.aois.length} AOI`);
+    if (this.editorStore.pins.length) editParts.push(`${this.editorStore.pins.length} Pin${this.editorStore.pins.length === 1 ? '' : 's'}`);
+    if (this.editorStore.rangeRings.length) editParts.push(`${this.editorStore.rangeRings.length} Ring${this.editorStore.rangeRings.length === 1 ? '' : 's'}`);
+    if (this.editorStore.notes.length) editParts.push(`${this.editorStore.notes.length} Note${this.editorStore.notes.length === 1 ? '' : 's'}`);
+    const editsSummary = editParts.length > 0 ? editParts.join(' · ') : 'Map Snapshot';
+
+    ctx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
+    ctx.font = '700 13px Montserrat, system-ui, -apple-system, sans-serif';
+    ctx.fillText('C⁴ MONITORING DASHBOARD — EDITED MAP', 16, height + 19);
+
+    ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+    ctx.font = '500 11px Montserrat, system-ui, -apple-system, sans-serif';
+    ctx.fillText(
+      `${formatMeasureCoord(center.lng, center.lat)}  ·  Z${zoom.toFixed(1)}  ·  ${editsSummary}  ·  ${iso}`,
+      16,
+      height + 35,
+    );
+
+    // Draw scale bar on right side of footer
+    const scaleLabel = this.scaleLabelEl?.textContent || '';
+    const scaleWidthPx = Math.max(36, Math.min(110, parseFloat(this.scaleBarEl?.style.width || '64') || 64));
+    if (scaleLabel) {
+      const rightEdge = width - 16;
+      const barY = height + 31;
+      ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
+      ctx.font = '600 10.5px Montserrat, system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(scaleLabel, rightEdge, height + 21);
+      ctx.strokeStyle = isLight ? '#334155' : '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(rightEdge - scaleWidthPx, barY - 5);
+      ctx.lineTo(rightEdge - scaleWidthPx, barY);
+      ctx.lineTo(rightEdge, barY);
+      ctx.lineTo(rightEdge, barY - 5);
+      ctx.stroke();
+      ctx.textAlign = 'left';
+    }
+
+    return out;
+  }
+
+  private async exportEditedMap(format: 'png' | 'pdf' | 'print'): Promise<void> {
+    if (this.editorExportBusy) return;
+    this.editorExportBusy = true;
+    this.updateEditorHud();
+
+    try {
+      const composite = await this.captureCompositeMapCanvas();
+      const now = new Date();
+      const iso = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const fileStamp = iso.replace(/[:]/g, '').replace('T', '-').slice(0, 15) + 'Z';
+      const center = this.maplibreMap?.getCenter();
+      const zoom = this.maplibreMap?.getZoom() ?? 2;
+
+      const selectedAoi = this.editorSelectedItem?.kind === 'aoi'
+        ? this.editorStore.aois.find((a) => a.id === this.editorSelectedItem?.id) ?? null
+        : (this.editorStore.aois[0] ?? null);
+      const activeAoiData = selectedAoi
+        ? { aoi: selectedAoi, result: this.inspectAoi(selectedAoi, this.editorAoiActiveOnly) }
+        : null;
+      const summaryLines = buildEditorSummaryLines(this.editorStore, this.scaleUnit, activeAoiData);
+
+      if (format === 'png') {
+        const blob = await new Promise<Blob | null>((resolve) => composite.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('PNG encoding failed');
+        this.downloadBlob(blob, `c4-monitoring-dashboard-map-${fileStamp}.png`);
+        this.setEditorToast('Saved PNG image');
+        return;
+      }
+
+      if (format === 'pdf') {
+        const jpegBlob = await new Promise<Blob | null>((resolve) => composite.toBlob(resolve, 'image/jpeg', 0.92));
+        if (!jpegBlob) throw new Error('JPEG encoding failed for PDF');
+        const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
+        const subtitle = center
+          ? `Center ${formatMeasureCoord(center.lng, center.lat)}  |  Zoom ${zoom.toFixed(1)}  |  ${getEditorTotalCount(this.editorStore)} Edits`
+          : `C⁴ Monitoring Dashboard Map Export (${getEditorTotalCount(this.editorStore)} Edits)`;
+        const pdfBytes = buildMapBriefPdf(jpegBytes, composite.width, composite.height, {
+          title: 'C⁴ Monitoring Dashboard — Edited Map Brief',
+          subtitle,
+          timestampIso: iso,
+          summaryLines,
+        });
+        const pdfArrayBuffer = pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength) as ArrayBuffer;
+        this.downloadBlob(new Blob([pdfArrayBuffer], { type: 'application/pdf' }), `c4-monitoring-dashboard-map-${fileStamp}.pdf`);
+        this.setEditorToast('Saved PDF document');
+        return;
+      }
+
+      // Native OS Print dialog (supports direct printing or browser Save as PDF)
+      const dataUrl = composite.toDataURL('image/png');
+      const summaryHtml = summaryLines.length > 0
+        ? `<div class="summary"><h2>Map Edits &amp; Annotations</h2><ul>${summaryLines.map((line) =>
+          line.startsWith('## ')
+            ? `<li class="heading">${escapeHtml(line.slice(3))}</li>`
+            : `<li>${escapeHtml(line.replace(/^- /, ''))}</li>`,
+        ).join('')}</ul></div>`
+        : '';
+
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+      document.body.appendChild(iframe);
+      const doc = iframe.contentDocument;
+      if (doc) {
+        doc.open();
+        doc.write(`<!doctype html><html><head><title>C⁴ Monitoring Dashboard — Map Print</title><style>
+          @page { size: landscape; margin: 10mm; }
+          body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #0f172a; }
+          img { width: 100%; height: auto; display: block; border: 1px solid #cbd5e1; border-radius: 4px; }
+          .summary { margin-top: 14px; page-break-inside: avoid; }
+          .summary h2 { font-size: 13px; margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.6px; }
+          .summary ul { margin: 0; padding-left: 16px; font-size: 11px; line-height: 1.5; }
+          .summary li.heading { list-style: none; margin: 8px 0 2px -16px; font-weight: 700; font-size: 11.5px; }
+        </style></head><body>
+          <img src="${dataUrl}" alt="C⁴ Monitoring Dashboard Edited Map" />
+          ${summaryHtml}
+        </body></html>`);
+        doc.close();
+        setTimeout(() => {
+          try {
+            iframe.contentWindow?.focus();
+            iframe.contentWindow?.print();
+          } finally {
+            setTimeout(() => iframe.remove(), 2000);
+          }
+        }, 250);
+      } else {
+        iframe.remove();
+      }
+      this.setEditorToast('Opened print dialog');
+    } catch (err) {
+      console.error('[MapEditor] Export failed:', err);
+      this.setEditorToast('Export failed — check console');
+    } finally {
+      this.editorExportBusy = false;
+      this.updateEditorHud();
+    }
+  }
+
+  // =========================================================================
+  // Unified Map Editor (AOI Radius/Polygon Inspection, Pins, Range Rings, Notes, PNG/PDF Print)
+  // =========================================================================
 
   private updateScaleBar(): void {
     if (!this.scaleLabelEl || !this.scaleBarEl) return;
@@ -6651,8 +10126,29 @@ export class DeckGLMap {
           title: 'Infrastructure & Trade',
           items: [
             { shape: shapes.line('#06b6d4'), badge: 'Shipping Lane', name: t('components.deckgl.layers.tradeRoutes'), desc: 'Primary international container shipping lanes connecting trade hubs.' },
-            { shape: shapes.line('#38bdf8'), badge: 'Line Path', name: t('components.deckgl.layers.underseaCables'), desc: 'Low-latency submarine fiber routes linking financial centers.' },
-            { shape: shapes.line('#f59e0b'), badge: 'Pipeline', name: t('components.deckgl.layers.pipelines'), desc: 'Strategic crude oil and natural gas energy pipelines.' },
+            {
+              shape: shapes.line('#00c8ff'),
+              badge: 'Line Path',
+              name: t('components.deckgl.layers.underseaCables'),
+              desc: 'Low-latency submarine fiber routes linking financial centers.',
+              subswatches: [
+                { color: '#00c8ff', label: 'Active' },
+                { color: '#ffa500', label: 'Degraded' },
+                { color: '#ff3232', label: 'Fault' },
+              ],
+            },
+            {
+              shape: shapes.line('#2ecc71'),
+              badge: 'Pipeline',
+              name: t('components.deckgl.layers.pipelines'),
+              desc: 'Strategic crude oil and natural gas energy pipelines colored by operational status.',
+              subswatches: [
+                { color: '#2ecc71', label: 'Flowing' },
+                { color: '#f39c12', label: 'Reduced' },
+                { color: '#e74c3c', label: 'Offline' },
+                { color: '#9b59b6', label: 'Disputed' },
+              ],
+            },
             { shape: shapes.triangleUp('#38bdf8'), badge: 'Triangle', name: t('components.deckgl.layers.strategicWaterways'), desc: 'Strategic maritime chokepoints and canals (Suez, Panama, Hormuz).' },
           ],
         },
@@ -6734,16 +10230,27 @@ export class DeckGLMap {
               ],
             },
             {
-              shape: shapes.line('#38bdf8'),
+              shape: shapes.line('#00c8ff'),
               badge: 'Path Line',
               name: t('components.deckgl.layers.underseaCables'),
               desc: 'Transoceanic submarine fiber optic cables carrying intercontinental internet traffic and landing stations.',
+              subswatches: [
+                { color: '#00c8ff', label: 'Active' },
+                { color: '#ffa500', label: 'Degraded' },
+                { color: '#ff3232', label: 'Fault' },
+              ],
             },
             {
-              shape: shapes.line('#f59e0b'),
+              shape: shapes.line('#2ecc71'),
               badge: 'Path Line',
               name: t('components.deckgl.layers.pipelines'),
-              desc: 'Strategic transnational crude oil, refined petroleum, and natural gas transmission pipelines.',
+              desc: 'Strategic transnational crude oil, refined petroleum, and natural gas pipelines colored by operational status.',
+              subswatches: [
+                { color: '#2ecc71', label: 'Flowing' },
+                { color: '#f39c12', label: 'Reduced' },
+                { color: '#e74c3c', label: 'Offline' },
+                { color: '#9b59b6', label: 'Disputed' },
+              ],
             },
             {
               shape: shapes.airport(isLight ? '#0284c7' : '#38bdf8'),
@@ -6886,13 +10393,13 @@ export class DeckGLMap {
           items: [
             {
               shape: shapes.heatmap(),
-              badge: 'Heatmap',
+              badge: 'Hex Grid',
               name: t('components.deckgl.layers.gpsJamming') || 'GPS Jamming',
-              desc: 'Real-time satellite navigation interference and aircraft GPS/GNSS signal degradation detected via crowdsourced flight telemetry.',
+              desc: 'Hexagonal cell grid showing the share of airborne ADS-B aircraft reporting degraded GNSS accuracy (NIC < 7 or NACp < 8) over a 60-minute rolling window.',
               subswatches: [
-                { color: '#bd0026', label: 'Severe (≥10%)' },
-                { color: '#fd8d3c', label: 'Moderate (2-10%)' },
-                { color: '#ffffb2', label: 'Low (<2%)' },
+                { color: '#dc2626', label: 'Severe (≥10%)' },
+                { color: '#f59e0b', label: 'Moderate (2-10%)' },
+                { color: '#facc15', label: 'Low (<2%)' },
               ],
             },
             {
@@ -7398,7 +10905,9 @@ export class DeckGLMap {
   }
 
   private createDisplacementArcsLayer(): ArcLayer<DisplacementFlow> {
-    const withCoords = this.displacementFlows.filter(f => f.originLat != null && f.asylumLat != null);
+    const withCoords = this.displacementFlows.filter(
+      (f) => f.originLat != null && f.originLon != null && f.asylumLat != null && f.asylumLon != null,
+    );
     const top50 = withCoords.slice(0, 50);
     const maxCount = Math.max(1, ...top50.map(f => f.refugees));
     return new ArcLayer<DisplacementFlow>({
@@ -7419,8 +10928,12 @@ export class DeckGLMap {
     const layers: Layer[] = [];
     if (this.climateAnomalies.length === 0) return layers;
 
-    const warmAnomalies = this.climateAnomalies.filter(a => a.type === 'warm' || a.tempDelta > 0);
-    const coldAnomalies = this.climateAnomalies.filter(a => a.type === 'cold' || a.tempDelta < 0 || (a.type === 'wet' && a.tempDelta <= 0));
+    const warmAnomalies = this.climateAnomalies.filter(
+      (a) => a.type === 'warm' || (a.type !== 'cold' && a.type !== 'wet' && a.type !== 'dry' && a.tempDelta > 0),
+    );
+    const coldAnomalies = this.climateAnomalies.filter(
+      (a) => a.type === 'cold' || a.type === 'wet' || (a.type !== 'warm' && a.type !== 'dry' && a.tempDelta < 0),
+    );
 
     // Ambient warm glow for positive temperature anomalies
     if (warmAnomalies.length > 0) {
@@ -7479,14 +10992,14 @@ export class DeckGLMap {
       lineWidthMinPixels: 1.5,
       getLineColor: (d) => (d.severity === 'extreme' ? [255, 255, 255, 240] : [255, 255, 255, 180]),
       getFillColor: (d) => {
+        if (d.type === 'wet') return [20, 184, 166, 230];
+        if (d.type === 'dry') return [245, 158, 11, 230];
         if (d.type === 'warm' || d.tempDelta > 0) {
           return d.severity === 'extreme' ? [239, 68, 68, 240] : [249, 115, 22, 230];
         }
         if (d.type === 'cold' || d.tempDelta < 0) {
           return d.severity === 'extreme' ? [2, 132, 199, 240] : [14, 165, 233, 230];
         }
-        if (d.type === 'wet') return [20, 184, 166, 230];
-        if (d.type === 'dry') return [245, 158, 11, 230];
         return [168, 85, 247, 230];
       },
       pickable: true,
@@ -7593,6 +11106,7 @@ export class DeckGLMap {
   public setAisData(disruptions: AisDisruptionEvent[], density: AisDensityZone[]): void {
     this.aisDisruptions = disruptions;
     this.aisDensity = density;
+    this.shipTrafficReplayStore.recordSnapshot(disruptions, density);
     this.render();
   }
 
@@ -7630,7 +11144,10 @@ export class DeckGLMap {
   public setMilitaryFlights(flights: MilitaryFlight[], clusters: MilitaryFlightCluster[] = []): void {
     this.militaryFlights = flights;
     this.militaryFlightClusters = clusters;
-    this.rebuildMilitaryFlightSupercluster(flights);
+    this.militaryReplayStore.recordFlights(flights);
+    if (!this.replayState?.active) {
+      this.rebuildMilitaryFlightSupercluster(flights);
+    }
     this.render();
   }
 
@@ -7654,7 +11171,10 @@ export class DeckGLMap {
     });
     this.militaryVessels = combatants;
     this.militaryVesselClusters = clusters;
-    this.rebuildMilitaryVesselSupercluster(combatants);
+    this.militaryReplayStore.recordVessels(combatants);
+    if (!this.replayState?.active) {
+      this.rebuildMilitaryVesselSupercluster(combatants);
+    }
     this.render();
   }
 
@@ -8062,7 +11582,13 @@ export class DeckGLMap {
       // Don't pan - show popup at projected screen position or center
       const screenPos = midPoint ? this.projectToScreen(midPoint[1], midPoint[0]) : null;
       const { x, y } = screenPos || this.getContainerCenter();
-      this.popup.show({ type: 'pipeline', data: pipeline, x, y });
+      const statusEntry = PIPELINE_STATUS_MAP[pipeline.id];
+      const enriched: Pipeline = {
+        ...pipeline,
+        badge: statusEntry?.badge ?? (pipeline.status === 'construction' ? 'disputed' : 'flowing'),
+        evidenceNote: statusEntry?.note ?? pipeline.evidenceNote,
+      };
+      this.popup.show({ type: 'pipeline', data: enriched, x, y });
     }
   }
 
@@ -8320,11 +11846,6 @@ export class DeckGLMap {
       this.updateCountryLayerPaint(this.currentMapTheme);
       if (this.highlightedCountryCode) this.highlightCountry(this.highlightedCountryCode);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes('Style is not done loading')) {
-        this.maplibreMap.once('style.load', () => this.addCountryBoundaryLayers());
-        return;
-      }
       console.warn('[DeckGLMap] Failed to attach country boundary layers:', e);
     }
   }
@@ -8339,11 +11860,12 @@ export class DeckGLMap {
 
     map.on('mousemove', (e) => {
       if (!this.onCountryClick || this.measureActive) return;
+      if (this.editorTool !== 'none') return;
       lastPoint = e.point;
       if (hoverRafId) return;
       hoverRafId = requestAnimationFrame(() => {
         hoverRafId = 0;
-        if (!lastPoint || this.measureActive) return;
+        if (!lastPoint || this.isInteractiveDrawMode()) return;
         const features = map.queryRenderedFeatures(lastPoint, { layers: ['country-interactive'] });
         const name = features?.[0]?.properties?.name as string | undefined;
 
@@ -8359,1379 +11881,4 @@ export class DeckGLMap {
             if (map.getLayer('country-hover-fill')) {
               map.setFilter('country-hover-fill', ['==', ['get', 'name'], '']);
             }
-            map.getCanvas().style.cursor = '';
-          }
-        } catch { /* style not done loading during theme switch */ }
-      });
-    });
-
-    map.on('mouseout', () => {
-      if (hoveredName) {
-        hoveredName = null;
-        try {
-          if (map.getLayer('country-hover-fill')) {
-            map.setFilter('country-hover-fill', ['==', ['get', 'name'], '']);
-          }
-        } catch { /* style not done loading */ }
-        if (!this.measureActive) {
-          map.getCanvas().style.cursor = '';
-        }
-      }
-    });
-  }
-
-  public highlightCountry(code: string): void {
-    this.highlightedCountryCode = code;
-    if (!this.maplibreMap || !this.countryGeoJsonLoaded) return;
-    const filter = ['==', ['get', 'ISO3166-1-Alpha-2'], code] as maplibregl.FilterSpecification;
-    try {
-      if (this.maplibreMap.getLayer('country-highlight-fill')) {
-        this.maplibreMap.setFilter('country-highlight-fill', filter);
-      }
-      if (this.maplibreMap.getLayer('country-highlight-border')) {
-        this.maplibreMap.setFilter('country-highlight-border', filter);
-      }
-    } catch { /* layer not ready yet */ }
-  }
-
-  public clearCountryHighlight(): void {
-    this.highlightedCountryCode = null;
-    if (!this.maplibreMap) return;
-    const noMatch = ['==', ['get', 'ISO3166-1-Alpha-2'], ''] as maplibregl.FilterSpecification;
-    try {
-      if (this.maplibreMap.getLayer('country-highlight-fill')) {
-        this.maplibreMap.setFilter('country-highlight-fill', noMatch);
-      }
-      if (this.maplibreMap.getLayer('country-highlight-border')) {
-        this.maplibreMap.setFilter('country-highlight-border', noMatch);
-      }
-    } catch { /* layer not ready */ }
-  }
-
-  private restoreOverlaysAfterStyleChange(): void {
-    if (!this.maplibreMap) return;
-    this.addCountryBoundaryLayers();
-
-    try {
-      if (this.state.layers.weatherRadar) {
-        if (this.mapTilerRadarLayer && !this.maplibreMap.getLayer('maptiler-radar')) {
-          this.maplibreMap.addLayer(this.mapTilerRadarLayer as any);
-        }
-        if (this.mapTilerPrecipitationLayer && !this.maplibreMap.getLayer('maptiler-precipitation')) {
-          const beforePrecip = this.maplibreMap.getLayer('maptiler-radar') ? 'maptiler-radar' : undefined;
-          this.maplibreMap.addLayer(this.mapTilerPrecipitationLayer as any, beforePrecip);
-        }
-        if (this.mapTilerPressureLayer && !this.maplibreMap.getLayer('maptiler-pressure')) {
-          const beforePressure = this.maplibreMap.getLayer('maptiler-precipitation')
-            ? 'maptiler-precipitation'
-            : (this.maplibreMap.getLayer('maptiler-radar') ? 'maptiler-radar' : undefined);
-          this.maplibreMap.addLayer(this.mapTilerPressureLayer as any, beforePressure);
-        }
-        if (!this.mapTilerRadarLayer) {
-          if (!this.maplibreMap.getSource('rainviewer-radar-source')) {
-            this.maplibreMap.addSource('rainviewer-radar-source', {
-              type: 'raster',
-              tiles: ['https://tilecache.rainviewer.com/v2/radar/nowcast_10/256/{z}/{x}/{y}/2/1_1.png'],
-              tileSize: 256,
-            });
-          }
-          if (!this.maplibreMap.getLayer('rainviewer-radar-layer')) {
-            this.maplibreMap.addLayer({
-              id: 'rainviewer-radar-layer',
-              type: 'raster',
-              source: 'rainviewer-radar-source',
-              paint: { 'raster-opacity': 0.8 },
-            });
-          }
-        }
-        this.syncWeatherLayersOrder();
-      }
-      if (this.state.layers.waterTemperature) {
-        this.updateWaterTemperatureLayer(true, true);
-      }
-    } catch (e) {
-      console.warn('[DeckGLMap] Failed to restore overlays after style switch:', e);
-    }
-
-    this.render();
-  }
-
-  private applyFullMapStyle(): void {
-    if (!this.maplibreMap) return;
-    this.updateAttribution();
-    const nextStyle = this.getActiveMapStyle(this.currentMapTheme, this.mapBasemapStyle);
-    if (this.pendingStyleLoadHandler) {
-      this.maplibreMap.off('style.load', this.pendingStyleLoadHandler);
-      this.pendingStyleLoadHandler = null;
-    }
-    const onStyleLoad = () => {
-      if (this.pendingStyleLoadHandler === onStyleLoad) {
-        this.pendingStyleLoadHandler = null;
-      }
-      this.restoreOverlaysAfterStyleChange();
-    };
-    this.pendingStyleLoadHandler = onStyleLoad;
-    this.maplibreMap.once('style.load', onStyleLoad);
-    // diff: false ensures MapLibre always reloads cleanly and fires 'style.load' reliably
-    this.maplibreMap.setStyle(nextStyle, { diff: false });
-  }
-
-  private switchBasemap(theme: 'dark' | 'light'): void {
-    if (!this.maplibreMap) return;
-    if (theme === this.currentMapTheme) {
-      this.updateCountryLayerPaint(theme);
-      return;
-    }
-
-    this.currentMapTheme = theme;
-    // In Satellite mode the imagery basemap stays active; only update overlay/country paint
-    if (this.mapBasemapStyle === 'satellite') {
-      this.updateCountryLayerPaint(theme);
-      return;
-    }
-
-    this.applyFullMapStyle();
-  }
-
-  private applyMapBasemapStyle(style: MapBasemapStyle): void {
-    if (style === this.mapBasemapStyle) {
-      this.updateAttribution();
-      return;
-    }
-    this.mapBasemapStyle = style;
-    this.applyFullMapStyle();
-  }
-
-  private updateCountryLayerPaint(theme?: 'dark' | 'light'): void {
-    if (!this.maplibreMap || !this.countryGeoJsonLoaded) return;
-    const effective = theme || this.currentMapTheme;
-    const isSat = this.mapBasemapStyle === 'satellite';
-    const hoverOpacity = isSat ? 0.14 : (effective === 'dark' ? 0.14 : 0.10);
-    const highlightOpacity = isSat ? 0.22 : (effective === 'dark' ? 0.22 : 0.18);
-    try {
-      if (this.maplibreMap.getLayer('country-hover-fill')) {
-        this.maplibreMap.setPaintProperty('country-hover-fill', 'fill-opacity', hoverOpacity);
-      }
-      if (this.maplibreMap.getLayer('country-highlight-fill')) {
-        this.maplibreMap.setPaintProperty('country-highlight-fill', 'fill-opacity', highlightOpacity);
-      }
-    } catch { /* layers may not be ready */ }
-  }
-
-  private createSearchIsolationLayers(): Layer[] {
-    const items = this.searchIsolation?.items ?? [];
-    if (items.length === 0) return [];
-    const isLight = this.currentMapTheme === 'light' && this.mapBasemapStyle !== 'satellite';
-    const ringColor: [number, number, number, number] = [34, 211, 238, 220];
-    const fillColor: [number, number, number, number] = [6, 182, 212, 55];
-    const dotColor: [number, number, number, number] = [34, 211, 238, 255];
-
-    const layers: Layer[] = [
-      new ScatterplotLayer<MapSearchableItem>({
-        id: 'search-isolation-rings',
-        data: items,
-        getPosition: (d) => [d.lon, d.lat],
-        getRadius: 20,
-        radiusUnits: 'pixels',
-        radiusMinPixels: 16,
-        radiusMaxPixels: 28,
-        stroked: true,
-        filled: true,
-        getFillColor: fillColor,
-        getLineColor: ringColor,
-        lineWidthMinPixels: 2.5,
-        pickable: false,
-        parameters: { depthCompare: 'always' },
-      }),
-      new ScatterplotLayer<MapSearchableItem>({
-        id: 'search-isolation-points',
-        data: items,
-        getPosition: (d) => [d.lon, d.lat],
-        getRadius: 7,
-        radiusUnits: 'pixels',
-        radiusMinPixels: 6,
-        radiusMaxPixels: 11,
-        stroked: true,
-        filled: true,
-        getFillColor: dotColor,
-        getLineColor: [255, 255, 255, 255],
-        lineWidthMinPixels: 2,
-        pickable: true,
-        parameters: { depthCompare: 'always' },
-      }),
-    ];
-
-    if (items.length <= 25) {
-      layers.push(
-        new TextLayer<MapSearchableItem>({
-          id: 'search-isolation-labels',
-          data: items,
-          getPosition: (d) => [d.lon, d.lat],
-          getText: (d) => d.title.length > 32 ? `${d.title.slice(0, 31)}…` : d.title,
-          getSize: 12,
-          sizeUnits: 'pixels',
-          fontFamily: 'Montserrat, system-ui, -apple-system, sans-serif',
-          fontWeight: 700,
-          characterSet: 'auto',
-          getColor: isLight ? [15, 23, 42, 255] : [248, 250, 252, 255],
-          getColor: isLight ? [26, 26, 26, 255] : [232, 232, 232, 255],
-          background: true,
-          getBackgroundColor: isLight ? [255, 255, 255, 238] : [15, 23, 42, 232],
-          getBorderColor: [34, 211, 238, 200],
-          getBackgroundColor: isLight ? [255, 255, 255, 238] : [20, 20, 20, 236],
-          getBorderColor: isLight ? [176, 176, 176, 230] : [68, 68, 68, 230],
-          getBorderWidth: 1,
-          backgroundPadding: [6, 3, 6, 3],
-          getPixelOffset: [0, -24],
-          getTextAnchor: 'middle',
-          getAlignmentBaseline: 'bottom',
-          pickable: false,
-          parameters: { depthCompare: 'always' },
-        }),
-      );
-    }
-
-    return layers;
-  }
-
-  public getLayerDefinitions(): MapLayerDefinition[] {
-    const defs: MapLayerDefinition[] = [];
-    const seen = new Set<string>();
-    const toggles = this.container.querySelectorAll<HTMLElement>('.layer-toggle[data-layer]');
-    toggles.forEach((el) => {
-      const key = el.getAttribute('data-layer') as keyof MapLayers | null;
-      if (!key || seen.has(key) || !(key in this.state.layers)) return;
-      seen.add(key);
-      const label = el.querySelector('.toggle-label')?.textContent?.trim() || key;
-      const icon = el.querySelector('.toggle-icon')?.textContent?.trim() || '◈';
-      defs.push({
-        key,
-        label,
-        icon,
-        enabled: Boolean(this.state.layers[key]),
-      });
-    });
-    return defs;
-  }
-
-  public getSearchableItems(): MapSearchableItem[] {
-    const items: MapSearchableItem[] = [];
-    const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-    const isValidCoord = (lat: unknown, lon: unknown): boolean => isFiniteNum(lat) && isFiniteNum(lon);
-
-    // 1. Static / Configured map items
-    for (const h of this.hotspots) {
-      if (!isValidCoord(h.lat, h.lon)) continue;
-      items.push({
-        id: `hotspot:${h.id}`,
-        layerKey: 'hotspots',
-        category: 'Intel Hotspot',
-        icon: '📍',
-        title: h.name,
-        subtitle: h.location || h.subtext || 'Geopolitical hotspot',
-        lat: h.lat,
-        lon: h.lon,
-        zoom: 5.2,
-        popupType: 'hotspot',
-        popupData: h,
-        keywords: `${h.subtext || ''} ${h.location || ''} ${h.keywords?.join(' ') || ''} ${h.description || ''}`,
-      });
-    }
-
-    for (const c of CONFLICT_ZONES) {
-      if (!c.center || !isValidCoord(c.center[1], c.center[0])) continue;
-      items.push({
-        id: `conflict:${c.id}`,
-        layerKey: 'conflicts',
-        category: 'Conflict Zone',
-        icon: '⚔',
-        title: c.name,
-        subtitle: c.parties?.join(' vs ') || c.location || 'Active conflict zone',
-        lat: c.center[1],
-        lon: c.center[0],
-        zoom: 4.8,
-        popupType: 'conflict',
-        popupData: c,
-        keywords: `${c.parties?.join(' ') || ''} ${c.keywords?.join(' ') || ''} ${c.location || ''} ${c.description || ''}`,
-      });
-    }
-
-    for (const b of MILITARY_BASES) {
-      if (!isValidCoord(b.lat, b.lon)) continue;
-      items.push({
-        id: `base:${b.id}`,
-        layerKey: 'bases',
-        category: 'Military Base',
-        icon: '🏛',
-        title: b.name,
-        subtitle: `${b.type.toUpperCase()}${b.country ? ` · ${b.country}` : ''}${b.arm ? ` · ${b.arm}` : ''}`,
-        lat: b.lat,
-        lon: b.lon,
-        zoom: 6.2,
-        popupType: 'base',
-        popupData: b,
-        keywords: `${b.type} ${b.country || ''} ${b.arm || ''} ${b.description || ''}`,
-      });
-    }
-
-    for (const p of PIPELINES) {
-      if (!p.points || p.points.length === 0) continue;
-      const mid = p.points[Math.floor(p.points.length / 2)];
-      if (!mid || !isValidCoord(mid[1], mid[0])) continue;
-      items.push({
-        id: `pipeline:${p.id}`,
-        layerKey: 'pipelines',
-        category: 'Pipeline',
-        icon: '🛢',
-        title: p.name,
-        subtitle: `${p.type.toUpperCase()}${p.operator ? ` · ${p.operator}` : ''}${p.countries?.length ? ` · ${p.countries.join(', ')}` : ''}`,
-        lat: mid[1],
-        lon: mid[0],
-        zoom: 4.6,
-        popupType: 'pipeline',
-        popupData: p,
-        keywords: `${p.type} ${p.operator || ''} ${p.countries?.join(' ') || ''} ${p.status}`,
-      });
-    }
-
-    for (const c of UNDERSEA_CABLES) {
-      if (!c.points || c.points.length === 0) continue;
-      const mid = c.points[Math.floor(c.points.length / 2)];
-      if (!mid || !isValidCoord(mid[1], mid[0])) continue;
-      items.push({
-        id: `cable:${c.id}`,
-        layerKey: 'cables',
-        category: 'Undersea Cable',
-        icon: '🌐',
-        title: c.name,
-        subtitle: c.owners?.slice(0, 2).join(', ') || (c.major ? 'Major subsea cable' : 'Subsea cable'),
-        lat: mid[1],
-        lon: mid[0],
-        zoom: 4.2,
-        popupType: 'cable',
-        popupData: c,
-        keywords: `${c.owners?.join(' ') || ''} ${c.landingPoints?.map((lp) => `${lp.city || ''} ${lp.countryName}`).join(' ') || ''}`,
-      });
-    }
-
-    for (const d of AI_DATA_CENTERS) {
-      if (!isValidCoord(d.lat, d.lon)) continue;
-      items.push({
-        id: `datacenter:${d.id}`,
-        layerKey: 'datacenters',
-        category: 'AI Data Center',
-        icon: '🖥',
-        title: d.name,
-        subtitle: `${d.owner} · ${d.country}${d.chipType ? ` · ${d.chipType}` : ''}`,
-        lat: d.lat,
-        lon: d.lon,
-        zoom: 6.2,
-        popupType: 'datacenter',
-        popupData: d,
-        keywords: `${d.owner} ${d.country} ${d.chipType || ''} ${d.sector || ''}`,
-      });
-    }
-
-    for (const n of NUCLEAR_FACILITIES) {
-      if (n.status === 'decommissioned' || !isValidCoord(n.lat, n.lon)) continue;
-      items.push({
-        id: `nuclear:${n.id}`,
-        layerKey: 'nuclear',
-        category: 'Nuclear Facility',
-        icon: '☢',
-        title: n.name,
-        subtitle: `${n.type}${n.operator ? ` · ${n.operator}` : ''} · ${n.status}`,
-        lat: n.lat,
-        lon: n.lon,
-        zoom: 6.0,
-        popupType: 'nuclear',
-        popupData: n,
-        keywords: `${n.type} ${n.operator || ''} ${n.status}`,
-      });
-    }
-
-    for (const g of GAMMA_IRRADIATORS) {
-      if (!isValidCoord(g.lat, g.lon)) continue;
-      items.push({
-        id: `irradiator:${g.id}`,
-        layerKey: 'irradiators',
-        category: 'Gamma Irradiator',
-        icon: '☢',
-        title: `${g.city}, ${g.country}`,
-        subtitle: g.organization || 'Gamma irradiator facility',
-        lat: g.lat,
-        lon: g.lon,
-        zoom: 6.0,
-        popupType: 'irradiator',
-        popupData: g,
-        keywords: `${g.city} ${g.country} ${g.organization || ''}`,
-      });
-    }
-
-    for (const w of STRATEGIC_WATERWAYS) {
-      if (!isValidCoord(w.lat, w.lon)) continue;
-      items.push({
-        id: `waterway:${w.id}`,
-        layerKey: 'waterways',
-        category: 'Strategic Waterway',
-        icon: '⚓',
-        title: w.name,
-        subtitle: w.description || 'Maritime chokepoint',
-        lat: w.lat,
-        lon: w.lon,
-        zoom: 5.5,
-        popupType: 'waterway',
-        popupData: w,
-        keywords: w.description || '',
-      });
-    }
-
-    for (const s of SPACEPORTS) {
-      if (!isValidCoord(s.lat, s.lon)) continue;
-      items.push({
-        id: `spaceport:${s.id}`,
-        layerKey: 'spaceports',
-        category: 'Spaceport',
-        icon: '🚀',
-        title: s.name,
-        subtitle: `${s.operator} · ${s.country}`,
-        lat: s.lat,
-        lon: s.lon,
-        zoom: 6.0,
-        popupType: 'spaceport',
-        popupData: s,
-        keywords: `${s.operator} ${s.country} ${s.status}`,
-      });
-    }
-
-    for (const m of CRITICAL_MINERALS) {
-      if (!isValidCoord(m.lat, m.lon)) continue;
-      items.push({
-        id: `mineral:${m.id}`,
-        layerKey: 'minerals',
-        category: 'Critical Mineral',
-        icon: '⛏',
-        title: m.name,
-        subtitle: `${m.mineral} · ${m.country} · ${m.operator}`,
-        lat: m.lat,
-        lon: m.lon,
-        zoom: 5.8,
-        popupType: 'mineral',
-        popupData: m,
-        keywords: `${m.mineral} ${m.country} ${m.operator} ${m.significance}`,
-      });
-    }
-
-    for (const e of ECONOMIC_CENTERS) {
-      if (!isValidCoord(e.lat, e.lon)) continue;
-      items.push({
-        id: `economic:${e.id}`,
-        layerKey: 'economic',
-        category: 'Economic Center',
-        icon: '🏛',
-        title: e.name,
-        subtitle: `${e.type} · ${e.country}`,
-        lat: e.lat,
-        lon: e.lon,
-        zoom: 5.8,
-        popupType: 'economic',
-        popupData: e,
-        keywords: `${e.type} ${e.country} ${e.description || ''}`,
-      });
-    }
-
-    for (const port of PORTS) {
-      if (!isValidCoord(port.lat, port.lon)) continue;
-      items.push({
-        id: `port:${port.id}`,
-        layerKey: 'ais',
-        category: 'Strategic Port',
-        icon: '⚓',
-        title: port.name,
-        subtitle: `${port.country} · ${port.type}`,
-        lat: port.lat,
-        lon: port.lon,
-        zoom: 6.2,
-        popupType: 'port',
-        popupData: port,
-        keywords: `${port.country} ${port.type} ${port.note || ''}`,
-      });
-    }
-
-    for (const inv of GULF_INVESTMENTS) {
-      if (!isValidCoord(inv.lat, inv.lon)) continue;
-      items.push({
-        id: `gulf:${inv.id}`,
-        layerKey: 'gulfInvestments',
-        category: 'Gulf FDI',
-        icon: '💼',
-        title: inv.assetName,
-        subtitle: `${inv.investingEntity} · ${inv.targetCountry} · ${inv.sector}`,
-        lat: inv.lat,
-        lon: inv.lon,
-        zoom: 5.6,
-        keywords: `${inv.investingEntity} ${inv.targetCountry} ${inv.sector} ${inv.description} ${inv.tags?.join(' ') || ''}`,
-      });
-    }
-
-    for (const ap of getLoadedInternationalAirports()) {
-      if (!isValidCoord(ap.lat, ap.lon)) continue;
-      items.push({
-        id: `airport:${ap.icao || ap.iata}`,
-        layerKey: 'flights',
-        category: 'Airport',
-        icon: '✈',
-        title: `${ap.name} (${ap.iata || ap.icao})`,
-        subtitle: `${ap.city}, ${ap.country}`,
-        lat: ap.lat,
-        lon: ap.lon,
-        zoom: 7.0,
-        popupType: 'airport',
-        popupData: ap,
-        keywords: `${ap.iata} ${ap.icao} ${ap.city} ${ap.country}`,
-      });
-    }
-
-    if (SITE_VARIANT === 'tech') {
-      for (const hq of TECH_HQS) {
-        if (!isValidCoord(hq.lat, hq.lon)) continue;
-        items.push({
-          id: `techhq:${hq.id}`,
-          layerKey: 'techHQs',
-          category: 'Tech HQ',
-          icon: '💻',
-          title: hq.company,
-          subtitle: `${hq.city}, ${hq.country}`,
-          lat: hq.lat,
-          lon: hq.lon,
-          zoom: 6.0,
-          popupType: 'techHQ',
-          popupData: hq,
-          keywords: `${hq.city} ${hq.country} ${hq.type}`,
-        });
-      }
-      for (const hub of STARTUP_HUBS) {
-        if (!isValidCoord(hub.lat, hub.lon)) continue;
-        items.push({
-          id: `startuphub:${hub.id}`,
-          layerKey: 'startupHubs',
-          category: 'Startup Hub',
-          icon: '🚀',
-          title: hub.name,
-          subtitle: `${hub.city}, ${hub.country}`,
-          lat: hub.lat,
-          lon: hub.lon,
-          zoom: 5.8,
-          popupType: 'startupHub',
-          popupData: hub,
-          keywords: `${hub.city} ${hub.country}`,
-        });
-      }
-      for (const acc of ACCELERATORS) {
-        if (!isValidCoord(acc.lat, acc.lon)) continue;
-        items.push({
-          id: `accelerator:${acc.id}`,
-          layerKey: 'accelerators',
-          category: 'Accelerator',
-          icon: '⚡',
-          title: acc.name,
-          subtitle: `${acc.city}, ${acc.country}`,
-          lat: acc.lat,
-          lon: acc.lon,
-          zoom: 6.0,
-          popupType: 'accelerator',
-          popupData: acc,
-          keywords: `${acc.city} ${acc.country} ${acc.type}`,
-        });
-      }
-      for (const cr of CLOUD_REGIONS) {
-        if (!isValidCoord(cr.lat, cr.lon)) continue;
-        items.push({
-          id: `cloud:${cr.id}`,
-          layerKey: 'cloudRegions',
-          category: 'Cloud Region',
-          icon: '☁',
-          title: cr.name,
-          subtitle: `${cr.provider} · ${cr.city}, ${cr.country}`,
-          lat: cr.lat,
-          lon: cr.lon,
-          zoom: 5.8,
-          popupType: 'cloudRegion',
-          popupData: cr,
-          keywords: `${cr.provider} ${cr.city} ${cr.country}`,
-        });
-      }
-    }
-
-    if (SITE_VARIANT === 'finance') {
-      for (const ex of STOCK_EXCHANGES) {
-        if (!isValidCoord(ex.lat, ex.lon)) continue;
-        items.push({
-          id: `exchange:${ex.id}`,
-          layerKey: 'stockExchanges',
-          category: 'Stock Exchange',
-          icon: '📈',
-          title: `${ex.shortName} — ${ex.name}`,
-          subtitle: `${ex.city}, ${ex.country}`,
-          lat: ex.lat,
-          lon: ex.lon,
-          zoom: 6.0,
-          popupType: 'stockExchange',
-          popupData: ex,
-          keywords: `${ex.shortName} ${ex.city} ${ex.country} ${ex.tier}`,
-        });
-      }
-      for (const fc of FINANCIAL_CENTERS) {
-        if (!isValidCoord(fc.lat, fc.lon)) continue;
-        items.push({
-          id: `fin:${fc.id}`,
-          layerKey: 'financialCenters',
-          category: 'Financial Center',
-          icon: '🏦',
-          title: fc.name,
-          subtitle: `${fc.city}, ${fc.country}`,
-          lat: fc.lat,
-          lon: fc.lon,
-          zoom: 6.0,
-          popupType: 'financialCenter',
-          popupData: fc,
-          keywords: `${fc.city} ${fc.country} ${fc.type}`,
-        });
-      }
-      for (const cb of CENTRAL_BANKS) {
-        if (!isValidCoord(cb.lat, cb.lon)) continue;
-        items.push({
-          id: `cb:${cb.id}`,
-          layerKey: 'centralBanks',
-          category: 'Central Bank',
-          icon: '🏛',
-          title: `${cb.shortName} — ${cb.name}`,
-          subtitle: `${cb.city}, ${cb.country}`,
-          lat: cb.lat,
-          lon: cb.lon,
-          zoom: 6.0,
-          popupType: 'centralBank',
-          popupData: cb,
-          keywords: `${cb.shortName} ${cb.currency || ''} ${cb.city} ${cb.country}`,
-        });
-      }
-      for (const ch of COMMODITY_HUBS) {
-        if (!isValidCoord(ch.lat, ch.lon)) continue;
-        items.push({
-          id: `commodity:${ch.id}`,
-          layerKey: 'commodityHubs',
-          category: 'Commodity Hub',
-          icon: '📦',
-          title: ch.name,
-          subtitle: `${ch.city}, ${ch.country}`,
-          lat: ch.lat,
-          lon: ch.lon,
-          zoom: 6.0,
-          popupType: 'commodityHub',
-          popupData: ch,
-          keywords: `${ch.city} ${ch.country} ${ch.commodities?.join(' ') || ''}`,
-        });
-      }
-    }
-
-    // 2. Live / Dynamic layer items currently loaded on the map
-    for (const f of this.militaryFlights) {
-      if (shouldFilterOutAircraft(f) || !isValidCoord(f.lat, f.lon)) continue;
-      items.push({
-        id: `milflight:${f.id}`,
-        layerKey: 'military',
-        category: 'Military Flight',
-        icon: '✈',
-        title: f.callsign || f.hexCode || 'Military Aircraft',
-        subtitle: `${f.aircraftModel || f.aircraftType} · ${f.operatorCountry || f.operator.toUpperCase()}${f.altitude ? ` · ${Math.round(f.altitude).toLocaleString()} ft` : ''}`,
-        lat: f.lat,
-        lon: f.lon,
-        zoom: 6.5,
-        popupType: 'militaryFlight',
-        popupData: f,
-        keywords: `${f.callsign} ${f.hexCode} ${f.registration || ''} ${f.aircraftType} ${f.aircraftModel || ''} ${f.operator} ${f.operatorCountry} ${f.squawk || ''} ${f.note || ''} ${f.enriched?.operatorName || ''}`,
-      });
-    }
-
-    for (const v of this.militaryVessels) {
-      if (shouldFilterOutShip(v) || !isValidCoord(v.lat, v.lon)) continue;
-      items.push({
-        id: `milvessel:${v.id}`,
-        layerKey: 'military',
-        category: 'Military Vessel',
-        icon: '⚓',
-        title: v.name || v.hullNumber || v.mmsi,
-        subtitle: `${v.hullNumber ? `${v.hullNumber} · ` : ''}${v.vesselType} · ${v.operatorCountry || String(v.operator).toUpperCase()}`,
-        lat: v.lat,
-        lon: v.lon,
-        zoom: 6.5,
-        popupType: 'militaryVessel',
-        popupData: v,
-        keywords: `${v.name} ${v.hullNumber || ''} ${v.mmsi} ${v.vesselType} ${v.operatorCountry} ${v.usniStrikeGroup || ''} ${v.usniRegion || ''} ${v.note || ''}`,
-      });
-    }
-
-    for (const eq of this.earthquakes) {
-      const lat = eq.location?.latitude;
-      const lon = eq.location?.longitude;
-      if (!isFiniteNum(lat) || !isFiniteNum(lon)) continue;
-      items.push({
-        id: `eq:${eq.id}`,
-        layerKey: 'natural',
-        category: 'Earthquake',
-        icon: '🌋',
-        title: `M${eq.magnitude.toFixed(1)} — ${eq.place}`,
-        subtitle: `Depth ${eq.depthKm.toFixed(0)} km`,
-        lat,
-        lon,
-        zoom: 6.0,
-        popupType: 'earthquake',
-        popupData: eq,
-        keywords: `${eq.place} earthquake seismic m${eq.magnitude.toFixed(1)}`,
-      });
-    }
-
-    for (const ev of this.naturalEvents) {
-      if (!isValidCoord(ev.lat, ev.lon)) continue;
-      items.push({
-        id: `natevent:${ev.id}`,
-        layerKey: 'natural',
-        category: 'Natural Event',
-        icon: '🌪',
-        title: ev.title,
-        subtitle: ev.categoryTitle || ev.category,
-        lat: ev.lat,
-        lon: ev.lon,
-        zoom: 5.5,
-        popupType: 'natEvent',
-        popupData: ev,
-        keywords: `${ev.categoryTitle} ${ev.category} ${ev.description || ''}`,
-      });
-    }
-
-    for (const w of this.weatherAlerts) {
-      const lat = w.centroid?.[1];
-      const lon = w.centroid?.[0];
-      if (!isFiniteNum(lat) || !isFiniteNum(lon)) continue;
-      items.push({
-        id: `weather:${w.id}`,
-        layerKey: 'weather',
-        category: 'Weather Alert',
-        icon: '⛈',
-        title: w.event,
-        subtitle: `${w.severity} · ${w.areaDesc}`,
-        lat,
-        lon,
-        zoom: 5.8,
-        popupType: 'weather',
-        popupData: w,
-        keywords: `${w.headline} ${w.areaDesc} ${w.severity}`,
-      });
-    }
-
-    for (const o of this.outages) {
-      if (!isValidCoord(o.lat, o.lon)) continue;
-      items.push({
-        id: `outage:${o.id}`,
-        layerKey: 'outages',
-        category: 'Internet Outage',
-        icon: '📡',
-        title: o.title,
-        subtitle: `${o.country}${o.region ? ` · ${o.region}` : ''} · ${o.severity}`,
-        lat: o.lat,
-        lon: o.lon,
-        zoom: 5.5,
-        popupType: 'outage',
-        popupData: o,
-        keywords: `${o.country} ${o.region || ''} ${o.cause || ''} ${o.description || ''}`,
-      });
-    }
-
-    for (const ct of this.cyberThreats) {
-      if (!isValidCoord(ct.lat, ct.lon)) continue;
-      items.push({
-        id: `cyber:${ct.id}`,
-        layerKey: 'cyberThreats',
-        category: 'Cyber Threat',
-        icon: '🛡',
-        title: ct.indicator,
-        subtitle: `${ct.type}${ct.malwareFamily ? ` · ${ct.malwareFamily}` : ''}${ct.country ? ` · ${ct.country}` : ''}`,
-        lat: ct.lat,
-        lon: ct.lon,
-        zoom: 5.8,
-        popupType: 'cyberThreat',
-        popupData: ct,
-        keywords: `${ct.type} ${ct.malwareFamily || ''} ${ct.country || ''} ${ct.source} ${ct.tags?.join(' ') || ''}`,
-      });
-    }
-
-    for (const bgp of this.bgpAnomalies) {
-      if (!isValidCoord(bgp.lat, bgp.lon)) continue;
-      items.push({
-        id: `bgp:${bgp.id}`,
-        layerKey: 'bgpAnomalies',
-        category: 'BGP Anomaly',
-        icon: '🔀',
-        title: `AS${bgp.originAsn} ${bgp.originOrg || bgp.type.toUpperCase()}`,
-        subtitle: `${bgp.type} · ${bgp.originCountry || bgp.countryCode || ''} · ${bgp.prefixes.slice(0, 2).join(', ')}`,
-        lat: bgp.lat,
-        lon: bgp.lon,
-        zoom: 5.5,
-        popupType: 'bgpAnomaly',
-        popupData: bgp,
-        keywords: `as${bgp.originAsn} ${bgp.originOrg || ''} ${bgp.originCountry || ''} ${bgp.prefixes.join(' ')} ${bgp.description || ''}`,
-      });
-    }
-
-    for (const pr of this.protests) {
-      if (!isValidCoord(pr.lat, pr.lon)) continue;
-      items.push({
-        id: `protest:${pr.id}`,
-        layerKey: 'protests',
-        category: 'Protest / Unrest',
-        icon: '📢',
-        title: pr.title,
-        subtitle: `${pr.city ? `${pr.city}, ` : ''}${pr.country} · ${pr.eventType}`,
-        lat: pr.lat,
-        lon: pr.lon,
-        zoom: 6.0,
-        popupType: 'protest',
-        popupData: pr,
-        keywords: `${pr.city || ''} ${pr.country} ${pr.eventType} ${pr.summary || ''} ${pr.actors?.join(' ') || ''}`,
-      });
-    }
-
-    for (const hc of this.humanConflictEvents) {
-      const lat = Number(hc.lat);
-      const lon = Number(hc.lon);
-      if (!isValidCoord(lat, lon)) continue;
-      items.push({
-        id: `hconflict:${hc.id}`,
-        layerKey: 'humanConflict',
-        category: 'Armed Conflict',
-        icon: '💥',
-        title: hc.title,
-        subtitle: `${hc.location ? `${hc.location}, ` : ''}${hc.country} · ${hc.category}`,
-        lat,
-        lon,
-        zoom: 6.0,
-        popupType: 'humanConflict',
-        popupData: hc,
-        keywords: `${hc.country} ${hc.location || ''} ${hc.category} ${hc.actors?.join(' ') || ''} ${hc.notes || ''}`,
-      });
-    }
-
-    for (const u of this.ucdpEvents) {
-      if (!isValidCoord(u.latitude, u.longitude)) continue;
-      items.push({
-        id: `ucdp:${u.id}`,
-        layerKey: 'ucdpEvents',
-        category: 'UCDP Event',
-        icon: '⚔',
-        title: `${u.side_a} vs ${u.side_b}`,
-        subtitle: `${u.country} · ${u.type_of_violence} · ${u.date_start}`,
-        lat: u.latitude,
-        lon: u.longitude,
-        zoom: 6.0,
-        keywords: `${u.country} ${u.side_a} ${u.side_b} ${u.type_of_violence}`,
-      });
-    }
-
-    for (const rad of this.radiationData) {
-      if (!isValidCoord(rad.lat, rad.lon)) continue;
-      items.push({
-        id: `rad:${rad.id}`,
-        layerKey: 'radiation',
-        category: 'Radiation Station',
-        icon: '☢',
-        title: rad.name,
-        subtitle: `${rad.cpm} ${rad.unit} (${rad.status}) · ${rad.country}`,
-        lat: rad.lat,
-        lon: rad.lon,
-        zoom: 6.2,
-        popupType: 'radiation',
-        popupData: rad,
-        keywords: `${rad.city} ${rad.state || ''} ${rad.country} ${rad.source} ${rad.status}`,
-      });
-    }
-
-    for (const ob of this.outbreaksData) {
-      if (!isValidCoord(ob.lat, ob.lon)) continue;
-      items.push({
-        id: `outbreak:${ob.id}`,
-        layerKey: 'outbreaks',
-        category: 'Disease Outbreak',
-        icon: '🦠',
-        title: ob.title,
-        subtitle: `${ob.disease} · ${ob.country} · ${ob.source}`,
-        lat: ob.lat,
-        lon: ob.lon,
-        zoom: 5.6,
-        popupType: 'outbreak',
-        popupData: ob,
-        keywords: `${ob.disease} ${ob.country} ${ob.location} ${ob.source} ${ob.summary || ''}`,
-      });
-    }
-
-    for (const delay of this.flightDelays) {
-      if (!isValidCoord(delay.lat, delay.lon)) continue;
-      items.push({
-        id: `delay:${delay.id}`,
-        layerKey: 'flights',
-        category: 'Flight Delay',
-        icon: '🛫',
-        title: `${delay.iata} — ${delay.name}`,
-        subtitle: `${delay.severity} (${delay.avgDelayMinutes}m)${delay.reason ? ` · ${delay.reason}` : ''}`,
-        lat: delay.lat,
-        lon: delay.lon,
-        zoom: 6.5,
-        popupType: 'flight',
-        popupData: delay,
-        keywords: `${delay.iata} ${delay.icao} ${delay.city} ${delay.country} ${delay.reason || ''}`,
-      });
-    }
-
-    for (const notam of filterActiveNotams(this.notams)) {
-      if (!isValidCoord(notam.lat, notam.lon)) continue;
-      items.push({
-        id: `notam:${notam.id}`,
-        layerKey: 'flights',
-        category: 'Airspace NOTAM',
-        icon: '🚫',
-        title: `${notam.notamNumber} — ${notam.name}`,
-        subtitle: `${notam.typeLabel} · ${notam.locationName}`,
-        lat: notam.lat,
-        lon: notam.lon,
-        zoom: 6.2,
-        popupType: 'notam',
-        popupData: notam,
-        keywords: `${notam.notamNumber} ${notam.typeLabel} ${notam.locationName} ${notam.reason}`,
-      });
-    }
-
-    for (const ais of this.aisDisruptions) {
-      if (!isValidCoord(ais.lat, ais.lon)) continue;
-      items.push({
-        id: `ais:${ais.id}`,
-        layerKey: 'ais',
-        category: 'AIS Disruption',
-        icon: '🚢',
-        title: ais.name,
-        subtitle: `${ais.severity} · ${ais.region || ais.type}`,
-        lat: ais.lat,
-        lon: ais.lon,
-        zoom: 5.8,
-        popupType: 'ais',
-        popupData: ais,
-        keywords: `${ais.region || ''} ${ais.type} ${ais.description}`,
-      });
-    }
-
-    for (const ship of this.repairShips) {
-      if (!isValidCoord(ship.lat, ship.lon)) continue;
-      items.push({
-        id: `repair:${ship.id}`,
-        layerKey: 'cables',
-        category: 'Cable Repair Ship',
-        icon: '🚢',
-        title: ship.name,
-        subtitle: `${ship.status}${ship.operator ? ` · ${ship.operator}` : ''}`,
-        lat: ship.lat,
-        lon: ship.lon,
-        zoom: 5.8,
-        popupType: 'repair-ship',
-        popupData: ship,
-        keywords: `${ship.operator || ''} ${ship.cableId} ${ship.note || ''}`,
-      });
-    }
-
-    for (const adv of this.cableAdvisories) {
-      if (!isValidCoord(adv.lat, adv.lon)) continue;
-      items.push({
-        id: `cableadv:${adv.id}`,
-        layerKey: 'cables',
-        category: 'Cable Advisory',
-        icon: '⚠',
-        title: adv.title,
-        subtitle: `${adv.severity} · ${adv.impact}`,
-        lat: adv.lat,
-        lon: adv.lon,
-        zoom: 5.5,
-        popupType: 'cable-advisory',
-        popupData: adv,
-        keywords: `${adv.cableId} ${adv.description} ${adv.impact}`,
-      });
-    }
-
-    for (const st of this.aqiData) {
-      if (!isValidCoord(st.lat, st.lon)) continue;
-      items.push({
-        id: `aqi:${st.uid}`,
-        layerKey: 'aqi',
-        category: 'Air Quality',
-        icon: '🌫',
-        title: st.station.name,
-        subtitle: `AQI ${st.aqi}`,
-        lat: st.lat,
-        lon: st.lon,
-        zoom: 6.5,
-        popupType: 'aqiStation',
-        popupData: st,
-        keywords: `aqi air quality ${st.station.name}`,
-      });
-    }
-
-    for (const cl of this.climateAnomalies) {
-      if (!isValidCoord(cl.lat, cl.lon)) continue;
-      items.push({
-        id: `climate:${cl.zone}`,
-        layerKey: 'climate',
-        category: 'Climate Anomaly',
-        icon: '🌡',
-        title: cl.zone,
-        subtitle: `${cl.type} (${cl.severity}) · ${cl.period}`,
-        lat: cl.lat,
-        lon: cl.lon,
-        zoom: 5.2,
-        popupType: 'climate',
-        popupData: cl,
-        keywords: `${cl.zone} ${cl.type} ${cl.severity}`,
-      });
-    }
-
-    for (const df of this.displacementFlows) {
-      if (!isFiniteNum(df.originLat) || !isFiniteNum(df.originLon)) continue;
-      items.push({
-        id: `disp:${df.originCode}-${df.asylumCode}`,
-        layerKey: 'displacement',
-        category: 'Displacement Flow',
-        icon: '🚶',
-        title: `${df.originName} → ${df.asylumName}`,
-        subtitle: `${df.refugees.toLocaleString()} displaced`,
-        lat: df.originLat,
-        lon: df.originLon,
-        zoom: 4.8,
-        keywords: `${df.originName} ${df.asylumName} ${df.originCode} ${df.asylumCode}`,
-      });
-    }
-
-    for (let i = 0; i < this.firmsFireData.length && i < 200; i++) {
-      const f = this.firmsFireData[i]!;
-      if (!isValidCoord(f.lat, f.lon)) continue;
-      items.push({
-        id: `fire:${i}:${f.region}`,
-        layerKey: 'fires',
-        category: 'Satellite Fire',
-        icon: '🔥',
-        title: `${f.region} Thermal Anomaly`,
-        subtitle: `FRP ${Math.round(f.frp)} MW · ${f.acq_date}`,
-        lat: f.lat,
-        lon: f.lon,
-        zoom: 6.2,
-        keywords: `${f.region} fire wildfire thermal firms ${f.acq_date}`,
-      });
-    }
-
-    for (let i = 0; i < this.newsLocations.length; i++) {
-      const nl = this.newsLocations[i]!;
-      if (!isValidCoord(nl.lat, nl.lon)) continue;
-      items.push({
-        id: `newsloc:${i}:${nl.lat.toFixed(2)},${nl.lon.toFixed(2)}`,
-        layerKey: 'hotspots',
-        category: 'Map News Event',
-        icon: '📰',
-        title: nl.title,
-        subtitle: `Geo-tagged news · ${nl.threatLevel}`,
-        lat: nl.lat,
-        lon: nl.lon,
-        zoom: 5.5,
-        keywords: `${nl.title} ${nl.threatLevel} ${nl.items?.map((n) => `${n.title} ${n.source}`).join(' ') || ''}`,
-      });
-    }
-
-    return items;
-  }
-
-  public setOnSearchIsolationClear(cb: () => void): void {
-    this.onSearchIsolationClear = cb;
-  }
-
-  public hasSearchIsolation(): boolean {
-    return this.searchIsolation !== null;
-  }
-
-  private createIsolatedLayersMask(keepLayer?: keyof MapLayers): MapLayers {
-    const next = { ...this.state.layers };
-    for (const k of Object.keys(next) as (keyof MapLayers)[]) {
-      next[k] = k === 'dayNight' ? Boolean(this.state.layers.dayNight) : false;
-    }
-    if (keepLayer) {
-      next[keepLayer] = true;
-    }
-    return next;
-  }
-
-  private renderIsolationBanner(label: string, badge: string): void {
-    if (!this.isolationBannerEl) {
-      const el = document.createElement('div');
-      el.className = 'map-isolation-banner';
-      el.id = 'mapIsolationBanner';
-      this.container.appendChild(el);
-      this.isolationBannerEl = el;
-    }
-    this.isolationBannerEl.innerHTML = `
-      <span class="map-isolation-dot" aria-hidden="true"></span>
-      <span class="map-isolation-badge">${escapeHtml(badge)}</span>
-      <span class="map-isolation-label">${escapeHtml(label)}</span>
-      <button type="button" class="map-isolation-clear-btn" title="Restore all map layers &amp; items">Restore &times;</button>
-    `;
-    const clearBtn = this.isolationBannerEl.querySelector('.map-isolation-clear-btn');
-    clearBtn?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.clearSearchIsolation();
-      this.onSearchIsolationClear?.();
-    });
-  }
-
-  private removeIsolationBanner(): void {
-    if (this.isolationBannerEl) {
-      this.isolationBannerEl.remove();
-      this.isolationBannerEl = null;
-    }
-  }
-
-  public isolateSearchItem(item: MapSearchableItem): void {
-    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
-    const wasEnabled = Boolean(this.state.layers[item.layerKey]);
-
-    this.searchIsolation = {
-      mode: 'item',
-      label: item.title,
-      items: [item],
-      savedLayers,
-    };
-
-    this.clearCountryHighlight();
-    const isolatedLayers = this.createIsolatedLayersMask(item.layerKey);
-    this.setLayers(isolatedLayers);
-    if (!wasEnabled) {
-      this.onLayerChange?.(item.layerKey, true, 'programmatic');
-    }
-
-    const minLayerZoom = LAYER_ZOOM_THRESHOLDS[item.layerKey]?.minZoom ?? 3;
-    const targetZoom = Math.max(item.zoom ?? 5.8, minLayerZoom + 1.2);
-    this.setCenter(item.lat, item.lon, targetZoom);
-    this.renderIsolationBanner(item.title, item.category);
-    this.render();
-
-    if (this.isolationPopupTimer) {
-      clearTimeout(this.isolationPopupTimer);
-      this.isolationPopupTimer = null;
-    }
-    if (item.popupType && item.popupData) {
-      this.isolationPopupTimer = setTimeout(() => {
-        this.isolationPopupTimer = null;
-        if (!this.maplibreMap || this.searchIsolation?.items[0]?.id !== item.id) return;
-        const pos = this.projectToScreen(item.lat, item.lon) || this.getContainerCenter();
-        this.popup.show({
-          type: item.popupType!,
-          data: item.popupData as any,
-          ...(item.popupType === 'hotspot' ? { relatedNews: this.getRelatedNews(item.popupData as Hotspot) } : {}),
-          x: pos.x,
-          y: pos.y,
-        });
-      }, 650);
-    }
-  }
-
-  public isolateSearchMatches(label: string, items: MapSearchableItem[]): void {
-    if (items.length === 0) return;
-    if (items.length === 1) {
-      this.isolateSearchItem(items[0]!);
-      return;
-    }
-
-    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
-    this.searchIsolation = {
-      mode: 'items',
-      label,
-      items: items.slice(0, 150),
-      savedLayers,
-    };
-
-    this.clearCountryHighlight();
-    this.popup.hide();
-    // Hide unrelated clutter layers so ONLY the isolated search matches stand out cleanly
-    this.setLayers(this.createIsolatedLayersMask());
-    this.renderIsolationBanner(`"${label}" (${items.length} matches)`, 'ISOLATED');
-    this.render();
-
-    if (this.maplibreMap) {
-      let minLon = Infinity;
-      let maxLon = -Infinity;
-      let minLat = Infinity;
-      let maxLat = -Infinity;
-      for (const item of items) {
-        if (item.lon < minLon) minLon = item.lon;
-        if (item.lon > maxLon) maxLon = item.lon;
-        if (item.lat < minLat) minLat = item.lat;
-        if (item.lat > maxLat) maxLat = item.lat;
-      }
-      if (Number.isFinite(minLon) && Number.isFinite(minLat)) {
-        if (Math.abs(maxLon - minLon) < 0.5 && Math.abs(maxLat - minLat) < 0.5) {
-          this.setCenter((minLat + maxLat) / 2, (minLon + maxLon) / 2, 5.5);
-        } else {
-          try {
-            this.maplibreMap.fitBounds(
-              [[minLon, minLat], [maxLon, maxLat]],
-              { padding: 64, maxZoom: 6.5, duration: 850 },
-            );
-          } catch {
-            this.setCenter((minLat + maxLat) / 2, (minLon + maxLon) / 2, 3.2);
-          }
-        }
-      }
-    }
-  }
-
-  public isolateLayer(layerKey: keyof MapLayers, label: string): void {
-    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
-    const wasEnabled = Boolean(this.state.layers[layerKey]);
-
-    this.searchIsolation = {
-      mode: 'layer',
-      label,
-      items: [],
-      savedLayers,
-    };
-
-    this.clearCountryHighlight();
-    this.popup.hide();
-    const isolatedLayers = this.createIsolatedLayersMask(layerKey);
-    this.setLayers(isolatedLayers);
-    if (!wasEnabled) {
-      this.onLayerChange?.(layerKey, true, 'user');
-    }
-    this.renderIsolationBanner(label, 'LAYER');
-    this.render();
-  }
-
-  public isolateLocation(target: MapLocationTarget): void {
-    const savedLayers = this.searchIsolation ? this.searchIsolation.savedLayers : { ...this.state.layers };
-    const pinItem: MapSearchableItem = {
-      id: `location:${target.countryCode || `${target.lat.toFixed(3)},${target.lon.toFixed(3)}`}`,
-      layerKey: 'hotspots',
-      category: target.countryCode ? 'Country' : 'Location',
-      icon: '📍',
-      title: target.label,
-      subtitle: `${target.lat.toFixed(2)}°, ${target.lon.toFixed(2)}°`,
-      lat: target.lat,
-      lon: target.lon,
-      zoom: target.zoom ?? 5,
-    };
-
-    this.searchIsolation = {
-      mode: 'location',
-      label: target.label,
-      items: [pinItem],
-      countryCode: target.countryCode,
-      savedLayers,
-    };
-
-    this.popup.hide();
-    if (target.countryCode) {
-      this.highlightCountry(target.countryCode);
-    } else {
-      this.clearCountryHighlight();
-    }
-
-    if (this.maplibreMap && target.bbox) {
-      const [minLon, minLat, maxLon, maxLat] = target.bbox;
-      try {
-        this.maplibreMap.fitBounds(
-          [[minLon, minLat], [maxLon, maxLat]],
-          { padding: 56, maxZoom: 6.5, duration: 850 },
-        );
-      } catch {
-        this.setCenter(target.lat, target.lon, target.zoom ?? 4.8);
-      }
-    } else {
-      this.setCenter(target.lat, target.lon, target.zoom ?? 5.2);
-    }
-
-    this.renderIsolationBanner(target.label, target.countryCode ? 'COUNTRY' : 'LOCATION');
-    this.render();
-  }
-
-  public clearSearchIsolation(): void {
-    if (this.isolationPopupTimer) {
-      clearTimeout(this.isolationPopupTimer);
-      this.isolationPopupTimer = null;
-    }
-    if (!this.searchIsolation) return;
-    const { savedLayers, countryCode } = this.searchIsolation;
-    this.searchIsolation = null;
-    this.removeIsolationBanner();
-    if (countryCode) {
-      this.clearCountryHighlight();
-    }
-    this.popup.hide();
-    this.setLayers({ ...savedLayers });
-    this.render();
-  }
-
-  public destroy(): void {
-    if (this.isolationPopupTimer) {
-      clearTimeout(this.isolationPopupTimer);
-      this.isolationPopupTimer = null;
-    }
-    this.removeIsolationBanner();
-    this.searchIsolation = null;
-    if (this.moveTimeoutId) {
-      clearTimeout(this.moveTimeoutId);
-      this.moveTimeoutId = null;
-    }
-    if (this.aqiFetchTimer) {
-      clearTimeout(this.aqiFetchTimer);
-      this.aqiFetchTimer = null;
-    }
-
-    this.stopPulseAnimation();
-    this.stopDayNightTimer();
-    this.stopAlertStatusRefreshLoop();
-
-    if (this.resizeObserver) {
-      this.resizeObserver.disconnect();
-      this.resizeObserver = null;
-    }
-
-    if (this.scaleOutsideClickHandler) {
-      document.removeEventListener('mousedown', this.scaleOutsideClickHandler);
-      this.scaleOutsideClickHandler = null;
-    }
-    if (this.scaleKeydownHandler) {
-      document.removeEventListener('keydown', this.scaleKeydownHandler);
-      this.scaleKeydownHandler = null;
-    }
-    if (this.mapStyleChangeHandler) {
-      window.removeEventListener('map-style-changed', this.mapStyleChangeHandler);
-      this.mapStyleChangeHandler = null;
-    }
-    if (this.pendingStyleLoadHandler && this.maplibreMap) {
-      this.maplibreMap.off('style.load', this.pendingStyleLoadHandler);
-      this.pendingStyleLoadHandler = null;
-    }
-
-    this.layerCache.clear();
-
-    this.deckOverlay?.finalize();
-    this.deckOverlay = null;
-    this.maplibreMap?.remove();
-    this.maplibreMap = null;
-
-    this.closeLegend();
-    this.legendElement = null;
-    this.waterTempLegend = null;
-    this.container.innerHTML = '';
-  }
-}
+... [truncated for diff preview]

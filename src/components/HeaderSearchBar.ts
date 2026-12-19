@@ -665,13 +665,13 @@ export class HeaderSearchBar {
     const tabsHtml = `
       <div class="header-search-tabs" role="tablist">
         ${(['all', 'map', 'locations', 'news'] as SearchScope[]).map((scope) => {
-          const labels: Record<SearchScope, string> = {
-            all: 'All',
-            map: 'Map & Layers',
-            locations: 'Locations',
-            news: 'News',
-          };
-          return `
+      const labels: Record<SearchScope, string> = {
+        all: 'All',
+        map: 'Map & Layers',
+        locations: 'Locations',
+        news: 'News',
+      };
+      return `
             <button
               type="button"
               class="header-search-tab ${this.activeScope === scope ? 'active' : ''}"
@@ -683,7 +683,7 @@ export class HeaderSearchBar {
               <span class="header-search-tab-count">${this.scopeCounts[scope]}</span>
             </button>
           `;
-        }).join('')}
+    }).join('')}
       </div>
     `;
 
@@ -691,8 +691,8 @@ export class HeaderSearchBar {
       <div class="header-search-status-bar">
         <span class="header-search-status-text">
           ${this.newsFilterSummary.matched > 0
-            ? `News filtered: <strong>${this.newsFilterSummary.matched}</strong> in <strong>${this.newsFilterSummary.panels}</strong> panel${this.newsFilterSummary.panels === 1 ? '' : 's'}`
-            : 'News panels filtered (0 matches)'}
+        ? `News filtered: <strong>${this.newsFilterSummary.matched}</strong> in <strong>${this.newsFilterSummary.panels}</strong> panel${this.newsFilterSummary.panels === 1 ? '' : 's'}`
+        : 'News panels filtered (0 matches)'}
         </span>
         <div class="header-search-status-actions">
           ${this.currentMatchedMapItems.length > 0 ? `
