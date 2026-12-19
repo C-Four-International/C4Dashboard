@@ -1,6 +1,7 @@
 import { Panel } from './Panel';
 import type { GeoHubActivity } from '@/services/geo-activity';
 import { escapeHtml, sanitizeUrl } from '@/utils/sanitize';
+import { renderCountryFlagHtml } from '@/utils/country-flag';
 import { t } from '@/services/i18n';
 import { getCSSColor } from '@/utils';
 
@@ -85,7 +86,7 @@ export class GeoHubsPanel extends Panel {
           <div class="hub-info">
             <div class="hub-header">
               <span class="hub-name">${escapeHtml(hub.name)}</span>
-              <span class="hub-flag">${this.getFlag(hub.country)}</span>
+              <span class="hub-flag">${renderCountryFlagHtml(this.getFlag(hub.country), { size: 'sm', alt: hub.country, fallback: '🌐' })}</span>
               ${breakingTag}
             </div>
             <div class="hub-meta">

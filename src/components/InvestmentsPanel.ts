@@ -8,6 +8,7 @@ import type {
   GulfInvestmentStatus,
 } from '@/types';
 import { escapeHtml } from '@/utils/sanitize';
+import { renderCountryFlagHtml } from '@/utils/country-flag';
 import { t } from '@/services/i18n';
 
 interface InvestmentFilters {
@@ -123,7 +124,7 @@ export class InvestmentsPanel extends Panel {
       return `
         <tr class="fdi-row" data-id="${escapeHtml(inv.id)}" style="cursor:pointer">
           <td class="fdi-asset">
-            <span class="fdi-flag">${flag}</span>
+            <span class="fdi-flag">${renderCountryFlagHtml(flag, { size: 'sm', alt: inv.investingCountry, fallback: '' })}</span>
             <strong>${escapeHtml(inv.assetName)}</strong>
             <div class="fdi-entity-sub">${escapeHtml(inv.investingEntity)}</div>
           </td>

@@ -2,6 +2,7 @@ import { Panel } from './Panel';
 import { t } from '@/services/i18n';
 import type { TechHubActivity } from '@/services/tech-activity';
 import { escapeHtml, sanitizeUrl } from '@/utils/sanitize';
+import { renderCountryFlagHtml } from '@/utils/country-flag';
 import { getCSSColor } from '@/utils';
 
 const COUNTRY_FLAGS: Record<string, string> = {
@@ -108,7 +109,7 @@ export class TechHubsPanel extends Panel {
           <div class="hub-info">
             <div class="hub-header">
               <span class="hub-name">${escapeHtml(hub.city)}</span>
-              <span class="hub-flag">${this.getFlag(hub.country)}</span>
+              <span class="hub-flag">${renderCountryFlagHtml(this.getFlag(hub.country), { size: 'sm', alt: hub.country, fallback: '🌐' })}</span>
               ${breakingTag}
             </div>
             <div class="hub-meta">

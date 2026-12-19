@@ -1,4 +1,5 @@
 import { escapeHtml, sanitizeUrl, cleanArticleUrl } from '@/utils/sanitize';
+import { renderCountryFlagHtml } from '@/utils/country-flag';
 import { t } from '@/services/i18n';
 import { getCSSColor } from '@/utils';
 // import type { CountryScore } from '@/services/country-instability';
@@ -83,18 +84,6 @@ export class CountryBriefPage {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.overlay.classList.contains('active')) this.hide();
     });
-  }
-
-  private countryFlag(code: string): string {
-    try {
-      return code
-        .toUpperCase()
-        .split('')
-        .map((c) => String.fromCodePoint(0x1f1e6 + c.charCodeAt(0) - 65))
-        .join('');
-    } catch {
-      return '🌍';
-    }
   }
 
   /*
@@ -222,8 +211,9 @@ export class CountryBriefPage {
     this.currentCode = code;
     this.currentName = country;
     this.currentHeadlineCount = 0;
-    const flag = this.countryFlag(code);
-    const flagSpan = code === 'XC' ? '' : `<span class="cb-flag">${flag}</span>`;
+    const flagSpan = code === 'XC'
+      ? ''
+      : renderCountryFlagHtml(code, { size: 'lg', className: 'cb-flag', alt: `${country} flag`, fallback: '' });
 
     const tierBadge = !signals.isTier1
       ? `<span class="cb-tier-badge">${t('modals.countryBrief.limitedCoverage')}</span>`

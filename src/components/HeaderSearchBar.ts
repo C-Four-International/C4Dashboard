@@ -5,7 +5,7 @@ import type { MapLayerDefinition, MapLocationTarget, MapSearchableItem } from '@
 import type { SearchableNewsEntry } from '@/components/NewsPanel';
 import { CURATED_COUNTRIES, TIER1_COUNTRIES } from '@/config/countries';
 import { getAllCountryCodes, getCountryBbox, getCountryNameByCode } from '@/services/country-geometry';
-import { CountryIntelManager } from '@/app/country-intel';
+import { renderCountryFlagHtml } from '@/utils/country-flag';
 import { escapeHtml, sanitizeUrl } from '@/utils/sanitize';
 import { trackCountrySelected, trackSearchResultSelected, trackSearchUsed } from '@/services/analytics';
 
@@ -420,11 +420,9 @@ export class HeaderSearchBar {
       if (!bbox) continue;
       const centerLon = (bbox[0] + bbox[2]) / 2;
       const centerLat = (bbox[1] + bbox[3]) / 2;
-      const flag = CountryIntelManager.toFlagEmoji(code);
-
       locations.push({
         id: `country:${code}`,
-        label: `${flag} ${name}`,
+        label: name,
         subtitle: `Country (${code}) · Isolate & highlight border`,
         icon: '🏳',
         lat: centerLat,
@@ -730,14 +728,17 @@ export class HeaderSearchBar {
         const selectedCls = idx === this.selectedIndex ? ' selected' : '';
         if (entry.kind === 'location') {
           const loc = entry.location;
+          const iconHtml = loc.countryCode
+            ? renderCountryFlagHtml(loc.countryCode, { size: 'sm', alt: loc.label, fallback: loc.icon })
+            : escapeHtml(loc.icon);
           return `
             <div class="header-search-item${selectedCls}" data-result-idx="${idx}" role="option" aria-selected="${idx === this.selectedIndex}">
-              <span class="header-search-item-icon">${escapeHtml(loc.icon)}</span>
+              <span class="header-search-item-icon">${iconHtml}</span>
               <div class="header-search-item-body">
                 <div class="header-search-item-title">${this.highlightMatch(loc.label, this.currentQuery)}</div>
                 <div class="header-search-item-sub">${this.highlightMatch(loc.subtitle, this.currentQuery)}</div>
               </div>
-              ${loc.countryCode ? `<button type="button" class="header-search-mini-btn" data-brief-code="${escapeHtml(loc.countryCode)}" data-brief-name="${escapeHtml(loc.label.replace(/^[^\w]+/, '').trim())}" title="Open Country Intelligence Brief">Brief</button>` : ''}
+              ${loc.countryCode ? `<button type="button" class="header-search-mini-btn" data-brief-code="${escapeHtml(loc.countryCode)}" data-brief-name="${escapeHtml(loc.label)}" title="Open Country Intelligence Brief">Brief</button>` : ''}
               <span class="header-search-item-badge badge-location">${loc.countryCode ? 'Country' : 'Location'}</span>
             </div>
           `;

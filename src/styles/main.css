@@ -19185,6 +19185,60 @@ body.has-critical-banner .panels-grid {
   font-family: "Twemoji Mozilla", "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", emoji;
 }
 
+/* Cross-platform country flag rendering (Windows Segoe UI Emoji omits flag glyphs) */
+.country-flag-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.country-flag-icon--sm {
+  width: 18px;
+  height: 13px;
+}
+
+.country-flag-icon--md {
+  width: 28px;
+  height: 20px;
+}
+
+.country-flag-icon--lg {
+  width: 34px;
+  height: 24px;
+}
+
+.country-flag-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.country-flag-code-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--overlay-light);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.country-flag-icon--lg .country-flag-code-fallback {
+  font-size: 11px;
+}
+
 .cb-country-name {
   font-size: 18px;
   font-weight: 700;
@@ -19678,6 +19732,11 @@ body.has-critical-banner .panels-grid {
 
   .cb-flag {
     font-size: 22px;
+  }
+
+  .cb-flag.country-flag-icon--lg {
+    width: 28px;
+    height: 20px;
   }
 }
 

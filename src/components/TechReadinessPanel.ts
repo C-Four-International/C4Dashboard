@@ -2,6 +2,7 @@ import { Panel } from './Panel';
 import { t } from '@/services/i18n';
 import { getTechReadinessRankings, type TechReadinessScore } from '@/services/economic';
 import { escapeHtml } from '@/utils/sanitize';
+import { renderCountryFlagHtml } from '@/utils/country-flag';
 
 const COUNTRY_FLAGS: Record<string, string> = {
   'USA': '🇺🇸', 'CHN': '🇨🇳', 'JPN': '🇯🇵', 'DEU': '🇩🇪', 'KOR': '🇰🇷',
@@ -121,7 +122,7 @@ export class TechReadinessPanel extends Panel {
       return `
             <div class="readiness-item ${scoreClass}" data-country="${escapeHtml(country.country)}">
               <div class="readiness-rank">#${country.rank}</div>
-              <div class="readiness-flag">${this.getFlag(country.country)}</div>
+              <div class="readiness-flag">${renderCountryFlagHtml(this.getFlag(country.country), { size: 'sm', alt: country.countryName, fallback: '🌐' })}</div>
               <div class="readiness-info">
                 <div class="readiness-name">${escapeHtml(country.countryName)}</div>
                 <div class="readiness-components">

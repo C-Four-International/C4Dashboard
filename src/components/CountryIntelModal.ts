@@ -2,6 +2,7 @@
  * CountryIntelModal - Shows AI-generated intelligence brief when user clicks a country
  */
 import { escapeHtml } from '@/utils/sanitize';
+import { renderCountryFlagHtml } from '@/utils/country-flag';
 import { t } from '@/services/i18n';
 // import { getCSSColor } from '@/utils';
 // import type { CountryScore } from '@/services/country-instability';
@@ -68,18 +69,6 @@ export class CountryIntelModal {
     });
   }
 
-  private countryFlag(code: string): string {
-    try {
-      return code
-        .toUpperCase()
-        .split('')
-        .map((c) => String.fromCodePoint(0x1f1e6 + c.charCodeAt(0) - 65))
-        .join('');
-    } catch {
-      return '🌍';
-    }
-  }
-
   /*
   private levelBadge(level: string): string {
     const varMap: Record<string, string> = {
@@ -127,8 +116,9 @@ export class CountryIntelModal {
 
   public show(country: string, code: string, _score: any | null, signals?: ActiveSignals): void {
     this.currentCode = code;
-    const flag = this.countryFlag(code);
-    const flagSpan = code === 'XC' ? '' : `<span class="country-flag">${flag}</span>`;
+    const flagSpan = code === 'XC'
+      ? ''
+      : renderCountryFlagHtml(code, { size: 'md', className: 'country-flag', alt: `${country} flag`, fallback: '' });
     let html = '';
     this.overlay.classList.add('active');
 
