@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * AIS WebSocket Relay Server
- * Proxies aisstream.io data to browsers via WebSocket
+ * Proxies openwaters.io data to browsers via WebSocket
  *
  * Deploy on Railway with:
- *   AISSTREAM_API_KEY=your_key
+ *   OPENWATERS_API_KEY=your_key
  *
  * Local: node scripts/ais-relay.cjs
  */
@@ -51,16 +51,39 @@ try {
   }
 } catch {}
 
-const AISSTREAM_URL = 'wss://stream.aisstream.io/v0/stream';
-const API_KEY = process.env.AISSTREAM_API_KEY || process.env.VITE_AISSTREAM_API_KEY;
+const OPENWATERS_URL = process.env.OPENWATERS_URL || 'wss://ais.openwaters.io/v0/stream';
+const API_KEY = process.env.OPENWATERS_API_KEY || process.env.VITE_OPENWATERS_API_KEY || process.env.AISSTREAM_API_KEY || process.env.VITE_AISSTREAM_API_KEY;
 const GDELT_API_KEY = process.env.GDELT_API_KEY || '';
 const PORT = process.env.RELAY_PORT || (process.env.PORT && process.env.PORT !== '3000' ? process.env.PORT : 3004);
 
-const DISABLE_AISSTREAM = process.env.DISABLE_AISSTREAM === 'true';
+const DISABLE_AISSTREAM = process.env.DISABLE_OPENWATERS === 'true' || process.env.DISABLE_AISSTREAM === 'true';
+
+// OpenWaters personal plan caps bounding box area at ~20° × 20° (~400 sq deg) per stream.
+// Override with OPENWATERS_BBOXES (JSON array) or set OPENWATERS_GLOBAL=true on contributor/paid tiers.
+const DEFAULT_PERSONAL_BBOXES = [
+  [[48, -6], [58, 4]],        // English Channel / North Sea / UK approaches (100 sq deg)
+  [[23, 52], [30, 62]],       // Strait of Hormuz / Persian Gulf / Gulf of Oman (70 sq deg)
+  [[21, 118], [26.5, 123.5]], // Taiwan & Taiwan Strait (~30 sq deg)
+];
+function resolveOpenWatersBoundingBoxes() {
+  if (process.env.OPENWATERS_GLOBAL === 'true') {
+    return [[[-90, -180], [90, 180]]];
+  }
+  if (process.env.OPENWATERS_BBOXES) {
+    try {
+      const parsed = JSON.parse(process.env.OPENWATERS_BBOXES);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch (e) {
+      console.warn('[Relay] Invalid OPENWATERS_BBOXES JSON, using personal-plan defaults:', e?.message || e);
+    }
+  }
+  return DEFAULT_PERSONAL_BBOXES;
+}
+const OPENWATERS_BBOXES = resolveOpenWatersBoundingBoxes();
 
 if (!API_KEY && !DISABLE_AISSTREAM) {
-  console.error('[Relay] Error: AISSTREAM_API_KEY environment variable not set');
-  console.error('[Relay] Get a free key at https://aisstream.io (or set DISABLE_AISSTREAM=true)');
+  console.error('[Relay] Error: OPENWATERS_API_KEY environment variable not set');
+  console.error('[Relay] Get a free personal key at https://openwaters.io (or set DISABLE_OPENWATERS=true)');
   process.exit(1);
 }
 
@@ -2321,7 +2344,7 @@ function connectUpstream() {
     upstreamReconnectTimer = null;
   }
 
-  // Single active connection guard: aisstream.io permits only 1 connection per API key
+  // Single active connection guard (OpenWaters personal tier allows up to 2 concurrent connections)
   if (upstreamSocket && (upstreamSocket.readyState === WebSocket.CONNECTING || upstreamSocket.readyState === WebSocket.OPEN)) {
     return;
   }
@@ -2332,8 +2355,12 @@ function connectUpstream() {
     upstreamSocket = null;
   }
 
-  console.log('[Relay] Connecting to aisstream.io...');
-  const socket = new WebSocket(AISSTREAM_URL);
+  console.log(`[Relay] Connecting to openwaters.io (${OPENWATERS_URL})...`);
+  const socket = new WebSocket(OPENWATERS_URL, {
+    headers: {
+      'User-Agent': 'WorldMonitor-Relay/1.0 (+https://openwaters.io)',
+    },
+  });
   upstreamSocket = socket;
   clearUpstreamQueue();
   upstreamPaused = false;
@@ -2385,12 +2412,12 @@ function connectUpstream() {
       try { socket.close(); } catch {}
       return;
     }
-    console.log('[Relay] Connected to aisstream.io');
+    console.log(`[Relay] Connected to openwaters.io (boxes=${OPENWATERS_BBOXES.length}, global=${process.env.OPENWATERS_GLOBAL === 'true'})`);
     upstreamFailureCount = 0;
     lastUpstreamErrorWas429 = false;
     socket.send(JSON.stringify({
       APIKey: API_KEY,
-      BoundingBoxes: [[[-90, -180], [90, 180]]],
+      BoundingBoxes: OPENWATERS_BBOXES,
       FilterMessageTypes: ['PositionReport', 'ShipStaticData'],
     }));
   });
@@ -2440,7 +2467,7 @@ function connectUpstream() {
       const finalDelay = delayMs + jitter;
       const delaySec = Math.round(finalDelay / 1000);
 
-      console.log(`[Relay] Disconnected from aisstream.io, reconnecting in ${delaySec}s...`);
+      console.log(`[Relay] Disconnected from openwaters.io, reconnecting in ${delaySec}s...`);
 
       if (upstreamReconnectTimer) clearTimeout(upstreamReconnectTimer);
       upstreamReconnectTimer = setTimeout(() => {
@@ -2454,7 +2481,7 @@ function connectUpstream() {
     const is429 = err.message && err.message.includes('429');
     if (is429) {
       lastUpstreamErrorWas429 = true;
-      console.warn('[Relay] Upstream 429 Too Many Requests: aisstream.io permits only 1 active connection per API key (or key is temporarily rate-limited). Backing off...');
+      console.warn('[Relay] Upstream 429 Too Many Requests: openwaters.io personal tier allows up to 2 concurrent connections and 50 msg/s. Backing off...');
     } else {
       console.error('[Relay] Upstream error:', err.message);
     }

@@ -54,6 +54,7 @@ const SECRET_ANALYTICS_NAMES: Record<RuntimeSecretKey, string> = {
   VITE_OPENSKY_RELAY_URL: 'opensky_relay',
   OPENSKY_CLIENT_ID: 'opensky',
   OPENSKY_CLIENT_SECRET: 'opensky_secret',
+  OPENWATERS_API_KEY: 'openwaters',
   AISSTREAM_API_KEY: 'aisstream',
   FINNHUB_API_KEY: 'finnhub',
   NASA_FIRMS_API_KEY: 'nasa_firms',

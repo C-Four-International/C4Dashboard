@@ -16,6 +16,7 @@ export type RuntimeSecretKey =
   | 'VITE_OPENSKY_RELAY_URL'
   | 'OPENSKY_CLIENT_ID'
   | 'OPENSKY_CLIENT_SECRET'
+  | 'OPENWATERS_API_KEY'
   | 'AISSTREAM_API_KEY'
   | 'FINNHUB_API_KEY'
   | 'NASA_FIRMS_API_KEY'
@@ -172,9 +173,9 @@ export const RUNTIME_FEATURES: RuntimeFeatureDefinition[] = [
   {
     id: 'aisRelay',
     name: 'AIS vessel tracking',
-    description: 'Live vessel ingestion via AISStream WebSocket.',
-    requiredSecrets: ['WS_RELAY_URL', 'AISSTREAM_API_KEY'],
-    desktopRequiredSecrets: ['AISSTREAM_API_KEY'],
+    description: 'Live vessel ingestion via OpenWaters WebSocket.',
+    requiredSecrets: ['WS_RELAY_URL', 'OPENWATERS_API_KEY'],
+    desktopRequiredSecrets: ['OPENWATERS_API_KEY'],
     fallback: 'AIS layer is disabled.',
   },
   {

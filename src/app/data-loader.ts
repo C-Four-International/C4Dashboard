@@ -1379,7 +1379,7 @@ export class DataLoaderManager implements AppModule {
         itemCount: shippingCount,
         errorMessage: !aisStatus.connected && shippingCount === 0 ? 'AIS snapshot unavailable' : undefined,
       });
-      this.ctx.statusPanel?.updateApi('AISStream', {
+      this.ctx.statusPanel?.updateApi('OpenWaters', {
         status: aisStatus.connected ? 'ok' : 'warning',
       });
       if (hasData) {
@@ -1388,7 +1388,7 @@ export class DataLoaderManager implements AppModule {
     } catch (error) {
       this.ctx.map?.setLayerReady('ais', false);
       this.ctx.statusPanel?.updateFeed('Shipping', { status: 'error', errorMessage: String(error) });
-      this.ctx.statusPanel?.updateApi('AISStream', { status: 'error' });
+      this.ctx.statusPanel?.updateApi('OpenWaters', { status: 'error' });
       dataFreshness.recordError('ais', String(error));
     }
   }

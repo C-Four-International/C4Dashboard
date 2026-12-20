@@ -34,24 +34,54 @@ let lastMessageTimestamp = 0;
 let lastError: string | undefined;
 
 /**
- * Retrieve AISStream API key from runtime configuration or environment
+ * Retrieve OpenWaters API key from runtime configuration or environment
+ * (falls back to legacy AISSTREAM_API_KEY if set).
  */
 export function getAisStreamApiKey(): string | null {
-  const key = getSecretValue('AISSTREAM_API_KEY');
+  const envKey = (import.meta as any).env?.VITE_OPENWATERS_API_KEY;
+  if (typeof envKey === 'string' && envKey.trim()) return envKey.trim();
+  const key = getSecretValue('OPENWATERS_API_KEY') || getSecretValue('AISSTREAM_API_KEY');
   if (key && key.trim()) return key.trim();
   return null;
 }
 
 /**
- * Determine the WebSocket endpoint for AISStream.
- * In Vite development, routes through /ws/aisstream proxy to eliminate browser Origin rejection.
+ * Determine the WebSocket endpoint for OpenWaters (aisstream-compatible /v0/stream).
+ * In Vite development, routes through /ws/openwaters proxy to avoid browser Origin rejection.
  */
 function getAisStreamEndpoint(): string {
+  const configured = (import.meta as any).env?.VITE_OPENWATERS_URL || (import.meta as any).env?.OPENWATERS_URL;
+  if (typeof configured === 'string' && configured.trim()) {
+    return configured.trim();
+  }
   if (typeof window !== 'undefined' && (import.meta as any).env?.DEV) {
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${wsProto}//${window.location.host}/ws/aisstream/v0/stream`;
+    return `${wsProto}//${window.location.host}/ws/openwaters/v0/stream`;
   }
-  return 'wss://stream.aisstream.io/v0/stream';
+  return 'wss://ais.openwaters.io/v0/stream';
+}
+
+// OpenWaters personal plan limits bounding box area to ~20° × 20° (~400 sq deg) per stream.
+const DEFAULT_PERSONAL_BBOXES: [[number, number], [number, number]][] = [
+  [[48, -6], [58, 4]],        // English Channel / North Sea / UK approaches (100 sq deg)
+  [[23, 52], [30, 62]],       // Strait of Hormuz / Persian Gulf / Gulf of Oman (70 sq deg)
+  [[21, 118], [26.5, 123.5]], // Taiwan & Taiwan Strait (~30 sq deg)
+];
+
+function getOpenWatersBoundingBoxes(): [[number, number], [number, number]][] {
+  if ((import.meta as any).env?.VITE_OPENWATERS_GLOBAL === 'true') {
+    return [[[-90, -180], [90, 180]]];
+  }
+  const raw = (import.meta as any).env?.VITE_OPENWATERS_BBOXES;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch {
+      // Fallback to personal-plan defaults
+    }
+  }
+  return DEFAULT_PERSONAL_BBOXES;
 }
 
 /**
@@ -68,7 +98,7 @@ function pruneMetaCache(): void {
 }
 
 /**
- * Process raw JSON message envelope from AISStream
+ * Process raw JSON message envelope from OpenWaters
  */
 function handleIncomingMessage(rawText: string): void {
   try {
@@ -154,7 +184,7 @@ function handleIncomingMessage(rawText: string): void {
 }
 
 /**
- * Connect to AISStream WebSocket API
+ * Connect to OpenWaters WebSocket API
  */
 export function connectAisStream(customApiKey?: string): boolean {
   if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
@@ -177,7 +207,7 @@ export function connectAisStream(customApiKey?: string): boolean {
     socket = new WebSocket(endpoint);
   } catch (err: any) {
     lastError = err?.message || 'WebSocket creation failed';
-    console.warn('[AISStream] Failed to initialize WebSocket connection:', err);
+    console.warn('[OpenWaters] Failed to initialize WebSocket connection:', err);
     scheduleReconnect();
     return false;
   }
@@ -186,10 +216,10 @@ export function connectAisStream(customApiKey?: string): boolean {
     reconnectAttempts = 0;
     lastError = undefined;
 
-    // Send AISStream subscription message
+    // Send OpenWaters (aisstream-compatible /v0/stream) subscription message
     const subscription = {
       APIKey: apiKey,
-      BoundingBoxes: [[[-90, -180], [90, 180]]],
+      BoundingBoxes: getOpenWatersBoundingBoxes(),
       FilterMessageTypes: [
         'PositionReport',
         'ShipStaticData',
@@ -201,7 +231,7 @@ export function connectAisStream(customApiKey?: string): boolean {
     try {
       socket?.send(JSON.stringify(subscription));
     } catch (sendErr) {
-      console.warn('[AISStream] Subscription send error:', sendErr);
+      console.warn('[OpenWaters] Subscription send error:', sendErr);
     }
   };
 
@@ -212,8 +242,8 @@ export function connectAisStream(customApiKey?: string): boolean {
   };
 
   socket.onerror = (event: Event) => {
-    lastError = 'AISStream connection error';
-    console.warn('[AISStream] WebSocket error:', event);
+    lastError = 'OpenWaters connection error';
+    console.warn('[OpenWaters] WebSocket error:', event);
   };
 
   socket.onclose = (event: CloseEvent) => {
@@ -221,8 +251,8 @@ export function connectAisStream(customApiKey?: string): boolean {
     if (isIntentionallyClosed) return;
 
     if (event.code === 4001 || event.reason?.includes('429')) {
-      lastError = 'AISStream rate limit or invalid API key';
-      console.warn('[AISStream] Disconnected (rate limited or invalid key):', event.reason || event.code);
+      lastError = 'OpenWaters rate limit or invalid API key';
+      console.warn('[OpenWaters] Disconnected (rate limited or invalid key):', event.reason || event.code);
     }
 
     scheduleReconnect();
@@ -232,7 +262,7 @@ export function connectAisStream(customApiKey?: string): boolean {
 }
 
 /**
- * Disconnect from AISStream WebSocket
+ * Disconnect from OpenWaters WebSocket
  */
 export function disconnectAisStreamSocket(): void {
   isIntentionallyClosed = true;
@@ -270,7 +300,7 @@ function scheduleReconnect(): void {
 }
 
 /**
- * Register callback for live AISStream positions
+ * Register callback for live OpenWaters positions
  */
 export function registerAisStreamListener(callback: AisStreamCallback): () => void {
   streamCallbacks.add(callback);
@@ -289,14 +319,14 @@ export function registerAisStreamListener(callback: AisStreamCallback): () => vo
 }
 
 /**
- * Check if AISStream WebSocket is currently active and open
+ * Check if OpenWaters WebSocket is currently active and open
  */
 export function isAisStreamConnected(): boolean {
   return socket !== null && socket.readyState === WebSocket.OPEN;
 }
 
 /**
- * Get current AISStream status telemetry
+ * Get current OpenWaters status telemetry
  */
 export function getAisStreamStatus(): AisStreamStatus {
   return {

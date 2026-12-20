@@ -1307,9 +1307,16 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/gdelt/, ''),
       },
-      // AISStream WebSocket proxy for live vessel tracking
+      // OpenWaters WebSocket proxy for live vessel tracking (aisstream-compatible /v0/stream)
+      '/ws/openwaters': {
+        target: 'wss://ais.openwaters.io',
+        changeOrigin: true,
+        ws: true,
+        rewrite: (path) => path.replace(/^\/ws\/openwaters/, ''),
+      },
+      // Legacy alias routed to OpenWaters
       '/ws/aisstream': {
-        target: 'wss://stream.aisstream.io',
+        target: 'wss://ais.openwaters.io',
         changeOrigin: true,
         ws: true,
         rewrite: (path) => path.replace(/^\/ws\/aisstream/, ''),
