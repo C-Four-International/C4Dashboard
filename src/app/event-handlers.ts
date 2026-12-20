@@ -768,6 +768,9 @@ export class EventHandlerManager implements AppModule {
     this.ctx.playbackControl.setTimelineSummaryProvider((windowMs, cursorMs) =>
       this.ctx.map?.getReplayTimelineSummary(windowMs, cursorMs) ?? null,
     );
+    let lastNewsFilterAt = 0;
+    let lastNewsFilterCursor = -1;
+    let lastNewsFilterWindow = -1;
     this.ctx.playbackControl.onTimelineChange((state) => {
       if (state?.active) {
         this.ctx.isPlaybackMode = true;
@@ -779,8 +782,19 @@ export class EventHandlerManager implements AppModule {
           showProjected: state.showProjected,
           isPlaying: state.isPlaying,
         });
-        this.filterNewsPanelsForReplay(state.cursorMs, state.windowMs);
+        const now = performance.now();
+        const windowChanged = state.windowMs !== lastNewsFilterWindow;
+        const jumped = lastNewsFilterCursor < 0 || Math.abs(state.cursorMs - lastNewsFilterCursor) >= 60_000;
+        if (windowChanged || (jumped && now - lastNewsFilterAt >= 500) || (!state.isPlaying && now - lastNewsFilterAt >= 120)) {
+          lastNewsFilterAt = now;
+          lastNewsFilterCursor = state.cursorMs;
+          lastNewsFilterWindow = state.windowMs;
+          this.filterNewsPanelsForReplay(state.cursorMs, state.windowMs);
+        }
       } else {
+        lastNewsFilterAt = 0;
+        lastNewsFilterCursor = -1;
+        lastNewsFilterWindow = -1;
         this.ctx.isPlaybackMode = false;
         this.ctx.map?.setReplayState(null);
         this.restoreNewsPanelsFromReplay();

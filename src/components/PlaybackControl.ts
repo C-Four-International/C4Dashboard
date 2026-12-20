@@ -23,6 +23,7 @@ const WINDOW_MS_MAP: Record<ReplayWindowKey, number> = {
 
 const SPEED_OPTIONS = [0.25, 0.5, 1, 4, 12, 36] as const;
 const SLIDER_MAX = 1000;
+const MAP_TICK_INTERVAL_MS = 33; // Cap autoplay map updates to ~30 FPS to reduce CPU/GPU churn
 const UI_REFRESH_INTERVAL_MS = 120;
 
 export class PlaybackControl {
@@ -37,6 +38,7 @@ export class PlaybackControl {
   private cursorMs = Date.now();
   private playRafId: number | null = null;
   private lastRafTs = 0;
+  private lastMapTickTs = 0;
   private lastUiRefreshTs = 0;
 
   private timestamps: number[] = [];
@@ -289,6 +291,7 @@ export class PlaybackControl {
     }
     this.isPlaying = true;
     this.lastRafTs = 0;
+    this.lastMapTickTs = 0;
     this.lastUiRefreshTs = 0;
     this.updatePlayButton();
 
@@ -296,11 +299,17 @@ export class PlaybackControl {
       if (!this.isPlaying) return;
       if (this.lastRafTs === 0) {
         this.lastRafTs = now;
+        this.lastMapTickTs = now;
+        this.playRafId = requestAnimationFrame(step);
+        return;
+      }
+      if (now - this.lastMapTickTs < MAP_TICK_INTERVAL_MS) {
         this.playRafId = requestAnimationFrame(step);
         return;
       }
       const dtSec = Math.min(0.1, Math.max(0, (now - this.lastRafTs) / 1000));
       this.lastRafTs = now;
+      this.lastMapTickTs = now;
 
       const speedMult = SPEED_OPTIONS[this.speedIndex] ?? 1;
       // At 1x: advances 15 minutes of replay time per second (full 24h in ~96s; at 0.25x in ~6.4m; at 4x in ~24s)
