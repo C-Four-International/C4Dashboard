@@ -1570,6 +1570,12 @@ canvas,
   outline: none;
 }
 
+@media (max-width: 767.98px) {
+  .header-settings-desktop-only {
+    display: none !important;
+  }
+}
+
 .search-btn kbd {
   background: var(--bg-secondary);
   padding: 2px 5px;

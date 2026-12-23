@@ -15,6 +15,10 @@ describe('Header Display & Map Settings menu', () => {
     assert.ok(layoutSrc.includes('data-theme-pref="auto"'), 'Menu should include Auto color mode');
     assert.ok(layoutSrc.includes('data-map-style="default"'), 'Menu should include Default map design');
     assert.ok(layoutSrc.includes('data-map-style="satellite"'), 'Menu should include Satellite map design');
+    assert.ok(
+      layoutSrc.includes('this.ctx.isMobile ? \'\'') && layoutSrc.includes('header-settings-desktop-only'),
+      'Map Design / Satellite toggle should be omitted on mobile viewports',
+    );
     assert.ok(layoutSrc.includes('id="headerLanguageSelect"') && layoutSrc.includes('LANGUAGES.map('), 'Menu should include a language picker populated from internal i18n LANGUAGES');
   });
 
