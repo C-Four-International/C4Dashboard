@@ -965,6 +965,7 @@ export class MapPopup {
         <div class="popup-attribution">
           Data provided by <a href="${sanitizeUrl('https://eagleintelmari.com')}" target="_blank" rel="noopener noreferrer">EAGLE Intelligence</a> under <a href="${sanitizeUrl(licenseUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(licenseName)}</a>
         </div>` : ''}
+        <div class="popup-disclaimer">${escapeHtml(t('popups.navigationDisclaimer'))}</div>
       </div>
     `;
   }
@@ -2488,6 +2489,7 @@ export class MapPopup {
         </div>
         ${flight.note ? `<p class="popup-description">${note}</p>` : ''}
         <div class="popup-attribution">${t('popups.militaryFlight.attribution')}</div>
+        <div class="popup-disclaimer">${escapeHtml(t('popups.navigationDisclaimer'))}</div>
       </div>
     `;
   }
@@ -2595,6 +2597,7 @@ export class MapPopup {
         ${vessel.isDark ? `<p class="popup-description alert">${t('popups.militaryVessel.darkDescription')}</p>` : ''}
         ${vessel.usniSource ? `<p class="popup-description" style="opacity:0.7;font-size:0.85em">${t('popups.militaryVessel.approximatePosition')}</p>` : ''}
         ${vessel.usniArticleUrl ? `<div class="popup-attribution"><a href="${escapeHtml(vessel.usniArticleUrl)}" target="_blank" rel="noopener">${t('popups.militaryVessel.usniSource')}${vessel.usniArticleDate ? ` (${new Date(vessel.usniArticleDate).toLocaleDateString()})` : ''}</a></div>` : ''}
+        <div class="popup-disclaimer">${escapeHtml(t('popups.navigationDisclaimer'))}</div>
       </div>
     `;
   }
@@ -2669,6 +2672,7 @@ export class MapPopup {
             ${moreFlights}
           </div>
         </div>
+        <div class="popup-disclaimer">${escapeHtml(t('popups.navigationDisclaimer'))}</div>
       </div>
     `;
   }
@@ -2732,6 +2736,7 @@ export class MapPopup {
             ${moreVessels}
           </div>
         </div>
+        <div class="popup-disclaimer">${escapeHtml(t('popups.navigationDisclaimer'))}</div>
       </div>
     `;
   }

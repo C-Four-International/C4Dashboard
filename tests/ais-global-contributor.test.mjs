@@ -43,4 +43,27 @@ describe('OpenWaters.io Contributor global AIS coverage & polling', () => {
     assert.ok(snapshotApiSrc.includes('const EDGE_CACHE_TTL_MS = 15 * 1000;'), 'Edge AIS snapshot cache should refresh every 15s');
     assert.ok(milVesselsSrc.includes('cacheTtlMs: 30 * 1000,'), 'Military vessel circuit breaker cache TTL should be 30s');
   });
+
+  it('displays the AIS and ADS-B non-navigation disclaimer on popups and the Military Activity layer description menu', () => {
+    const enJson = JSON.parse(readFileSync(resolve(process.cwd(), 'src/locales/en.json'), 'utf8'));
+    const popupSrc = readFileSync(resolve(process.cwd(), 'src/components/MapPopup.ts'), 'utf8');
+    const deckSrc = readFileSync(resolve(process.cwd(), 'src/components/DeckGLMap.ts'), 'utf8');
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/main.css'), 'utf8');
+
+    const expectedPhrase = 'situational awareness and research purposes only and is not certified for navigation';
+    assert.ok(enJson.popups.navigationDisclaimer.includes(expectedPhrase), 'en.json should define popups.navigationDisclaimer');
+    assert.ok(
+      enJson.components.deckgl.layerHelp.descriptions.militaryActivity.includes(expectedPhrase),
+      'Military Activity layer description should include the AIS/ADS-B navigation disclaimer',
+    );
+    assert.ok(
+      enJson.components.deckgl.layerHelp.descriptions.transportShipping.includes(expectedPhrase),
+      'Ship Traffic layer description should include the AIS/ADS-B navigation disclaimer',
+    );
+
+    const disclaimerMatches = popupSrc.match(/popups\.navigationDisclaimer/g) || [];
+    assert.ok(disclaimerMatches.length >= 5, 'All AIS and ADS-B popups (disruption, military flight, military vessel, flight cluster, vessel cluster) should render the disclaimer');
+    assert.ok(deckSrc.includes(expectedPhrase), 'DeckGLMap Military Activity legend entries should include the navigation disclaimer');
+    assert.ok(css.includes('.popup-disclaimer'), 'CSS should style .popup-disclaimer');
+  });
 });

@@ -10870,6 +10870,18 @@ a.prediction-link:hover {
   color: var(--accent);
 }
 
+.popup-disclaimer {
+  margin-top: 10px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--overlay-subtle);
+  color: var(--text-dim);
+  font-size: 9.5px;
+  line-height: 1.4;
+  font-style: italic;
+}
+
 /* ============================================
    Activity Indicators & New Item Badges
    ============================================ */

@@ -10313,7 +10313,7 @@ export class DeckGLMap {
               shape: shapes.delta('#3b82f6'),
               badge: 'Delta Arrow',
               name: 'Military Aircraft',
-              desc: 'Live airborne reconnaissance (AWACS), tankers, tactical transports, and combat patrols oriented along heading vector. Color-coded by nation.',
+              desc: 'Live airborne reconnaissance (AWACS), tankers, tactical transports, and combat patrols oriented along heading vector. Color-coded by nation. AIS and ADS-B data is for situational awareness and research purposes only and is not certified for navigation.',
               subswatches: [
                 { color: '#3b82f6', label: 'USA' },
                 { color: '#38bdf8', label: 'UK' },
@@ -10328,7 +10328,7 @@ export class DeckGLMap {
               shape: shapes.warship('#3b82f6'),
               badge: 'Warship Hull',
               name: 'Naval Combatants',
-              desc: 'Active carrier strike groups, amphibious ready groups, and surface combatants oriented along heading. Color-coded by nation.',
+              desc: 'Active carrier strike groups, amphibious ready groups, and surface combatants oriented along heading. Color-coded by nation. AIS and ADS-B data is for situational awareness and research purposes only and is not certified for navigation.',
               subswatches: [
                 { color: '#3b82f6', label: 'USA / USNI' },
                 { color: '#38bdf8', label: 'UK' },
