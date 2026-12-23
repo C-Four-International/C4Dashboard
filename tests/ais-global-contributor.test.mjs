@@ -9,21 +9,30 @@ describe('OpenWaters.io Contributor global AIS coverage & polling', () => {
     const streamSrc = readFileSync(resolve(process.cwd(), 'src/services/aisstream.ts'), 'utf8');
 
     assert.ok(
-      relaySrc.includes('const GLOBAL_CONTRIBUTOR_BBOXES = [[[-90, -180], [90, 180]]];') &&
-      relaySrc.includes('return GLOBAL_CONTRIBUTOR_BBOXES;'),
-      'ais-relay.cjs should default to global bounding box for Contributor tier',
+      relaySrc.includes("wss://ais.openwaters.io/v1/stream") &&
+      relaySrc.includes('GLOBAL_REGIONAL_SHARDS') &&
+      relaySrc.includes("id: 'americas'") &&
+      relaySrc.includes("id: 'europe'") &&
+      relaySrc.includes("id: 'mena-indian'") &&
+      relaySrc.includes("id: 'apac'") &&
+      relaySrc.includes('snapshot: true'),
+      'ais-relay.cjs should use 4 regional /v1/stream shards with snapshot: true (4 x 200 msg/s = 800 msg/s) within the 5-stream Contributor limit',
     );
     assert.ok(
-      relaySrc.includes("'StandardClassBPositionReport'") && relaySrc.includes("'ExtendedClassBPositionReport'"),
-      'ais-relay.cjs should subscribe to Class B position reports alongside Class A for global ship/patrol coverage',
+      relaySrc.includes("'StandardClassBPositionReport'") &&
+      relaySrc.includes("'ExtendedClassBPositionReport'") &&
+      relaySrc.includes("'LongRangeAisBroadcastMessage'"),
+      'ais-relay.cjs should subscribe to Class B and Long Range AIS reports alongside Class A for global ship/patrol coverage',
     );
     assert.ok(
       relaySrc.includes('militaryCandidateReports') && relaySrc.includes('isLikelyMilitaryCandidate('),
       'ais-relay.cjs should preserve military candidates separately so commercial global traffic cannot evict warships',
     );
     assert.ok(
-      streamSrc.includes('GLOBAL_CONTRIBUTOR_BBOXES') && streamSrc.includes('return GLOBAL_CONTRIBUTOR_BBOXES;'),
-      'aisstream.ts should default to global bounding box for Contributor tier',
+      streamSrc.includes('GLOBAL_CONTRIBUTOR_BBOXES') &&
+      streamSrc.includes('wss://ais.openwaters.io/v1/stream') &&
+      streamSrc.includes('snapshot: true'),
+      'aisstream.ts should default to global /v1/stream with snapshot: true for Contributor tier',
     );
   });
 

@@ -51,7 +51,8 @@ try {
   }
 } catch {}
 
-const OPENWATERS_URL = process.env.OPENWATERS_URL || 'wss://ais.openwaters.io/v0/stream';
+const OPENWATERS_URL = process.env.OPENWATERS_URL || 'wss://ais.openwaters.io/v1/stream';
+const OPENWATERS_IS_V1 = OPENWATERS_URL.includes('/v1/stream');
 const API_KEY = process.env.OPENWATERS_API_KEY || process.env.VITE_OPENWATERS_API_KEY || process.env.AISSTREAM_API_KEY || process.env.VITE_AISSTREAM_API_KEY;
 const GDELT_API_KEY = process.env.GDELT_API_KEY || '';
 const PORT = process.env.RELAY_PORT || (process.env.PORT && process.env.PORT !== '3000' ? process.env.PORT : 3004);
@@ -59,15 +60,46 @@ const PORT = process.env.RELAY_PORT || (process.env.PORT && process.env.PORT !==
 const DISABLE_AISSTREAM = process.env.DISABLE_OPENWATERS === 'true' || process.env.DISABLE_AISSTREAM === 'true';
 
 // OpenWaters.io Contributor plan allows unlimited subscribed area (global coverage),
-// up to 5 concurrent streams, and up to 200 msg/s per stream.
-// Defaults to full global coverage; override via OPENWATERS_BBOXES (JSON array)
-// or set OPENWATERS_GLOBAL=false to restrict to personal-plan regional boxes (~400 sq deg).
-const GLOBAL_CONTRIBUTOR_BBOXES = [[[-90, -180], [90, 180]]];
+// up to 5 concurrent streams, and up to 200 msg/s per stream (excess thinned).
+// Splitting global coverage into 4 regional /v1/stream shards (4 x 200 msg/s = 800 msg/s,
+// leaving 1 spare stream) prevents high-frequency Northern European government feeds
+// (BarentsWatch / Digitraffic) from saturating the 200 msg/s cap and thinning global
+// AISHub traffic across Americas, MENA/Indian Ocean, and Asia-Pacific.
+const GLOBAL_REGIONAL_SHARDS = [
+  { id: 'americas', bbox: [-85, -180, 85, -30] },     // Americas, Panama, Atlantic
+  { id: 'europe', bbox: [-85, -30, 85, 35] },         // Europe, North Sea, Baltic, Med, Black Sea, W. Africa
+  { id: 'mena-indian', bbox: [-85, 35, 85, 95] },     // Suez, Red Sea, Hormuz, Arabian Sea, Indian Ocean
+  { id: 'apac', bbox: [-85, 95, 85, 180] },           // Malacca, Singapore, SCS, Taiwan, Japan, Oceania
+];
+const GLOBAL_CONTRIBUTOR_BBOXES = [[[-85, -180], [85, 180]]];
 const DEFAULT_PERSONAL_BBOXES = [
   [[48, -6], [58, 4]],        // English Channel / North Sea / UK approaches (100 sq deg)
   [[23, 52], [30, 62]],       // Strait of Hormuz / Persian Gulf / Gulf of Oman (70 sq deg)
   [[21, 118], [26.5, 123.5]], // Taiwan & Taiwan Strait (~30 sq deg)
 ];
+
+function toV1BboxList(boxes) {
+  return boxes
+    .map((box) => {
+      if (Array.isArray(box) && box.length === 4 && box.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+        return [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
+      }
+      if (Array.isArray(box) && box.length === 2 && Array.isArray(box[0]) && Array.isArray(box[1])) {
+        const [lat1, lon1] = box[0];
+        const [lat2, lon2] = box[1];
+        if ([lat1, lon1, lat2, lon2].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+          return [Math.min(lat1, lat2), Math.min(lon1, lon2), Math.max(lat1, lat2), Math.max(lon1, lon2)];
+        }
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+function toV0BboxList(boxes) {
+  return toV1BboxList(boxes).map(([minLat, minLon, maxLat, maxLon]) => [[minLat, minLon], [maxLat, maxLon]]);
+}
+
 function resolveOpenWatersBoundingBoxes() {
   if (process.env.OPENWATERS_GLOBAL === 'false') {
     return DEFAULT_PERSONAL_BBOXES;
@@ -103,8 +135,8 @@ const UPSTREAM_QUEUE_HARD_CAP = Math.max(
 );
 const UPSTREAM_DRAIN_BATCH = Math.max(1, Number(process.env.AIS_UPSTREAM_DRAIN_BATCH || 500));
 const UPSTREAM_DRAIN_BUDGET_MS = Math.max(2, Number(process.env.AIS_UPSTREAM_DRAIN_BUDGET_MS || 25));
-const MAX_VESSELS = 75000; // hard cap on vessels Map (global contributor traffic)
-const MAX_VESSEL_HISTORY = 75000;
+const MAX_VESSELS = 100000; // hard cap on vessels Map (global contributor traffic)
+const MAX_VESSEL_HISTORY = 100000;
 const MAX_DENSITY_CELLS = 10000;
 const RELAY_SHARED_SECRET = process.env.RELAY_SHARED_SECRET || '';
 const RELAY_AUTH_HEADER = (process.env.RELAY_AUTH_HEADER || 'x-relay-key').toLowerCase();
@@ -130,10 +162,10 @@ if (IS_PRODUCTION_RELAY && !RELAY_SHARED_SECRET && !ALLOW_UNAUTHENTICATED_RELAY)
   process.exit(1);
 }
 
-let upstreamSocket = null;
-let upstreamReconnectTimer = null;
-let upstreamFailureCount = 0;
-let lastUpstreamErrorWas429 = false;
+// Multi-shard upstream state (up to 4 regional shards on Contributor tier = 800 msg/s total)
+const upstreamShards = new Map(); // id -> { id, bbox, socket, reconnectTimer, failureCount, lastErrorWas429, messages }
+let upstreamTierInfo = null; // { role, feeder, limits } from OpenWaters /v1/stream welcome frame
+let lastUpstreamError = null;
 let upstreamPaused = false;
 let upstreamQueue = [];
 let upstreamQueueReadIndex = 0;
@@ -142,6 +174,37 @@ let clients = new Set();
 let messageCount = 0;
 let droppedMessages = 0;
 let lastUpstreamMessageAt = Date.now();
+
+function hasOpenUpstreamSocket() {
+  for (const shard of upstreamShards.values()) {
+    if (shard.socket && shard.socket.readyState === WebSocket.OPEN) return true;
+  }
+  return false;
+}
+
+function getConnectedShardIds() {
+  const open = [];
+  for (const shard of upstreamShards.values()) {
+    if (shard.socket && shard.socket.readyState === WebSocket.OPEN) open.push(shard.id);
+  }
+  return open;
+}
+
+function pauseAllUpstreamSockets() {
+  for (const shard of upstreamShards.values()) {
+    if (shard.socket && shard.socket.readyState === WebSocket.OPEN) {
+      try { shard.socket.pause(); } catch {}
+    }
+  }
+}
+
+function resumeAllUpstreamSockets() {
+  for (const shard of upstreamShards.values()) {
+    if (shard.socket && shard.socket.readyState === WebSocket.OPEN) {
+      try { shard.socket.resume(); } catch {}
+    }
+  }
+}
 const requestRateBuckets = new Map(); // key: route:ip -> { count, resetAt }
 const logThrottleState = new Map(); // key: event key -> timestamp
 
@@ -831,80 +894,35 @@ function updateVesselChokepoints(mmsi, lat, lon) {
   else vesselChokepoints.set(mmsi, next);
 }
 
-function processRawUpstreamMessage(raw) {
-  messageCount++;
-  if (messageCount % 5000 === 0) {
-    const mem = process.memoryUsage();
-    console.log(`[Relay] ${messageCount} msgs, ${clients.size} ws-clients, ${vessels.size} vessels, queue=${getUpstreamQueueSize()}, dropped=${droppedMessages}, rss=${(mem.rss / 1024 / 1024).toFixed(0)}MB heap=${(mem.heapUsed / 1024 / 1024).toFixed(0)}MB, cache: rss_feed=${rssResponseCache.size}`);
-  }
-
-  try {
-    const parsed = JSON.parse(raw);
-    const msgType = parsed?.MessageType;
-    if (
-      msgType === 'PositionReport' ||
-      msgType === 'StandardClassBPositionReport' ||
-      msgType === 'ExtendedClassBPositionReport'
-    ) {
-      processPositionReportForSnapshot(parsed);
-    } else if (msgType === 'ShipStaticData') {
-      const meta = parsed.MetaData || {};
-      const sd = parsed.Message?.ShipStaticData || {};
-      const mmsi = String(meta.MMSI || sd.UserID || '');
-      if (mmsi) {
-        const shipType = Number(sd.Type ?? sd.ShipType ?? meta.ShipType);
-        const shipName = (sd.Name || meta.ShipName || '').trim();
-        if ((Number.isFinite(shipType) && shipType > 0) || shipName) {
-          const existing = vesselMeta.get(mmsi);
-          vesselMeta.set(mmsi, {
-            shipType: Number.isFinite(shipType) && shipType > 0 ? shipType : existing?.shipType,
-            shipName: shipName || existing?.shipName || '',
-            lastSeen: Date.now(),
-          });
-        }
-      }
-    }
-  } catch {
-    // Ignore malformed upstream payloads
-  }
-
-  // Heavily throttled WS fanout: every 50th message only
-  // The app primarily uses HTTP snapshot polling, WS is for rare external consumers
-  if (clients.size > 0 && messageCount % 50 === 0) {
-    const message = raw.toString();
-    for (const client of clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        // Per-client backpressure: skip if client buffer is backed up
-        if (client.bufferedAmount < 1024 * 1024) {
-          client.send(message);
-        }
-      }
-    }
-  }
+function sanitizeHeading(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 && n < 360 ? n : undefined;
 }
 
-function processPositionReportForSnapshot(data) {
-  const meta = data?.MetaData;
-  const pos =
-    data?.Message?.PositionReport ||
-    data?.Message?.StandardClassBPositionReport ||
-    data?.Message?.ExtendedClassBPositionReport;
-  if (!meta || !pos) return;
+function sanitizeSpeed(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 && n < 102.2 ? n : undefined;
+}
 
-  const mmsi = String(pos.UserID || meta.MMSI || meta.MMSI_String || '');
-  if (!mmsi) return;
+function sanitizeCourse(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 && n < 360 ? n : undefined;
+}
 
-  const lat = Number.isFinite(pos.Latitude) ? pos.Latitude : Number(meta.latitude);
-  const lon = Number.isFinite(pos.Longitude) ? pos.Longitude : Number(meta.longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+function recordNormalizedPosition({ mmsi, name, lat, lon, shipType, heading, speed, course }) {
+  if (!mmsi || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) return;
 
   const now = Date.now();
-
   const cachedMeta = vesselMeta.get(mmsi);
-  const effectiveShipType = Number.isFinite(Number(meta.ShipType)) && Number(meta.ShipType) > 0
-    ? Number(meta.ShipType)
+  const effectiveShipType = Number.isFinite(Number(shipType)) && Number(shipType) > 0
+    ? Number(shipType)
     : (cachedMeta ? cachedMeta.shipType : undefined);
-  const effectiveShipName = (meta.ShipName || (cachedMeta ? cachedMeta.shipName : '')).trim();
+  const effectiveShipName = (name || (cachedMeta ? cachedMeta.shipName : '')).trim();
+
+  const cleanHeading = sanitizeHeading(heading);
+  const cleanSpeed = sanitizeSpeed(speed);
+  const cleanCourse = sanitizeCourse(course);
 
   vessels.set(mmsi, {
     mmsi,
@@ -913,9 +931,9 @@ function processPositionReportForSnapshot(data) {
     lon,
     timestamp: now,
     shipType: effectiveShipType,
-    heading: pos.TrueHeading,
-    speed: pos.Sog,
-    course: pos.Cog,
+    heading: cleanHeading,
+    speed: cleanSpeed,
+    course: cleanCourse,
   });
 
   const history = vesselHistory.get(mmsi) || [];
@@ -947,9 +965,9 @@ function processPositionReportForSnapshot(data) {
     lat,
     lon,
     shipType: effectiveShipType,
-    heading: pos.TrueHeading,
-    speed: pos.Sog,
-    course: pos.Cog,
+    heading: cleanHeading,
+    speed: cleanSpeed,
+    course: cleanCourse,
     timestamp: now,
   };
 
@@ -957,6 +975,147 @@ function processPositionReportForSnapshot(data) {
     militaryCandidateReports.set(mmsi, report);
   }
   candidateReports.set(mmsi, report);
+}
+
+function processV1EventForSnapshot(ev) {
+  const msgType = ev.msg_type;
+  const payload = ev.message || {};
+  const mmsi = String(ev.mmsi || payload.UserID || '');
+  if (!mmsi) return;
+
+  const lat = Number.isFinite(ev.lat) ? ev.lat : Number(payload.Latitude);
+  const lon = Number.isFinite(ev.lon) ? ev.lon : Number(payload.Longitude);
+
+  if (msgType === 'ShipStaticData' || msgType === 'StaticDataReport') {
+    const rawType = Number(payload.Type ?? payload.ShipType ?? payload.ReportB?.ShipType);
+    const shipName = String(payload.Name || payload.ReportA?.Name || '').trim();
+    if ((Number.isFinite(rawType) && rawType > 0) || shipName) {
+      const existing = vesselMeta.get(mmsi);
+      vesselMeta.set(mmsi, {
+        shipType: Number.isFinite(rawType) && rawType > 0 ? rawType : existing?.shipType,
+        shipName: shipName || existing?.shipName || '',
+        lastSeen: Date.now(),
+      });
+    }
+    // /v1/stream includes last known lat/lon on static messages too — seed unseen vessels
+    if (Number.isFinite(lat) && Number.isFinite(lon) && !vessels.has(mmsi)) {
+      recordNormalizedPosition({
+        mmsi,
+        name: shipName,
+        lat,
+        lon,
+        shipType: Number.isFinite(rawType) && rawType > 0 ? rawType : undefined,
+      });
+    }
+    return;
+  }
+
+  if (
+    msgType === 'PositionReport' ||
+    msgType === 'StandardClassBPositionReport' ||
+    msgType === 'ExtendedClassBPositionReport' ||
+    msgType === 'LongRangeAisBroadcastMessage'
+  ) {
+    recordNormalizedPosition({
+      mmsi,
+      name: String(payload.Name || '').trim(),
+      lat,
+      lon,
+      shipType: payload.ShipType ?? payload.Type,
+      heading: payload.TrueHeading,
+      speed: payload.Sog,
+      course: payload.Cog,
+    });
+  }
+}
+
+function processRawUpstreamMessage(raw) {
+  messageCount++;
+  if (messageCount % 5000 === 0) {
+    const mem = process.memoryUsage();
+    console.log(`[Relay] ${messageCount} msgs, shards=${getConnectedShardIds().join(',') || 'none'}, ${clients.size} ws-clients, ${vessels.size} vessels, density=${densityGrid.size}, queue=${getUpstreamQueueSize()}, dropped=${droppedMessages}, rss=${(mem.rss / 1024 / 1024).toFixed(0)}MB heap=${(mem.heapUsed / 1024 / 1024).toFixed(0)}MB, cache: rss_feed=${rssResponseCache.size}`);
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+
+    // Handle /v1/stream native frames
+    if (parsed.type === 'event') {
+      processV1EventForSnapshot(parsed);
+    } else if (parsed.type === 'error' || typeof parsed.error === 'string') {
+      lastUpstreamError = parsed.error || parsed.message || JSON.stringify(parsed);
+      console.warn(`[Relay] OpenWaters upstream error frame: ${lastUpstreamError}`);
+    } else if (parsed.MessageType) {
+      // Handle legacy /v0/stream (aisstream.io-compatible) frames
+      const msgType = parsed.MessageType;
+      if (
+        msgType === 'PositionReport' ||
+        msgType === 'StandardClassBPositionReport' ||
+        msgType === 'ExtendedClassBPositionReport' ||
+        msgType === 'LongRangeAisBroadcastMessage'
+      ) {
+        processPositionReportForSnapshot(parsed);
+      } else if (msgType === 'ShipStaticData' || msgType === 'StaticDataReport') {
+        const meta = parsed.MetaData || {};
+        const sd = parsed.Message?.ShipStaticData || parsed.Message?.StaticDataReport || {};
+        const mmsi = String(meta.MMSI || sd.UserID || '');
+        if (mmsi) {
+          const shipType = Number(sd.Type ?? sd.ShipType ?? sd.ReportB?.ShipType ?? meta.ShipType);
+          const shipName = (sd.Name || sd.ReportA?.Name || meta.ShipName || '').trim();
+          if ((Number.isFinite(shipType) && shipType > 0) || shipName) {
+            const existing = vesselMeta.get(mmsi);
+            vesselMeta.set(mmsi, {
+              shipType: Number.isFinite(shipType) && shipType > 0 ? shipType : existing?.shipType,
+              shipName: shipName || existing?.shipName || '',
+              lastSeen: Date.now(),
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed upstream payloads
+  }
+
+  // Heavily throttled WS fanout: every 50th message only
+  // The app primarily uses HTTP snapshot polling, WS is for rare external consumers
+  if (clients.size > 0 && messageCount % 50 === 0) {
+    const message = raw.toString();
+    for (const client of clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        // Per-client backpressure: skip if client buffer is backed up
+        if (client.bufferedAmount < 1024 * 1024) {
+          client.send(message);
+        }
+      }
+    }
+  }
+}
+
+function processPositionReportForSnapshot(data) {
+  const meta = data?.MetaData;
+  const pos =
+    data?.Message?.PositionReport ||
+    data?.Message?.StandardClassBPositionReport ||
+    data?.Message?.ExtendedClassBPositionReport ||
+    data?.Message?.LongRangeAisBroadcastMessage;
+  if (!meta || !pos) return;
+
+  const mmsi = String(pos.UserID || meta.MMSI || meta.MMSI_String || '');
+  const lat = Number.isFinite(pos.Latitude) ? pos.Latitude : Number(meta.latitude);
+  const lon = Number.isFinite(pos.Longitude) ? pos.Longitude : Number(meta.longitude);
+
+  recordNormalizedPosition({
+    mmsi,
+    name: meta.ShipName || '',
+    lat,
+    lon,
+    shipType: meta.ShipType,
+    heading: pos.TrueHeading,
+    speed: pos.Sog,
+    course: pos.Cog,
+  });
 }
 
 function cleanupAggregates() {
@@ -1190,12 +1349,14 @@ function buildSnapshot() {
     sequence: snapshotSequence,
     timestamp: new Date(now).toISOString(),
     status: {
-      connected: upstreamSocket?.readyState === WebSocket.OPEN,
+      connected: hasOpenUpstreamSocket(),
       isStarved: (now - lastUpstreamMessageAt) > 60000,
       vessels: vessels.size,
       messages: messageCount,
       clients: clients.size,
       droppedMessages,
+      shards: getConnectedShardIds(),
+      tier: upstreamTierInfo?.role || null,
     },
     disruptions: detectDisruptions(),
     density: calculateDensityZones(),
@@ -1221,7 +1382,7 @@ function buildSnapshot() {
 }
 
 setInterval(() => {
-  if (upstreamSocket?.readyState === WebSocket.OPEN || vessels.size > 0) {
+  if (hasOpenUpstreamSocket() || vessels.size > 0) {
     buildSnapshot();
   }
 }, SNAPSHOT_INTERVAL_MS);
@@ -2074,8 +2235,11 @@ const server = http.createServer(async (req, res) => {
       clients: clients.size,
       messages: messageCount,
       droppedMessages,
-      connected: upstreamSocket?.readyState === WebSocket.OPEN,
+      connected: hasOpenUpstreamSocket(),
       upstreamPaused,
+      shards: getConnectedShardIds(),
+      tier: upstreamTierInfo,
+      lastUpstreamError,
       vessels: vessels.size,
       densityZones: Array.from(densityGrid.values()).filter(c => c.vessels.size >= 1).length,
       telegram: {
@@ -2377,103 +2541,180 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-function connectUpstream() {
-  if (DISABLE_AISSTREAM) return;
-  if (!API_KEY) return;
+function scheduleUpstreamDrain() {
+  if (upstreamDrainScheduled) return;
+  upstreamDrainScheduled = true;
+  setImmediate(drainUpstreamQueue);
+}
 
-  // Clear any scheduled reconnect timer
-  if (upstreamReconnectTimer) {
-    clearTimeout(upstreamReconnectTimer);
-    upstreamReconnectTimer = null;
+function drainUpstreamQueue() {
+  upstreamDrainScheduled = false;
+  const startedAt = Date.now();
+  let processed = 0;
+
+  while (processed < UPSTREAM_DRAIN_BATCH &&
+         getUpstreamQueueSize() > 0 &&
+         Date.now() - startedAt < UPSTREAM_DRAIN_BUDGET_MS) {
+    const raw = dequeueUpstreamMessage();
+    if (!raw) break;
+    processRawUpstreamMessage(raw);
+    processed++;
   }
 
-  // Single active connection guard (OpenWaters contributor tier allows up to 5 concurrent connections;
-  // keeping 1 shared relay connection leaves plenty of headroom)
-  if (upstreamSocket && (upstreamSocket.readyState === WebSocket.CONNECTING || upstreamSocket.readyState === WebSocket.OPEN)) {
+  const queueSize = getUpstreamQueueSize();
+  if (queueSize >= UPSTREAM_QUEUE_HIGH_WATER && !upstreamPaused) {
+    upstreamPaused = true;
+    pauseAllUpstreamSockets();
+    console.warn(`[Relay] Upstream paused (queue=${queueSize}, dropped=${droppedMessages})`);
+  } else if (upstreamPaused && queueSize <= UPSTREAM_QUEUE_LOW_WATER) {
+    upstreamPaused = false;
+    resumeAllUpstreamSockets();
+    console.log(`[Relay] Upstream resumed (queue=${queueSize})`);
+  }
+
+  if (queueSize > 0) scheduleUpstreamDrain();
+}
+
+function connectUpstreamShard(shardId, v1Bboxes, options = {}) {
+  if (DISABLE_AISSTREAM || !API_KEY) return;
+  const { isPrimary = false } = options;
+
+  let shard = upstreamShards.get(shardId);
+  if (!shard) {
+    shard = {
+      id: shardId,
+      bbox: v1Bboxes,
+      socket: null,
+      reconnectTimer: null,
+      failureCount: 0,
+      lastErrorWas429: false,
+      subscribed: false,
+    };
+    upstreamShards.set(shardId, shard);
+  } else {
+    shard.bbox = v1Bboxes;
+  }
+
+  if (shard.reconnectTimer) {
+    clearTimeout(shard.reconnectTimer);
+    shard.reconnectTimer = null;
+  }
+
+  if (shard.socket && (shard.socket.readyState === WebSocket.CONNECTING || shard.socket.readyState === WebSocket.OPEN)) {
     return;
   }
 
-  // Terminate any dead or closing socket instance cleanly
-  if (upstreamSocket) {
-    try { upstreamSocket.terminate(); } catch {}
-    upstreamSocket = null;
+  if (shard.socket) {
+    try { shard.socket.terminate(); } catch {}
+    shard.socket = null;
   }
 
-  console.log(`[Relay] Connecting to openwaters.io (${OPENWATERS_URL})...`);
-  const socket = new WebSocket(OPENWATERS_URL, {
-    headers: {
-      'User-Agent': 'WorldMonitor-Relay/1.0 (+https://openwaters.io)',
-    },
-  });
-  upstreamSocket = socket;
-  clearUpstreamQueue();
-  upstreamPaused = false;
-
-  const scheduleUpstreamDrain = () => {
-    if (upstreamDrainScheduled) return;
-    upstreamDrainScheduled = true;
-    setImmediate(drainUpstreamQueue);
+  const headers = {
+    'User-Agent': 'C4Dashboard-Relay/1.0 (https://c4dash.org)',
   };
+  if (OPENWATERS_IS_V1 && API_KEY) {
+    headers.Authorization = `Bearer ${API_KEY}`;
+  }
 
-  const drainUpstreamQueue = () => {
-    if (upstreamSocket !== socket) {
-      clearUpstreamQueue();
-      upstreamPaused = false;
-      return;
-    }
+  console.log(`[Relay] Connecting shard "${shardId}" to openwaters.io (${OPENWATERS_URL})...`);
+  const socket = new WebSocket(OPENWATERS_URL, { headers });
+  shard.socket = socket;
+  shard.subscribed = false;
 
-    upstreamDrainScheduled = false;
-    const startedAt = Date.now();
-    let processed = 0;
-
-    while (processed < UPSTREAM_DRAIN_BATCH &&
-           getUpstreamQueueSize() > 0 &&
-           Date.now() - startedAt < UPSTREAM_DRAIN_BUDGET_MS) {
-      const raw = dequeueUpstreamMessage();
-      if (!raw) break;
-      processRawUpstreamMessage(raw);
-      processed++;
-    }
-
-    const queueSize = getUpstreamQueueSize();
-    if (queueSize >= UPSTREAM_QUEUE_HIGH_WATER && !upstreamPaused) {
-      upstreamPaused = true;
-      socket.pause();
-      console.warn(`[Relay] Upstream paused (queue=${queueSize}, dropped=${droppedMessages})`);
-    } else if (upstreamPaused && queueSize <= UPSTREAM_QUEUE_LOW_WATER) {
-      upstreamPaused = false;
-      socket.resume();
-      console.log(`[Relay] Upstream resumed (queue=${queueSize})`);
-    }
-
-    if (queueSize > 0) scheduleUpstreamDrain();
+  const sendV1Subscribe = (boxes) => {
+    if (shard.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+    shard.subscribed = true;
+    socket.send(JSON.stringify({
+      type: 'subscribe',
+      bbox: boxes,
+      snapshot: true,
+    }));
+    console.log(`[Relay] Subscribed shard "${shardId}" via /v1/stream (boxes=${boxes.length}, snapshot=true)`);
   };
 
   socket.on('open', () => {
-    // Verify this socket is still the current one (race condition guard)
-    if (upstreamSocket !== socket) {
-      console.log('[Relay] Stale socket open event, closing');
+    if (shard.socket !== socket) {
       try { socket.close(); } catch {}
       return;
     }
-    console.log(`[Relay] Connected to openwaters.io (boxes=${OPENWATERS_BBOXES.length}, global=${IS_GLOBAL_BBOX})`);
-    upstreamFailureCount = 0;
-    lastUpstreamErrorWas429 = false;
-    socket.send(JSON.stringify({
-      APIKey: API_KEY,
-      BoundingBoxes: OPENWATERS_BBOXES,
-      FilterMessageTypes: [
-        'PositionReport',
-        'ShipStaticData',
-        'StandardClassBPositionReport',
-        'ExtendedClassBPositionReport',
-      ],
-    }));
+    shard.failureCount = 0;
+    shard.lastErrorWas429 = false;
+    lastUpstreamError = null;
+
+    if (!OPENWATERS_IS_V1) {
+      const v0Boxes = toV0BboxList(shard.bbox);
+      shard.subscribed = true;
+      console.log(`[Relay] Connected shard "${shardId}" via /v0/stream (boxes=${v0Boxes.length})`);
+      socket.send(JSON.stringify({
+        APIKey: API_KEY,
+        BoundingBoxes: v0Boxes,
+        FilterMessageTypes: [
+          'PositionReport',
+          'ShipStaticData',
+          'StandardClassBPositionReport',
+          'ExtendedClassBPositionReport',
+          'LongRangeAisBroadcastMessage',
+        ],
+      }));
+    }
   });
 
   socket.on('message', (data) => {
-    if (upstreamSocket !== socket) return;
+    if (shard.socket !== socket) return;
     lastUpstreamMessageAt = Date.now();
+
+    // Handle /v1/stream control frames immediately (before queue) so welcome/subscribe is instant
+    if (OPENWATERS_IS_V1 && !shard.subscribed) {
+      try {
+        const text = data instanceof Buffer ? data.toString('utf8') : String(data);
+        const frame = JSON.parse(text);
+        if (frame?.type === 'welcome') {
+          const limits = frame.limits || {};
+          upstreamTierInfo = {
+            role: frame.role || 'unknown',
+            feeder: Boolean(frame.feeder),
+            limits,
+          };
+          const hasAreaCap = typeof limits.area === 'number' && limits.area > 0;
+          const maxConns = typeof limits.conns === 'number' && limits.conns > 0 ? limits.conns : 5;
+
+          if (isPrimary) {
+            console.log(`[Relay] OpenWaters welcome: role=${upstreamTierInfo.role}, feeder=${upstreamTierInfo.feeder}, conns=${limits.conns ?? 'unlimited'}, rate=${limits.rate ?? 'unlimited'}/s, area=${limits.area ?? 'unlimited'}`);
+          }
+
+          if (isPrimary && IS_GLOBAL_BBOX) {
+            if (hasAreaCap) {
+              console.warn(`[Relay] WARNING: OpenWaters token has area cap (${limits.area} sq deg, role=${upstreamTierInfo.role}, feeder=${upstreamTierInfo.feeder}) — falling back to personal-tier regional boxes. Set a Contributor token in OPENWATERS_API_KEY for global coverage.`);
+              const personalV1 = toV1BboxList(DEFAULT_PERSONAL_BBOXES);
+              shard.bbox = personalV1;
+              sendV1Subscribe(personalV1);
+            } else if (maxConns >= GLOBAL_REGIONAL_SHARDS.length) {
+              // Contributor/Partner tier: run all 4 regional shards (4 x 200 msg/s = 800 msg/s)
+              sendV1Subscribe(shard.bbox);
+              GLOBAL_REGIONAL_SHARDS.slice(1).forEach((regShard, idx) => {
+                setTimeout(() => {
+                  connectUpstreamShard(regShard.id, [regShard.bbox], { isPrimary: false });
+                }, (idx + 1) * 400);
+              });
+            } else {
+              const worldBox = [[-85, -180, 85, 180]];
+              shard.bbox = worldBox;
+              sendV1Subscribe(worldBox);
+            }
+          } else {
+            sendV1Subscribe(shard.bbox);
+          }
+          return;
+        }
+        if (frame?.type === 'error') {
+          lastUpstreamError = frame.error || JSON.stringify(frame);
+          console.warn(`[Relay] OpenWaters shard "${shardId}" error: ${lastUpstreamError}`);
+          return;
+        }
+      } catch {
+        // Fall through to normal queue processing
+      }
+    }
 
     const raw = data instanceof Buffer ? data : Buffer.from(data);
     if (getUpstreamQueueSize() >= UPSTREAM_QUEUE_HARD_CAP) {
@@ -2485,56 +2726,78 @@ function connectUpstream() {
     enqueueUpstreamMessage(raw);
     if (!upstreamPaused && getUpstreamQueueSize() >= UPSTREAM_QUEUE_HIGH_WATER) {
       upstreamPaused = true;
-      socket.pause();
+      pauseAllUpstreamSockets();
       console.warn(`[Relay] Upstream paused (queue=${getUpstreamQueueSize()}, dropped=${droppedMessages})`);
     }
     scheduleUpstreamDrain();
   });
 
-  socket.on('close', () => {
-    if (upstreamSocket === socket) {
-      upstreamSocket = null;
-      clearUpstreamQueue();
-      upstreamPaused = false;
+  socket.on('close', (code, reasonBuf) => {
+    if (shard.socket !== socket) return;
+    shard.socket = null;
+    shard.subscribed = false;
+    shard.failureCount++;
 
-      upstreamFailureCount++;
-
-      // Compute backoff delay
-      let delayMs;
-      if (lastUpstreamErrorWas429) {
-        // Exponential backoff for HTTP 429: start at 30s, then 60s, 120s, up to 300s (5m)
-        const step = Math.min(upstreamFailureCount, 4);
-        delayMs = Math.min(300_000, 30_000 * Math.pow(2, step - 1));
-      } else {
-        // Normal reconnect: start at 5s, back off to 10s, 20s, max 60s
-        const step = Math.min(upstreamFailureCount, 4);
-        delayMs = Math.min(60_000, 5_000 * Math.pow(2, step - 1));
-      }
-
-      // Add 10% random jitter to avoid lock-step retries
-      const jitter = Math.floor(delayMs * 0.1 * Math.random());
-      const finalDelay = delayMs + jitter;
-      const delaySec = Math.round(finalDelay / 1000);
-
-      console.log(`[Relay] Disconnected from openwaters.io, reconnecting in ${delaySec}s...`);
-
-      if (upstreamReconnectTimer) clearTimeout(upstreamReconnectTimer);
-      upstreamReconnectTimer = setTimeout(() => {
-        upstreamReconnectTimer = null;
-        connectUpstream();
-      }, finalDelay);
+    const reason = reasonBuf ? reasonBuf.toString('utf8') : '';
+    let delayMs;
+    if (shard.lastErrorWas429) {
+      const step = Math.min(shard.failureCount, 4);
+      delayMs = Math.min(300_000, 30_000 * Math.pow(2, step - 1));
+    } else {
+      const step = Math.min(shard.failureCount, 4);
+      delayMs = Math.min(60_000, 5_000 * Math.pow(2, step - 1));
     }
+    const jitter = Math.floor(delayMs * 0.15 * Math.random());
+    const finalDelay = delayMs + jitter;
+    const delaySec = Math.round(finalDelay / 1000);
+
+    console.log(`[Relay] Shard "${shardId}" disconnected (code=${code}${reason ? `, reason=${reason}` : ''}), reconnecting in ${delaySec}s...`);
+
+    if (shard.reconnectTimer) clearTimeout(shard.reconnectTimer);
+    shard.reconnectTimer = setTimeout(() => {
+      shard.reconnectTimer = null;
+      connectUpstreamShard(shardId, shard.bbox, { isPrimary });
+    }, finalDelay);
   });
 
   socket.on('error', (err) => {
-    const is429 = err.message && err.message.includes('429');
+    const is429 = Boolean(err?.message && err.message.includes('429'));
+    lastUpstreamError = err?.message || String(err);
     if (is429) {
-      lastUpstreamErrorWas429 = true;
-      console.warn('[Relay] Upstream 429 Too Many Requests: openwaters.io contributor tier allows up to 5 concurrent connections and 200 msg/s per stream. Backing off...');
+      shard.lastErrorWas429 = true;
+      console.warn(`[Relay] Shard "${shardId}" 429 Too Many Requests: OpenWaters contributor tier allows up to 5 concurrent connections and 200 msg/s per stream. Backing off...`);
     } else {
-      console.error('[Relay] Upstream error:', err.message);
+      console.error(`[Relay] Shard "${shardId}" upstream error:`, err.message);
     }
   });
+}
+
+function connectUpstream() {
+  if (DISABLE_AISSTREAM || !API_KEY) return;
+
+  if (IS_GLOBAL_BBOX && OPENWATERS_IS_V1) {
+    // Connect primary shard first; its welcome frame auto-detects tier limits and spawns shards 2-4
+    const primary = GLOBAL_REGIONAL_SHARDS[0];
+    connectUpstreamShard(primary.id, [primary.bbox], { isPrimary: true });
+    return;
+  }
+
+  if (IS_GLOBAL_BBOX && !OPENWATERS_IS_V1) {
+    // Legacy /v0/stream mode: open all 4 regional shards staggered to avoid single-stream 200 msg/s thinning
+    GLOBAL_REGIONAL_SHARDS.forEach((regShard, idx) => {
+      if (idx === 0) {
+        connectUpstreamShard(regShard.id, [regShard.bbox], { isPrimary: true });
+      } else if (!upstreamShards.has(regShard.id)) {
+        setTimeout(() => {
+          connectUpstreamShard(regShard.id, [regShard.bbox], { isPrimary: false });
+        }, idx * 400);
+      }
+    });
+    return;
+  }
+
+  // Explicit OPENWATERS_BBOXES or OPENWATERS_GLOBAL=false override
+  connectUpstreamShard('custom', toV1BboxList(OPENWATERS_BBOXES), { isPrimary: true });
 }
 
 const wss = new WebSocketServer({ server });
@@ -2608,11 +2871,15 @@ async function gracefulShutdown(signal) {
     }
     destroyTelegramClient();
   }
-  if (typeof upstreamSocket !== 'undefined' && upstreamSocket) {
-    try {
-      upstreamSocket.terminate();
-    } catch {}
-    upstreamSocket = null;
+  for (const shard of upstreamShards.values()) {
+    if (shard.reconnectTimer) {
+      clearTimeout(shard.reconnectTimer);
+      shard.reconnectTimer = null;
+    }
+    if (shard.socket) {
+      try { shard.socket.terminate(); } catch {}
+      shard.socket = null;
+    }
   }
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 6000);
