@@ -136,10 +136,14 @@ let latestStatus: SnapshotStatus = {
 
 // ---- Constants ----
 
-const SNAPSHOT_POLL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
-const SNAPSHOT_STALE_MS = 11 * 60 * 1000; // 11 minutes
+const SNAPSHOT_POLL_INTERVAL_MS = 30 * 1000; // 30 seconds (reads local/edge relay snapshot — zero OpenWaters HTTP calls)
+const SNAPSHOT_STALE_MS = 45 * 1000; // 45 seconds
 const CALLBACK_RETENTION_MS = 2 * 60 * 60 * 1000; // 2 hours
-const MAX_CALLBACK_TRACKED_VESSELS = 20000;
+const MAX_CALLBACK_TRACKED_VESSELS = 50000;
+const EAGLE_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes (avoid hammering external Eagle Intelligence API on 30s AIS polls)
+
+let cachedEagleDisruptions: AisDisruptionEvent[] = [];
+let cachedEagleTimestamp = 0;
 
 
 // ---- Internal Helpers ----
@@ -248,6 +252,11 @@ function formatEagleDescription(cp: EagleChokepointItem, hormuzNote?: string): s
 }
 
 export async function fetchEagleChokepointStatus(): Promise<AisDisruptionEvent[]> {
+  const now = Date.now();
+  if (cachedEagleTimestamp > 0 && now - cachedEagleTimestamp < EAGLE_CACHE_TTL_MS) {
+    return cachedEagleDisruptions;
+  }
+
   const chokepointDisruptions: AisDisruptionEvent[] = [];
   try {
     const [chokepointRes, hormuzRes] = await Promise.allSettled([
@@ -318,6 +327,8 @@ export async function fetchEagleChokepointStatus(): Promise<AisDisruptionEvent[]
   } catch (e) {
     console.warn('[AIS Frontend] Failed to fetch eagleintelmari chokepoint APIs', e);
   }
+  cachedEagleDisruptions = chokepointDisruptions;
+  cachedEagleTimestamp = Date.now();
   return chokepointDisruptions;
 }
 
@@ -346,45 +357,46 @@ async function fetchSnapshotPayload(includeCandidates: boolean): Promise<unknown
   let relaySuccess = false;
 
   const chokepointDisruptions: AisDisruptionEvent[] = await fetchEagleChokepointStatus();
+  const querySuffix = includeCandidates ? '?candidates=true' : '';
 
-  if (includeCandidates) {
-    try {
-      let relayRes: Response | null = null;
-      if (DIRECT_RAILWAY_URL) {
-        try {
-          const directController = new AbortController();
-          const timer = setTimeout(() => directController.abort(), 8000);
-          relayRes = await globalThis.fetch(`${DIRECT_RAILWAY_URL}?candidates=true`, {
-            signal: directController.signal,
-          });
-          clearTimeout(timer);
-          if (!relayRes.ok) relayRes = null;
-        } catch {
-          relayRes = null;
-        }
+  // Always query the OpenWaters relay snapshot first so both Ship Traffic (global density)
+  // and Military Activity (global candidate vessels) receive live 30s global AIS updates.
+  try {
+    let relayRes: Response | null = null;
+    if (DIRECT_RAILWAY_URL) {
+      try {
+        const directController = new AbortController();
+        const timer = setTimeout(() => directController.abort(), 8000);
+        relayRes = await globalThis.fetch(`${DIRECT_RAILWAY_URL}${querySuffix}`, {
+          signal: directController.signal,
+        });
+        clearTimeout(timer);
+        if (!relayRes.ok) relayRes = null;
+      } catch {
+        relayRes = null;
       }
-      if (!relayRes) {
-        relayRes = await globalThis.fetch('/api/ais-snapshot?candidates=true');
-      }
-      if (relayRes && relayRes.ok) {
-        const relayData = await relayRes.json() as AisSnapshotResponse;
-        if (relayData.candidateReports) candidateReports = relayData.candidateReports;
-        if (relayData.density) relayDensity = relayData.density;
-        if (relayData.disruptions) relayDisruptions = relayData.disruptions;
-        if (relayData.status) {
-          status = {
-            connected: Boolean(relayData.status.connected),
-            isStarved: Boolean(relayData.status.isStarved),
-            vessels: Number(relayData.status.vessels) || 0,
-            messages: Number(relayData.status.messages) || 0,
-          };
-        }
-        if (relayData.sequence) sequence = Number(relayData.sequence);
-        relaySuccess = true;
-      }
-    } catch (e) {
-      console.warn('[AIS Frontend] Failed to fetch relay snapshot for candidates', e);
     }
+    if (!relayRes) {
+      relayRes = await globalThis.fetch(`/api/ais-snapshot${querySuffix}`);
+    }
+    if (relayRes && relayRes.ok) {
+      const relayData = await relayRes.json() as AisSnapshotResponse;
+      if (relayData.candidateReports) candidateReports = relayData.candidateReports;
+      if (relayData.density) relayDensity = relayData.density;
+      if (relayData.disruptions) relayDisruptions = relayData.disruptions;
+      if (relayData.status) {
+        status = {
+          connected: Boolean(relayData.status.connected),
+          isStarved: Boolean(relayData.status.isStarved),
+          vessels: Number(relayData.status.vessels) || 0,
+          messages: Number(relayData.status.messages) || 0,
+        };
+      }
+      if (relayData.sequence) sequence = Number(relayData.sequence);
+      relaySuccess = true;
+    }
+  } catch (e) {
+    console.warn('[AIS Frontend] Failed to fetch relay snapshot', e);
   }
 
   // If relay provided density and disruptions, we don't need the fallback

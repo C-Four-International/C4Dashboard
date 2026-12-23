@@ -58,28 +58,32 @@ const PORT = process.env.RELAY_PORT || (process.env.PORT && process.env.PORT !==
 
 const DISABLE_AISSTREAM = process.env.DISABLE_OPENWATERS === 'true' || process.env.DISABLE_AISSTREAM === 'true';
 
-// OpenWaters personal plan caps bounding box area at ~20° × 20° (~400 sq deg) per stream.
-// Override with OPENWATERS_BBOXES (JSON array) or set OPENWATERS_GLOBAL=true on contributor/paid tiers.
+// OpenWaters.io Contributor plan allows unlimited subscribed area (global coverage),
+// up to 5 concurrent streams, and up to 200 msg/s per stream.
+// Defaults to full global coverage; override via OPENWATERS_BBOXES (JSON array)
+// or set OPENWATERS_GLOBAL=false to restrict to personal-plan regional boxes (~400 sq deg).
+const GLOBAL_CONTRIBUTOR_BBOXES = [[[-90, -180], [90, 180]]];
 const DEFAULT_PERSONAL_BBOXES = [
   [[48, -6], [58, 4]],        // English Channel / North Sea / UK approaches (100 sq deg)
   [[23, 52], [30, 62]],       // Strait of Hormuz / Persian Gulf / Gulf of Oman (70 sq deg)
   [[21, 118], [26.5, 123.5]], // Taiwan & Taiwan Strait (~30 sq deg)
 ];
 function resolveOpenWatersBoundingBoxes() {
-  if (process.env.OPENWATERS_GLOBAL === 'true') {
-    return [[[-90, -180], [90, 180]]];
+  if (process.env.OPENWATERS_GLOBAL === 'false') {
+    return DEFAULT_PERSONAL_BBOXES;
   }
   if (process.env.OPENWATERS_BBOXES) {
     try {
       const parsed = JSON.parse(process.env.OPENWATERS_BBOXES);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch (e) {
-      console.warn('[Relay] Invalid OPENWATERS_BBOXES JSON, using personal-plan defaults:', e?.message || e);
+      console.warn('[Relay] Invalid OPENWATERS_BBOXES JSON, using global contributor defaults:', e?.message || e);
     }
   }
-  return DEFAULT_PERSONAL_BBOXES;
+  return GLOBAL_CONTRIBUTOR_BBOXES;
 }
 const OPENWATERS_BBOXES = resolveOpenWatersBoundingBoxes();
+const IS_GLOBAL_BBOX = process.env.OPENWATERS_GLOBAL !== 'false' && !process.env.OPENWATERS_BBOXES;
 
 if (!API_KEY && !DISABLE_AISSTREAM) {
   console.error('[Relay] Error: OPENWATERS_API_KEY environment variable not set');
@@ -88,20 +92,20 @@ if (!API_KEY && !DISABLE_AISSTREAM) {
 }
 
 const MAX_WS_CLIENTS = 10; // Cap WS clients — app uses HTTP snapshots, not WS
-const UPSTREAM_QUEUE_HIGH_WATER = Math.max(500, Number(process.env.AIS_UPSTREAM_QUEUE_HIGH_WATER || 4000));
+const UPSTREAM_QUEUE_HIGH_WATER = Math.max(500, Number(process.env.AIS_UPSTREAM_QUEUE_HIGH_WATER || 8000));
 const UPSTREAM_QUEUE_LOW_WATER = Math.max(
   100,
-  Math.min(UPSTREAM_QUEUE_HIGH_WATER - 1, Number(process.env.AIS_UPSTREAM_QUEUE_LOW_WATER || 1000))
+  Math.min(UPSTREAM_QUEUE_HIGH_WATER - 1, Number(process.env.AIS_UPSTREAM_QUEUE_LOW_WATER || 2000))
 );
 const UPSTREAM_QUEUE_HARD_CAP = Math.max(
   UPSTREAM_QUEUE_HIGH_WATER + 1,
-  Number(process.env.AIS_UPSTREAM_QUEUE_HARD_CAP || 8000)
+  Number(process.env.AIS_UPSTREAM_QUEUE_HARD_CAP || 16000)
 );
-const UPSTREAM_DRAIN_BATCH = Math.max(1, Number(process.env.AIS_UPSTREAM_DRAIN_BATCH || 250));
-const UPSTREAM_DRAIN_BUDGET_MS = Math.max(2, Number(process.env.AIS_UPSTREAM_DRAIN_BUDGET_MS || 20));
-const MAX_VESSELS = 50000; // hard cap on vessels Map
-const MAX_VESSEL_HISTORY = 50000;
-const MAX_DENSITY_CELLS = 5000;
+const UPSTREAM_DRAIN_BATCH = Math.max(1, Number(process.env.AIS_UPSTREAM_DRAIN_BATCH || 500));
+const UPSTREAM_DRAIN_BUDGET_MS = Math.max(2, Number(process.env.AIS_UPSTREAM_DRAIN_BUDGET_MS || 25));
+const MAX_VESSELS = 75000; // hard cap on vessels Map (global contributor traffic)
+const MAX_VESSEL_HISTORY = 75000;
+const MAX_DENSITY_CELLS = 10000;
 const RELAY_SHARED_SECRET = process.env.RELAY_SHARED_SECRET || '';
 const RELAY_AUTH_HEADER = (process.env.RELAY_AUTH_HEADER || 'x-relay-key').toLowerCase();
 const ALLOW_UNAUTHENTICATED_RELAY = process.env.ALLOW_UNAUTHENTICATED_RELAY === 'true';
@@ -670,16 +674,18 @@ const DENSITY_WINDOW = 30 * 60 * 1000; // 30 minutes
 const GAP_THRESHOLD = 60 * 60 * 1000; // 1 hour
 const SNAPSHOT_INTERVAL_MS = Math.max(2000, Number(process.env.AIS_SNAPSHOT_INTERVAL_MS || 5000));
 const CANDIDATE_RETENTION_MS = 6 * 60 * 60 * 1000; // 6 hours
-const MAX_DENSITY_ZONES = 5000;
-const MAX_CANDIDATE_REPORTS = Math.min(25000, Number(process.env.AIS_MAX_CANDIDATE_REPORTS || 5000));
+const MAX_DENSITY_ZONES = 10000;
+const MAX_CANDIDATE_REPORTS = Math.min(25000, Number(process.env.AIS_MAX_CANDIDATE_REPORTS || 15000));
+const MAX_MILITARY_CANDIDATE_REPORTS = 5000;
 const VESSEL_META_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const MAX_VESSEL_META = 100000;
+const MAX_VESSEL_META = 150000;
 
 const vesselMeta = new Map();
 const vessels = new Map();
 const vesselHistory = new Map();
 const densityGrid = new Map();
 const candidateReports = new Map();
+const militaryCandidateReports = new Map();
 
 let snapshotSequence = 0;
 let lastSnapshot = null;
@@ -704,6 +710,12 @@ const CHOKEPOINTS = [
   { name: 'Taiwan Strait', lat: 24.5, lon: 119.5, radius: 2 },
   { name: 'South China Sea', lat: 15.0, lon: 115.0, radius: 5 },
   { name: 'Black Sea', lat: 43.5, lon: 34.0, radius: 3 },
+  { name: 'English Channel', lat: 50.3, lon: -0.5, radius: 2.5 },
+  { name: 'Strait of Gibraltar', lat: 35.95, lon: -5.6, radius: 1.5 },
+  { name: 'Danish Straits', lat: 55.8, lon: 11.2, radius: 2 },
+  { name: 'Bosphorus', lat: 41.1, lon: 29.0, radius: 1 },
+  { name: 'Korea Strait', lat: 34.5, lon: 129.5, radius: 2.5 },
+  { name: 'Cape of Good Hope', lat: -34.4, lon: 18.5, radius: 3 },
 ];
 
 const NAVAL_PREFIX_RE = /^(USS|USNS|HMS|HMAS|HMCS|INS|JS|ROKS|TCG|FS|BNS|RFS|PLAN|PLA|CGC|PNS|KRI|ITS|SNS|MMSI)/i;
@@ -828,18 +840,25 @@ function processRawUpstreamMessage(raw) {
 
   try {
     const parsed = JSON.parse(raw);
-    if (parsed?.MessageType === 'PositionReport') {
+    const msgType = parsed?.MessageType;
+    if (
+      msgType === 'PositionReport' ||
+      msgType === 'StandardClassBPositionReport' ||
+      msgType === 'ExtendedClassBPositionReport'
+    ) {
       processPositionReportForSnapshot(parsed);
-    } else if (parsed?.MessageType === 'ShipStaticData') {
+    } else if (msgType === 'ShipStaticData') {
       const meta = parsed.MetaData || {};
       const sd = parsed.Message?.ShipStaticData || {};
       const mmsi = String(meta.MMSI || sd.UserID || '');
       if (mmsi) {
-        const shipType = Number(sd.Type);
-        if (Number.isFinite(shipType) && shipType > 0) {
+        const shipType = Number(sd.Type ?? sd.ShipType ?? meta.ShipType);
+        const shipName = (sd.Name || meta.ShipName || '').trim();
+        if ((Number.isFinite(shipType) && shipType > 0) || shipName) {
+          const existing = vesselMeta.get(mmsi);
           vesselMeta.set(mmsi, {
-            shipType,
-            shipName: (sd.Name || meta.ShipName || '').trim(),
+            shipType: Number.isFinite(shipType) && shipType > 0 ? shipType : existing?.shipType,
+            shipName: shipName || existing?.shipName || '',
             lastSeen: Date.now(),
           });
         }
@@ -866,20 +885,23 @@ function processRawUpstreamMessage(raw) {
 
 function processPositionReportForSnapshot(data) {
   const meta = data?.MetaData;
-  const pos = data?.Message?.PositionReport;
+  const pos =
+    data?.Message?.PositionReport ||
+    data?.Message?.StandardClassBPositionReport ||
+    data?.Message?.ExtendedClassBPositionReport;
   if (!meta || !pos) return;
 
-  const mmsi = String(meta.MMSI || '');
+  const mmsi = String(pos.UserID || meta.MMSI || meta.MMSI_String || '');
   if (!mmsi) return;
 
-  const lat = Number.isFinite(pos.Latitude) ? pos.Latitude : meta.latitude;
-  const lon = Number.isFinite(pos.Longitude) ? pos.Longitude : meta.longitude;
+  const lat = Number.isFinite(pos.Latitude) ? pos.Latitude : Number(meta.latitude);
+  const lon = Number.isFinite(pos.Longitude) ? pos.Longitude : Number(meta.longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
 
   const now = Date.now();
 
   const cachedMeta = vesselMeta.get(mmsi);
-  const effectiveShipType = Number.isFinite(Number(meta.ShipType))
+  const effectiveShipType = Number.isFinite(Number(meta.ShipType)) && Number(meta.ShipType) > 0
     ? Number(meta.ShipType)
     : (cachedMeta ? cachedMeta.shipType : undefined);
   const effectiveShipName = (meta.ShipName || (cachedMeta ? cachedMeta.shipName : '')).trim();
@@ -919,7 +941,7 @@ function processPositionReportForSnapshot(data) {
   // Maintain exact chokepoint membership so moving vessels don't get "stuck" in old buckets.
   updateVesselChokepoints(mmsi, lat, lon);
 
-  candidateReports.set(mmsi, {
+  const report = {
     mmsi,
     name: effectiveShipName,
     lat,
@@ -929,7 +951,12 @@ function processPositionReportForSnapshot(data) {
     speed: pos.Sog,
     course: pos.Cog,
     timestamp: now,
-  });
+  };
+
+  if (isLikelyMilitaryCandidate({ MMSI: mmsi, ShipType: effectiveShipType, ShipName: effectiveShipName })) {
+    militaryCandidateReports.set(mmsi, report);
+  }
+  candidateReports.set(mmsi, report);
 }
 
 function cleanupAggregates() {
@@ -997,6 +1024,13 @@ function cleanupAggregates() {
   }
   // Hard cap: keep the most recently updated cells.
   evictMapByTimestamp(densityGrid, MAX_DENSITY_CELLS, (cell) => cell.lastUpdate || 0);
+
+  for (const [mmsi, report] of militaryCandidateReports) {
+    if (!isStarved && report.timestamp < now - CANDIDATE_RETENTION_MS) {
+      militaryCandidateReports.delete(mmsi);
+    }
+  }
+  evictMapByTimestamp(militaryCandidateReports, MAX_MILITARY_CANDIDATE_REPORTS, (report) => report.timestamp || 0);
 
   for (const [mmsi, report] of candidateReports) {
     if (!isStarved && report.timestamp < now - CANDIDATE_RETENTION_MS) {
@@ -1129,9 +1163,18 @@ function calculateDensityZones() {
 }
 
 function getCandidateReportsSnapshot() {
-  return Array.from(candidateReports.values())
-    .sort((a, b) => b.timestamp - a.timestamp)
-    .slice(0, MAX_CANDIDATE_REPORTS);
+  // Always prioritize likely military/government candidates first so global commercial
+  // traffic never evicts warships from the snapshot payload.
+  const military = Array.from(militaryCandidateReports.values())
+    .sort((a, b) => b.timestamp - a.timestamp);
+  if (military.length >= MAX_CANDIDATE_REPORTS) {
+    return military.slice(0, MAX_CANDIDATE_REPORTS);
+  }
+  const seen = new Set(military.map((r) => r.mmsi));
+  const general = Array.from(candidateReports.values())
+    .filter((r) => !seen.has(r.mmsi))
+    .sort((a, b) => b.timestamp - a.timestamp);
+  return military.concat(general.slice(0, MAX_CANDIDATE_REPORTS - military.length));
 }
 
 function buildSnapshot() {
@@ -2344,7 +2387,8 @@ function connectUpstream() {
     upstreamReconnectTimer = null;
   }
 
-  // Single active connection guard (OpenWaters personal tier allows up to 2 concurrent connections)
+  // Single active connection guard (OpenWaters contributor tier allows up to 5 concurrent connections;
+  // keeping 1 shared relay connection leaves plenty of headroom)
   if (upstreamSocket && (upstreamSocket.readyState === WebSocket.CONNECTING || upstreamSocket.readyState === WebSocket.OPEN)) {
     return;
   }
@@ -2412,13 +2456,18 @@ function connectUpstream() {
       try { socket.close(); } catch {}
       return;
     }
-    console.log(`[Relay] Connected to openwaters.io (boxes=${OPENWATERS_BBOXES.length}, global=${process.env.OPENWATERS_GLOBAL === 'true'})`);
+    console.log(`[Relay] Connected to openwaters.io (boxes=${OPENWATERS_BBOXES.length}, global=${IS_GLOBAL_BBOX})`);
     upstreamFailureCount = 0;
     lastUpstreamErrorWas429 = false;
     socket.send(JSON.stringify({
       APIKey: API_KEY,
       BoundingBoxes: OPENWATERS_BBOXES,
-      FilterMessageTypes: ['PositionReport', 'ShipStaticData'],
+      FilterMessageTypes: [
+        'PositionReport',
+        'ShipStaticData',
+        'StandardClassBPositionReport',
+        'ExtendedClassBPositionReport',
+      ],
     }));
   });
 
@@ -2481,7 +2530,7 @@ function connectUpstream() {
     const is429 = err.message && err.message.includes('429');
     if (is429) {
       lastUpstreamErrorWas429 = true;
-      console.warn('[Relay] Upstream 429 Too Many Requests: openwaters.io personal tier allows up to 2 concurrent connections and 50 msg/s. Backing off...');
+      console.warn('[Relay] Upstream 429 Too Many Requests: openwaters.io contributor tier allows up to 5 concurrent connections and 200 msg/s per stream. Backing off...');
     } else {
       console.error('[Relay] Upstream error:', err.message);
     }
@@ -2492,6 +2541,7 @@ const wss = new WebSocketServer({ server });
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[Relay] WebSocket relay on port ${PORT} (IPv4 0.0.0.0)`);
+  connectUpstream();
   startTelegramPollLoop();
 });
 

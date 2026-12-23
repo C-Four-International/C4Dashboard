@@ -12,7 +12,7 @@ export const REFRESH_INTERVALS = {
   markets: 4 * 60 * 1000,
   crypto: 4 * 60 * 1000,
   predictions: 5 * 60 * 1000,
-  ais: 10 * 60 * 1000,
+  ais: 30 * 1000,
 };
 
 // Monitor colors - shared

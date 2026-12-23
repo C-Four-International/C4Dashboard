@@ -70,8 +70,8 @@ let messageCount = 0;
 const breaker = createCircuitBreaker<{ vessels: MilitaryVessel[]; clusters: MilitaryVesselCluster[] }>({
   name: 'Military Vessel Tracking',
   maxFailures: 3,
-  cooldownMs: 5 * 60 * 1000,
-  cacheTtlMs: 5 * 60 * 1000,
+  cooldownMs: 2 * 60 * 1000,
+  cacheTtlMs: 30 * 1000,
 });
 
 // Strategic chokepoints for naval monitoring

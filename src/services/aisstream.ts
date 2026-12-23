@@ -20,7 +20,7 @@ interface VesselStaticMeta {
 
 // In-memory static metadata cache for MMSI -> vessel name and ship type
 const vesselMetaCache = new Map<string, VesselStaticMeta>();
-const MAX_META_CACHE_SIZE = 15000;
+const MAX_META_CACHE_SIZE = 40000;
 
 // Registered position listeners
 const streamCallbacks = new Set<AisStreamCallback>();
@@ -61,7 +61,12 @@ function getAisStreamEndpoint(): string {
   return 'wss://ais.openwaters.io/v0/stream';
 }
 
-// OpenWaters personal plan limits bounding box area to ~20° × 20° (~400 sq deg) per stream.
+// OpenWaters.io Contributor plan has no subscribed-area cap (global coverage, up to 200 msg/s per stream,
+// up to 5 concurrent streams). Defaults to global; set VITE_OPENWATERS_GLOBAL=false to restrict to
+// personal-plan regional boxes (~400 sq deg) or set VITE_OPENWATERS_BBOXES for custom boxes.
+const GLOBAL_CONTRIBUTOR_BBOXES: [[number, number], [number, number]][] = [
+  [[-90, -180], [90, 180]],
+];
 const DEFAULT_PERSONAL_BBOXES: [[number, number], [number, number]][] = [
   [[48, -6], [58, 4]],        // English Channel / North Sea / UK approaches (100 sq deg)
   [[23, 52], [30, 62]],       // Strait of Hormuz / Persian Gulf / Gulf of Oman (70 sq deg)
@@ -69,8 +74,8 @@ const DEFAULT_PERSONAL_BBOXES: [[number, number], [number, number]][] = [
 ];
 
 function getOpenWatersBoundingBoxes(): [[number, number], [number, number]][] {
-  if ((import.meta as any).env?.VITE_OPENWATERS_GLOBAL === 'true') {
-    return [[[-90, -180], [90, 180]]];
+  if ((import.meta as any).env?.VITE_OPENWATERS_GLOBAL === 'false') {
+    return DEFAULT_PERSONAL_BBOXES;
   }
   const raw = (import.meta as any).env?.VITE_OPENWATERS_BBOXES;
   if (typeof raw === 'string' && raw.trim()) {
@@ -78,10 +83,10 @@ function getOpenWatersBoundingBoxes(): [[number, number], [number, number]][] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch {
-      // Fallback to personal-plan defaults
+      // Fallback to global contributor defaults
     }
   }
-  return DEFAULT_PERSONAL_BBOXES;
+  return GLOBAL_CONTRIBUTOR_BBOXES;
 }
 
 /**

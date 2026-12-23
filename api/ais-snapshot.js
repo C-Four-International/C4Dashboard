@@ -2,9 +2,9 @@ import { getCorsHeaders, isDisallowedOrigin } from './_cors.js';
 
 export const config = { runtime: 'edge' };
 
-// IP Sliding-Window Rate Limiting (10 requests per 60 seconds)
+// IP Sliding-Window Rate Limiting (30 requests per 60 seconds — supports 30s polling across tabs)
 const rateLimitMap = new Map();
-const RATE_LIMIT = 10;
+const RATE_LIMIT = 30;
 const RATE_WINDOW_MS = 60 * 1000;
 
 function isRateLimited(ip) {
@@ -29,7 +29,7 @@ function isRateLimited(ip) {
 // In-memory cache & single-flight deduplication across concurrent edge requests
 const edgeCache = new Map();
 const inFlightFetches = new Map();
-const EDGE_CACHE_TTL_MS = 60 * 1000;
+const EDGE_CACHE_TTL_MS = 15 * 1000;
 
 function getRelayBaseUrl() {
   let relayUrl = process.env.WS_RELAY_URL || process.env.VITE_WS_RELAY_URL;
@@ -121,7 +121,7 @@ export default async function handler(req) {
       status: cached.status,
       headers: {
         'Content-Type': cached.contentType || 'application/json',
-        'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+        'Cache-Control': 'public, max-age=15, s-maxage=20, stale-while-revalidate=60',
         'X-Edge-Cache': 'HIT',
         ...corsHeaders,
       },
@@ -166,7 +166,7 @@ export default async function handler(req) {
       status: entry.status,
       headers: {
         'Content-Type': entry.contentType,
-        'Cache-Control': 'public, max-age=120, s-maxage=300, stale-while-revalidate=600',
+        'Cache-Control': 'public, max-age=15, s-maxage=20, stale-while-revalidate=60',
         'X-Edge-Cache': isFresh ? 'MISS' : 'HIT-INFLIGHT',
         ...corsHeaders,
       },
