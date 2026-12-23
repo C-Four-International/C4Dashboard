@@ -16,7 +16,7 @@ import {
   SITE_VARIANT,
 } from '@/config';
 import { BETA_MODE } from '@/config/beta';
-import { LANGUAGES, getCurrentLanguage, t } from '@/services/i18n';
+import { LANGUAGES, getCurrentLanguage, renderLanguageFlagHtml, t } from '@/services/i18n';
 import { getCurrentTheme } from '@/utils';
 import { trackCriticalBannerAction } from '@/services/analytics';
 import {
@@ -24,6 +24,7 @@ import {
   PLATFORM_STATUS_PAGE_URL,
   type PlatformStatusResponse,
 } from '@/services/platform-status';
+import { COOKIE_POLICY_URL } from '@/components/CookieConsent';
 
 export interface PanelLayoutCallbacks {
   openCountryStory: (code: string, name: string) => void;
@@ -80,10 +81,10 @@ export class PanelLayoutManager implements AppModule {
       <div class="header">
         <div class="header-left">
           <div class="variant-switcher">${(() => {
-        const local = this.ctx.isDesktopApp || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-        const vHref = (v: string, prod: string) => local || SITE_VARIANT === v ? '#' : prod;
-        const vTarget = (v: string) => !local && SITE_VARIANT !== v ? 'target="_blank" rel="noopener"' : '';
-        return `
+            const local = this.ctx.isDesktopApp || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+            const vHref = (v: string, prod: string) => local || SITE_VARIANT === v ? '#' : prod;
+            const vTarget = (v: string) => !local && SITE_VARIANT !== v ? 'target="_blank" rel="noopener"' : '';
+            return `
             <a href="${vHref('full', 'https://worldmonitor.app')}"
                class="variant-option ${SITE_VARIANT === 'full' ? 'active' : ''}"
                data-variant="full"
@@ -119,7 +120,7 @@ export class PanelLayoutManager implements AppModule {
               <span class="variant-icon">☀️</span>
               <span class="variant-label">Good News</span>
             </a>` : ''}`;
-      })()}</div>
+          })()}</div>
           <span class="logo">MONITOR</span><span class="version">v${__APP_VERSION__}</span>${BETA_MODE ? '<span class="beta-badge">BETA</span>' : ''}
           <a href="https://x.com/eliehabib" target="_blank" rel="noopener" class="credit-link">
             <svg class="x-logo" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
@@ -166,7 +167,7 @@ export class PanelLayoutManager implements AppModule {
               <span class="panel-title">C⁴ Monitoring Dashboard | OSINT</span>
             </div>
             <span class="header-clock" id="headerClock" translate="no" data-no-translate="true" style="margin-right: auto; padding-left: 12px;"></span>
-            <div style="display: flex; gap: 8px; align-items: center;">
+            <div class="map-header-actions" id="mapHeaderActions" style="display: flex; gap: 8px; align-items: center;">
               <div class="header-search-wrap" id="headerSearchWrap">
                 <div class="header-search-bar" id="headerSearchBar">
                   <button
@@ -248,16 +249,50 @@ export class PanelLayoutManager implements AppModule {
                       <span>${t('header.languageLabel') || 'Language'}</span>
                       <span class="header-settings-hint" id="headerLanguageCodeHint" translate="no" data-no-translate="true">${getCurrentLanguage().toUpperCase()}</span>
                     </div>
-                    <select
-                      class="header-settings-select"
-                      id="headerLanguageSelect"
-                      translate="no"
-                      data-no-translate="true"
-                      title="Translate entire page using Google pre-trained translation"
-                      aria-label="${t('header.languageLabel') || 'Language'}"
-                    >
-                      ${LANGUAGES.map(lang => `<option value="${lang.code}"${lang.code === getCurrentLanguage() ? ' selected' : ''}>${lang.flag} ${lang.label}</option>`).join('')}
-                    </select>
+                    <div class="header-settings-lang-dropdown" id="headerLanguageSelect" translate="no" data-no-translate="true">
+                      <button
+                        type="button"
+                        class="header-settings-lang-trigger"
+                        id="headerLanguageTrigger"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        title="Translate entire page using Google pre-trained translation"
+                        aria-label="${t('header.languageLabel') || 'Language'}"
+                      >
+                        <span class="header-settings-lang-value" id="headerLanguageValue">${(() => {
+                          const active = LANGUAGES.find(l => l.code === getCurrentLanguage()) ?? LANGUAGES[0]!;
+                          return `${renderLanguageFlagHtml(active.code, active.flag)}<span>${active.label}</span>`;
+                        })()}</span>
+                        <span class="header-settings-lang-chevron" aria-hidden="true">▾</span>
+                      </button>
+                      <div class="header-settings-lang-menu" id="headerLanguageMenu" role="listbox">
+                        ${LANGUAGES.map(lang => {
+                          const isSelected = lang.code === getCurrentLanguage();
+                          return `<button type="button" class="header-settings-lang-option${isSelected ? ' selected' : ''}" role="option" aria-selected="${isSelected}" data-lang="${lang.code}">${renderLanguageFlagHtml(lang.code, lang.flag)}<span>${lang.label}</span></button>`;
+                        }).join('')}
+                      </div>
+                    </div>
+                  </div>
+                  <div class="header-settings-divider"></div>
+                  <div class="header-settings-section">
+                    <div class="header-settings-label">
+                      <span>Privacy &amp; Cookies</span>
+                    </div>
+                    <div class="header-settings-privacy-row">
+                      <button
+                        type="button"
+                        class="header-settings-action-btn"
+                        id="headerCookieSettingsBtn"
+                        role="menuitem"
+                      >Cookie Preferences</button>
+                      <a
+                        href="${COOKIE_POLICY_URL}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="header-settings-policy-link"
+                        role="menuitem"
+                      >Policy</a>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -276,19 +311,37 @@ export class PanelLayoutManager implements AppModule {
         <div class="panels-grid" id="panelsGrid"></div>
       </div>
       <footer class="dashboard-footer" id="dashboardFooter">
-        <a
-          href="${PLATFORM_STATUS_PAGE_URL}"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="dashboard-footer-status"
-          id="platformStatusLink"
-          data-status="loading"
-          title="Checking platform status…"
-          aria-label="Platform Status: Checking…"
-        >
-          <span class="platform-status-dot status-loading" id="platformStatusDot" aria-hidden="true"></span>
-          <span class="platform-status-text">Platform Status</span>
-        </a>
+        <div class="dashboard-footer-left">
+          <a
+            href="${PLATFORM_STATUS_PAGE_URL}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="dashboard-footer-status"
+            id="platformStatusLink"
+            data-status="loading"
+            title="Checking platform status…"
+            aria-label="Platform Status: Checking…"
+          >
+            <span class="platform-status-dot status-loading" id="platformStatusDot" aria-hidden="true"></span>
+            <span class="platform-status-text">Platform Status</span>
+          </a>
+          <span class="dashboard-footer-sep" aria-hidden="true">·</span>
+          <button
+            type="button"
+            class="dashboard-footer-btn"
+            id="footerCookieSettingsBtn"
+            title="Manage cookie and privacy preferences"
+          >Cookie Settings</button>
+          <span class="dashboard-footer-sep" aria-hidden="true">·</span>
+          <a
+            href="${COOKIE_POLICY_URL}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="dashboard-footer-status"
+            id="footerPrivacyPolicyLink"
+            title="Privacy &amp; Cookie Policy"
+          >Privacy Policy</a>
+        </div>
         <a
           href="https://donorbox.org/cooperative-contingent-of-concerned-world-citizens-fund-our-movement"
           target="_blank"
