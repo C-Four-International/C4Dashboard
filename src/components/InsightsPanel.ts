@@ -388,12 +388,18 @@ export class InsightsPanel extends Panel {
         if (this.updateGeneration !== thisGeneration) return;
 
         if (result) {
+          const isNewBrief = result.summary !== this.cachedBrief;
           worldBrief = result.summary;
           this.cachedBrief = worldBrief;
-          this.lastBriefUpdate = now;
-          usedCachedBrief = false;
-          void setPersistentCache(InsightsPanel.BRIEF_CACHE_KEY, { summary: worldBrief });
-          console.log(`[InsightsPanel] Brief generated${result.cached ? ' (cached)' : ''}${geoContext ? ' (with geo context)' : ''}`);
+          usedCachedBrief = Boolean(result.cached) || !isNewBrief;
+          if (!result.cached && isNewBrief) {
+            this.lastBriefUpdate = now;
+            void setPersistentCache(InsightsPanel.BRIEF_CACHE_KEY, { summary: worldBrief });
+          }
+          console.log(`[InsightsPanel] Brief ${result.cached ? 'loaded from server cache' : isNewBrief ? 'generated' : 'unchanged'}${geoContext ? ' (with geo context)' : ''}`);
+        } else {
+          usedCachedBrief = true;
+          console.warn('[InsightsPanel] Brief generation failed across all providers — retaining previous cached brief (will retry next refresh)');
         }
       } else {
         usedCachedBrief = true;

@@ -34,7 +34,16 @@ export interface SummarizeOptions {
 // ── Sebuf client (replaces direct fetch to /api/{provider}-summarize) ──
 
 const newsClient = new NewsServiceClient('', { fetch: (...args) => globalThis.fetch(...args) });
-const summaryBreaker = createCircuitBreaker<SummarizeArticleResponse>({ name: 'News Summarization', cacheTtlMs: 0 });
+const providerBreakers = new Map<SummarizationProvider, ReturnType<typeof createCircuitBreaker<SummarizeArticleResponse>>>();
+
+function getProviderBreaker(provider: SummarizationProvider) {
+  let b = providerBreakers.get(provider);
+  if (!b) {
+    b = createCircuitBreaker<SummarizeArticleResponse>({ name: `News Summarization (${provider})`, cacheTtlMs: 0 });
+    providerBreakers.set(provider, b);
+  }
+  return b;
+}
 
 const emptySummaryFallback: SummarizeArticleResponse = { summary: '', provider: '', model: '', cached: false, skipped: false, fallback: true, tokens: 0, reason: '', error: '', errorType: '' };
 
@@ -65,7 +74,7 @@ async function tryApiProvider(
   if (!isFeatureAvailable(providerDef.featureId)) return null;
   lastAttemptedProvider = providerDef.provider;
   try {
-    const resp: SummarizeArticleResponse = await summaryBreaker.execute(async () => {
+    const resp: SummarizeArticleResponse = await getProviderBreaker(providerDef.provider).execute(async () => {
       return newsClient.summarizeArticle({
         provider: providerDef.provider,
         headlines,
@@ -335,7 +344,7 @@ export async function translateText(
 
     onProgress?.(i + 1, totalSteps, `Translating with ${providerDef.label}...`);
     try {
-      const resp = await summaryBreaker.execute(async () => {
+      const resp = await getProviderBreaker(providerDef.provider).execute(async () => {
         return newsClient.summarizeArticle({
           provider: providerDef.provider,
           headlines: [trimmed],
