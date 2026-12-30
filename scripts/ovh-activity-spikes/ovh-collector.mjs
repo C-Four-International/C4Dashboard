@@ -506,6 +506,7 @@ export function renderStaticGraphsFromDb(db, outputDir = OUTPUT_DIR) {
     const dayIndex = Math.min(N - 1, Math.max(0, Math.floor((Number(ev.ts) - startSec) / bucketSpan)));
     return {
       id: ev.id,
+      ts: Number(ev.ts) * 1000,
       dayIndex,
       dateLabel: `D-${daysAgo} (${utcTime})`,
       theaterId: ev.theater_id,

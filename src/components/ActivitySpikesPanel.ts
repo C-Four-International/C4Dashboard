@@ -580,6 +580,28 @@ export class ActivitySpikesPanel extends Panel {
     }
   }
 
+  private normalizeEvents(rawEvents: SpikeEventAnnotation[]): SpikeEventAnnotation[] {
+    const firstTs = this.buckets[0]?.ts;
+    const lastTs = this.buckets[this.buckets.length - 1]?.ts;
+    const bucketCount = this.buckets.length;
+    const spanMs = firstTs != null && lastTs != null && bucketCount > 1 ? (lastTs - firstTs) / (bucketCount - 1) : 0;
+
+    return rawEvents
+      .map((ev) => {
+        if (typeof ev.ts === 'number' && Number.isFinite(ev.ts)) {
+          return ev;
+        }
+        if (typeof ev.dayIndex === 'number' && Number.isFinite(ev.dayIndex) && firstTs != null && spanMs > 0) {
+          return {
+            ...ev,
+            ts: firstTs + ev.dayIndex * spanMs,
+          };
+        }
+        return ev;
+      })
+      .filter((ev) => typeof ev.ts === 'number' && Number.isFinite(ev.ts));
+  }
+
   private async syncTelemetryData(): Promise<void> {
     const baseUrl = (import.meta.env.VITE_OVH_SPIKES_GRAPH_URL as string | undefined)?.trim();
     if (!baseUrl) return;
@@ -589,13 +611,15 @@ export class ActivitySpikesPanel extends Panel {
       const res = await fetch(`${normalized}/spikes-data.json?v=${this.lastBucket}`);
       if (!res.ok) {
         // Fallback: check events.json if spikes-data.json is not yet generated
-        const evRes = await fetch(`${normalized}/events.json?v=${this.lastBucket}`);
-        if (evRes.ok) {
-          const evData = (await evRes.json()) as { events?: SpikeEventAnnotation[] };
-          if (Array.isArray(evData?.events) && evData.events.length > 0) {
-            this.events = evData.events;
-            this.isOvhLiveFeed = true;
-            this.render();
+        if (res.status === 404) {
+          const evRes = await fetch(`${normalized}/events.json?v=${this.lastBucket}`);
+          if (evRes.ok) {
+            const evData = (await evRes.json()) as { events?: SpikeEventAnnotation[] };
+            if (Array.isArray(evData?.events) && evData.events.length > 0) {
+              this.events = this.normalizeEvents(evData.events);
+              this.isOvhLiveFeed = true;
+              this.render();
+            }
           }
         }
         return;
@@ -609,7 +633,7 @@ export class ActivitySpikesPanel extends Panel {
       if (Array.isArray(data?.buckets) && data.buckets.length > 0) {
         this.buckets = data.buckets;
         if (Array.isArray(data?.events)) {
-          this.events = data.events;
+          this.events = this.normalizeEvents(data.events);
         }
         this.isOvhLiveFeed = true;
         this.render();
@@ -824,10 +848,11 @@ export class ActivitySpikesPanel extends Panel {
     const eamBandsG = plotContent.append('g').attr('class', 'eam-shaded-bands');
 
     // 2. Vertical Anomaly Spike Bands & UCDP Major Action Stems
-    const relevantEvents =
+    const relevantEvents = (
       this.selectedTheater === 'all'
         ? this.events
-        : this.events.filter((e) => e.theaterId === this.selectedTheater);
+        : this.events.filter((e) => e.theaterId === this.selectedTheater)
+    ).filter((e) => typeof e.ts === 'number' && Number.isFinite(e.ts));
 
     const bandsG = plotContent.append('g').attr('class', 'anomaly-bands');
     const ucdpStemsG = plotContent.append('g').attr('class', 'ucdp-action-stems');
